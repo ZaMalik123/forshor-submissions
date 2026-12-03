@@ -519,8 +519,10 @@ treat its local number as a board number.
 | Standalone primitive, adaptive B3 | `def submittedPrimitive : Shor.PrimitiveSynthesis := .adaptiveB3` (PP and PTP) | the same |
 
 The one exception is `.catalyticB2` on the readout route (built with `--balanced --readout submitted`): in that exact
-form it is verified and priced by hosted intake on the full order-finding board, alone, beside a full-run design or beside
-the HRS streamed comparator, with a fixed worst-case T. It is refused beside a catalytic phase-product step, and
+form it is verified and priced by hosted intake on the full order-finding board, alone (on the coherent or the
+semiclassical readout), beside a full-run design or beside the HRS streamed comparator, with a fixed worst-case T, and its
+PhaseProduct row is repriced with it. The hosted verifier builds a PhaseProduct file that declares it in that form on the
+readout route whatever its readout, as it does for a tree. It is refused beside a catalytic phase-product step, and
 `.adaptiveB3` on that route is refused by name (`R:exclusive`). This pack's local pricing does not price it.
 
 #### Anything else (so you do not waste a submission)

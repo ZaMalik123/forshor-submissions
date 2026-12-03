@@ -485,6 +485,42 @@ def full_board_b2_declared(text):
     return _FULL_BOARD_B2.search(text) is not None
 
 
+#: The full-board primitive's shipped declaration line (`intake_v2.FULL_BOARD_PRIMITIVE_FORMS`), and adaptiveB3 written
+#: the same way, which the readout route refuses by name (it is not built on full runs).
+FULL_BOARD_PRIMITIVE_LINES = {
+    'catalyticB2': 'def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2',
+    'adaptiveB3': 'def submittedPrimitive : Shor.PrimitiveSynthesis := .adaptiveB3',
+}
+
+
+def declared_full_board_primitive(source):
+    """The primitive (`'catalyticB2'` or `'adaptiveB3'`) that `source` declares in the shipped form
+    (`FULL_BOARD_PRIMITIVE_LINES`) as its only mention of `submittedPrimitive`, directly inside
+    `namespace PolicySubmission` (a tree's `TreePolicySubmission`), with nothing continuing it; None for omission, the
+    explicit default and any other mention (left to the intake's standing primitive refusal).
+
+    The one recogniser of the form: `evaluation/intake_v2.py` (`full_board_primitive_declared`) reads the source with it,
+    and `scripts/policy_verifier.py` asks for the readout route's build exactly when it answers, so the verifier job and
+    the intake cannot disagree about which build a line asks for. Lexical only; Lean decides validity."""
+    residual = without_default_selectors(strip_lean_comments(source))
+    token = re.compile(r"(?<![\w'])submittedPrimitive(?![\w'])")
+    lines = residual.split('\n')
+    found = [i for i, line in enumerate(lines) if token.search(line)]
+    if len(found) != 1:
+        return None
+    namespace = []
+    for earlier in lines[:found[0]]:
+        if (m := re.fullmatch(r'namespace[ \t]+(\S+)[ \t]*', earlier)):
+            namespace.append(m.group(1))
+        elif re.fullmatch(r'end(?:[ \t]+\S+)?[ \t]*', earlier) and namespace:
+            namespace.pop()
+    continued = found[0] + 1 < len(lines) and lines[found[0] + 1][:1].isspace() and lines[found[0] + 1].strip()
+    if namespace not in (['PolicySubmission'], ['TreePolicySubmission']) or continued:
+        return None
+    line = lines[found[0]].rstrip()
+    return next((name for name, form in FULL_BOARD_PRIMITIVE_LINES.items() if line == form), None)
+
+
 #: A Step 4 synthesis method, which beside the HRS-PP-hybrid names a product the hybrid removes (Lean's
 #: `Shor.OptIn.comparatorStep4Method`).
 _STEP4_METHOD = re.compile(rf"(?<![\w'.])step4[ \t]*:=[ \t]*some[ \t]*(?:\.|{_SHOR}PhaseBackend\.)(?:fallback|mixedFallback|direct)(?![\w'])")

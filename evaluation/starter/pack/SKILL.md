@@ -336,8 +336,9 @@ published panel carries. Whatever hosted intake refuses is refused by name, with
 
 **The full-board primitive.** `def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2`, in that exact shape, on a
 file built on the readout route, replaces each rotation of a PhaseProduct leaf with a kick into the run's one phase-gradient
-register, at a fixed worst-case T, and is priced on the full order-finding board, alone, beside a full-run design or beside
-the streamed comparator (a design or the comparator at δ = 1e-2 only). It is refused beside a catalytic phase-product step.
+register, at a fixed worst-case T, and is priced on the full order-finding board, alone (on the coherent or the
+semiclassical readout), beside a full-run design or beside the streamed comparator (a design or the comparator at
+δ = 1e-2 only). The hosted verifier builds a file that declares it on the readout route whatever its readout. It is refused beside a catalytic phase-product step.
 This pack's local pricing does not price it: check it with `./forshor check`, and read its price on the boards.
 
 **Synthesis methods beside the streamed comparator.** Two combinations are shipped (`SUBMISSION_FORMAT.md` section 2,

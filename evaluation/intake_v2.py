@@ -368,27 +368,16 @@ def full_board_primitive_declared(source: str) -> Optional[str]:
     (`FULL_BOARD_PRIMITIVE_FORMS`) as its only mention of `submittedPrimitive`, directly inside
     `namespace PolicySubmission` (a tree's `TreePolicySubmission`), or None: omission, the explicit default (consumed first), or any other mention, which
     is left to `refuse_unqualified_primitive`'s three cause classes. `.adaptiveB3` in the same form is refused by name
-    (`FULL_BOARD_B3_REFUSAL`). Raises `Refused`."""
-    residual = _without_default_selectors(source)
-    token = re.compile(r"(?<![\w'])submittedPrimitive(?![\w'])")
-    found = [i for i, line in enumerate(residual.split("\n")) if token.search(line)]
-    if len(found) != 1:
-        return None
-    lines = residual.split("\n")
-    line = lines[found[0]].rstrip()
-    namespace = []
-    for earlier in lines[:found[0]]:
-        if (m := re.fullmatch(r"namespace[ \t]+(\S+)[ \t]*", earlier)):
-            namespace.append(m.group(1))
-        elif re.fullmatch(r"end(?:[ \t]+\S+)?[ \t]*", earlier) and namespace:
-            namespace.pop()
-    inside = namespace in (["PolicySubmission"], ["TreePolicySubmission"])
-    continued = found[0] + 1 < len(lines) and lines[found[0] + 1][:1].isspace() and lines[found[0] + 1].strip()
-    if not inside or continued:
-        return None
-    if line == FULL_BOARD_PRIMITIVE_FORM.replace(".catalyticB2", ".adaptiveB3"):
+    (`FULL_BOARD_B3_REFUSAL`). Raises `Refused`.
+
+    The recogniser is the CI source gate's (`policy_source.declared_full_board_primitive`), the same one the verifier
+    job reads to ask for the readout route's build."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_full_board_primitive
+    declared = declared_full_board_primitive(source)
+    if declared == "adaptiveB3":
         raise Refused("format", FULL_BOARD_B3_REFUSAL)
-    return next((name for name, form in FULL_BOARD_PRIMITIVE_FORMS.items() if line == form), None)
+    return declared if declared in FULL_BOARD_PRIMITIVE_FORMS else None
 
 
 def check_full_board_primitive_binding(document: Any, declared: str) -> None:
