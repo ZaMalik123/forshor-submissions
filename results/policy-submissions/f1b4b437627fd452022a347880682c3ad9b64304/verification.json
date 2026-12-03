@@ -1,0 +1,2271 @@
+{
+ "schema": "forshor.tree-policy-verification/v1",
+ "route": "tree",
+ "board": "pp",
+ "leanSha256": "daa2e71b0e3e1315d4eb7a2c774678751a74634e0d0af4a3c9ebdd2e328eff6d",
+ "createdAt": "2026-12-03T18:48:04+00:00",
+ "publishable": true,
+ "printed": {
+  "schema": "forshor.tree-policy-submission/v1",
+  "raw": {
+   "bands": [
+    {
+     "threshold": 1000000,
+     "k": 6,
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       true,
+       0
+      ],
+      [
+       false,
+       2
+      ],
+      [
+       false,
+       -2
+      ],
+      [
+       true,
+       2
+      ],
+      [
+       true,
+       -2
+      ],
+      [
+       false,
+       1
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       false,
+       3
+      ],
+      [
+       true,
+       3
+      ],
+      [
+       true,
+       -3
+      ]
+     ],
+     "ops": [
+      [
+       4,
+       0
+      ],
+      [
+       4,
+       5
+      ],
+      [
+       3,
+       2,
+       4,
+       0,
+       2
+      ],
+      [
+       3,
+       4,
+       0,
+       1,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       2
+      ],
+      [
+       3,
+       3,
+       5,
+       0,
+       2
+      ],
+      [
+       3,
+       5,
+       1,
+       1,
+       0
+      ],
+      [
+       3,
+       1,
+       3,
+       0,
+       2
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       1
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       2
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       1
+      ],
+      [
+       3,
+       0,
+       4,
+       1,
+       4
+      ],
+      [
+       3,
+       0,
+       4,
+       0,
+       0
+      ],
+      [
+       3,
+       1,
+       5,
+       1,
+       4
+      ],
+      [
+       3,
+       1,
+       5,
+       0,
+       0
+      ],
+      [
+       3,
+       1,
+       0,
+       0,
+       1
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       3,
+       1,
+       0,
+       1,
+       2
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       3,
+       1,
+       0,
+       0,
+       1
+      ],
+      [
+       3,
+       0,
+       4,
+       0,
+       4
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       2
+      ],
+      [
+       3,
+       2,
+       0,
+       1,
+       1
+      ],
+      [
+       0,
+       0,
+       3
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       0
+      ],
+      [
+       3,
+       2,
+       4,
+       1,
+       0
+      ],
+      [
+       3,
+       1,
+       5,
+       0,
+       4
+      ],
+      [
+       3,
+       1,
+       3,
+       1,
+       2
+      ],
+      [
+       3,
+       3,
+       1,
+       1,
+       1
+      ],
+      [
+       0,
+       1,
+       3
+      ],
+      [
+       3,
+       1,
+       3,
+       0,
+       0
+      ],
+      [
+       3,
+       3,
+       5,
+       1,
+       0
+      ],
+      [
+       3,
+       2,
+       3,
+       0,
+       0
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       3,
+       2,
+       3,
+       1,
+       1
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       3,
+       2,
+       3,
+       0,
+       0
+      ],
+      [
+       0,
+       0,
+       3
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       0
+      ],
+      [
+       0,
+       1,
+       3
+      ],
+      [
+       3,
+       1,
+       3,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ],
+      [
+       3,
+       0,
+       4,
+       1,
+       6
+      ],
+      [
+       3,
+       0,
+       4,
+       1,
+       4
+      ],
+      [
+       3,
+       1,
+       5,
+       1,
+       6
+      ],
+      [
+       3,
+       1,
+       5,
+       1,
+       4
+      ],
+      [
+       3,
+       1,
+       0,
+       0,
+       1
+      ],
+      [
+       3,
+       1,
+       0,
+       0,
+       0
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       3,
+       1,
+       0,
+       1,
+       2
+      ],
+      [
+       3,
+       1,
+       0,
+       1,
+       1
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       3,
+       1,
+       0,
+       0,
+       1
+      ],
+      [
+       3,
+       1,
+       0,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       0
+      ],
+      [
+       1,
+       0,
+       3
+      ],
+      [
+       3,
+       2,
+       4,
+       1,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       0
+      ],
+      [
+       1,
+       0,
+       3
+      ],
+      [
+       3,
+       2,
+       0,
+       1,
+       1
+      ],
+      [
+       3,
+       4,
+       0,
+       0,
+       0
+      ],
+      [
+       3,
+       1,
+       3,
+       1,
+       0
+      ],
+      [
+       1,
+       1,
+       3
+      ],
+      [
+       3,
+       3,
+       5,
+       1,
+       0
+      ],
+      [
+       3,
+       1,
+       3,
+       1,
+       0
+      ],
+      [
+       1,
+       1,
+       3
+      ],
+      [
+       3,
+       3,
+       1,
+       1,
+       1
+      ],
+      [
+       3,
+       5,
+       1,
+       0,
+       0
+      ]
+     ]
+    },
+    {
+     "threshold": 200,
+     "k": 5,
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       true,
+       0
+      ],
+      [
+       false,
+       -2
+      ],
+      [
+       false,
+       2
+      ],
+      [
+       false,
+       1
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       true,
+       3
+      ],
+      [
+       true,
+       -2
+      ],
+      [
+       true,
+       2
+      ]
+     ],
+     "ops": [
+      [
+       4,
+       0
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       0,
+       2,
+       2
+      ],
+      [
+       3,
+       2,
+       0,
+       0,
+       0
+      ],
+      [
+       3,
+       1,
+       3,
+       0,
+       2
+      ],
+      [
+       3,
+       2,
+       1,
+       1,
+       1
+      ],
+      [
+       3,
+       2,
+       4,
+       0,
+       4
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       3,
+       2,
+       1,
+       0,
+       2
+      ],
+      [
+       4,
+       2
+      ],
+      [
+       3,
+       2,
+       0,
+       1,
+       0
+      ],
+      [
+       1,
+       2,
+       1
+      ],
+      [
+       3,
+       1,
+       3,
+       1,
+       2
+      ],
+      [
+       0,
+       0,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       3,
+       2,
+       4,
+       1,
+       3
+      ],
+      [
+       3,
+       2,
+       0,
+       0,
+       0
+      ],
+      [
+       1,
+       2,
+       1
+      ],
+      [
+       3,
+       2,
+       3,
+       1,
+       0
+      ],
+      [
+       3,
+       4,
+       2,
+       0,
+       0
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       4,
+       3,
+       1,
+       1
+      ],
+      [
+       3,
+       4,
+       1,
+       1,
+       1
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       4,
+       3,
+       1,
+       2
+      ],
+      [
+       3,
+       4,
+       0,
+       0,
+       2
+      ],
+      [
+       3,
+       4,
+       1,
+       1,
+       4
+      ],
+      [
+       3,
+       4,
+       0,
+       0,
+       5
+      ],
+      [
+       3,
+       4,
+       2,
+       0,
+       3
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       4,
+       2,
+       1,
+       0
+      ],
+      [
+       0,
+       2,
+       1
+      ],
+      [
+       3,
+       2,
+       0,
+       1,
+       0
+      ],
+      [
+       3,
+       4,
+       2,
+       1,
+       1
+      ],
+      [
+       3,
+       4,
+       0,
+       1,
+       5
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       2,
+       3,
+       1,
+       0
+      ],
+      [
+       3,
+       4,
+       1,
+       0,
+       4
+      ],
+      [
+       3,
+       2,
+       1,
+       1,
+       0
+      ],
+      [
+       3,
+       4,
+       3,
+       0,
+       2
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       3,
+       4,
+       0,
+       1,
+       3
+      ],
+      [
+       3,
+       4,
+       2,
+       1,
+       1
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ],
+      [
+       1,
+       0,
+       1
+      ],
+      [
+       3,
+       2,
+       3,
+       1,
+       0
+      ],
+      [
+       1,
+       2,
+       1
+      ]
+     ]
+    },
+    {
+     "threshold": 40,
+     "k": 3,
+     "points": [
+      [
+       false,
+       0
+      ],
+      [
+       false,
+       -2
+      ],
+      [
+       false,
+       -1
+      ],
+      [
+       false,
+       1
+      ],
+      [
+       true,
+       0
+      ]
+     ],
+     "ops": [
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       1
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       2
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       2
+      ],
+      [
+       3,
+       0,
+       2,
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       0,
+       1
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       3,
+       0,
+       1,
+       1,
+       0
+      ],
+      [
+       3,
+       0,
+       2,
+       1,
+       0
+      ],
+      [
+       4,
+       2
+      ]
+     ]
+    }
+   ],
+   "exact_widths": true,
+   "scratch_negation": false,
+   "tree": [
+    2,
+    0,
+    11,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  "well_formed": true,
+  "nodes": 1,
+  "depth": 1,
+  "prices": [
+   {
+    "n": 2048,
+    "resources": {
+     "h": 0,
+     "x": 261608,
+     "cnot": 1528350,
+     "toffoli": 268736,
+     "rz": 1280745,
+     "clean_anc": 1
+    },
+    "leaves": 495,
+    "x_reserve": 694,
+    "z_reserve": 694,
+    "qubits": 5485,
+    "plan": null,
+    "workspace_ok": null,
+    "materialized": null
+   }
+  ],
+  "board_tables": {
+   "checks": "every band's table passes STO's per-table contract without validPoint? (Shor.Board.tableObligation_iff, Shor.Board.tableCheckGeneral_iff_framework), by decide +kernel",
+   "point_rule": "general-kernel",
+   "statement": "Shor.Board.tableObligation (Shor.ShorTreeSubmission.policy TreePolicySubmission.policy) = true",
+   "theorem": "TreePolicySubmission.board_tables"
+  },
+  "submitted_readout": "coherent"
+ },
+ "digest": "89a6a2b556bc3c881cf80242df8c4b710c7adc3a4cf4343875a2584fecd0858b",
+ "mirror": {
+  "admissible": true,
+  "problems": [],
+  "well_formed": true,
+  "nodes": 1,
+  "depth": 1
+ },
+ "shape": {
+  "nodes": 1,
+  "mixed_arity_nodes": 0,
+  "mixed_kind_nodes": 0,
+  "k_by_depth": [
+   [
+    6
+   ]
+  ]
+ },
+ "pointRules": [
+  {
+   "band": 0,
+   "pointRule": "general-kernel"
+  },
+  {
+   "band": 1,
+   "pointRule": "general-kernel"
+  },
+  {
+   "band": 2,
+   "pointRule": "dyadic-sto"
+  }
+ ],
+ "policy": {
+  "name": "tree-bands",
+  "mode": "PhaseProduct",
+  "bands": [
+   {
+    "threshold": 1000000,
+    "mode": "PhaseProduct",
+    "k": 6,
+    "point_order": [
+     "0",
+     "inf",
+     "2",
+     "-2",
+     "1/2",
+     "-1/2",
+     "1",
+     "-1",
+     "3",
+     "1/3",
+     "-1/3"
+    ],
+    "operations": [
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "phaseProduct",
+      5
+     ],
+     [
+      "addScaled",
+      2,
+      4,
+      1,
+      2
+     ],
+     [
+      "addScaled",
+      4,
+      0,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      1,
+      2
+     ],
+     [
+      "addScaled",
+      3,
+      5,
+      1,
+      2
+     ],
+     [
+      "addScaled",
+      5,
+      1,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      1,
+      3,
+      1,
+      2
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      1,
+      1
+     ],
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      -1,
+      2
+     ],
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      1,
+      1
+     ],
+     [
+      "addScaled",
+      0,
+      4,
+      -1,
+      4
+     ],
+     [
+      "addScaled",
+      0,
+      4,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      1,
+      5,
+      -1,
+      4
+     ],
+     [
+      "addScaled",
+      1,
+      5,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      1,
+      1
+     ],
+     [
+      "phaseProduct",
+      1
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      -1,
+      2
+     ],
+     [
+      "phaseProduct",
+      1
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      1,
+      1
+     ],
+     [
+      "addScaled",
+      0,
+      4,
+      1,
+      4
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      -1,
+      2
+     ],
+     [
+      "addScaled",
+      2,
+      0,
+      -1,
+      1
+     ],
+     [
+      "shiftL",
+      0,
+      3
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      2,
+      4,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      1,
+      5,
+      1,
+      4
+     ],
+     [
+      "addScaled",
+      1,
+      3,
+      -1,
+      2
+     ],
+     [
+      "addScaled",
+      3,
+      1,
+      -1,
+      1
+     ],
+     [
+      "shiftL",
+      1,
+      3
+     ],
+     [
+      "addScaled",
+      1,
+      3,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      3,
+      5,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      2,
+      3,
+      1,
+      0
+     ],
+     [
+      "phaseProduct",
+      2
+     ],
+     [
+      "addScaled",
+      2,
+      3,
+      -1,
+      1
+     ],
+     [
+      "phaseProduct",
+      2
+     ],
+     [
+      "addScaled",
+      2,
+      3,
+      1,
+      0
+     ],
+     [
+      "shiftL",
+      0,
+      3
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      "shiftL",
+      1,
+      3
+     ],
+     [
+      "addScaled",
+      1,
+      3,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      1,
+      1
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      -1,
+      1
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      4,
+      -1,
+      6
+     ],
+     [
+      "addScaled",
+      0,
+      4,
+      -1,
+      4
+     ],
+     [
+      "addScaled",
+      1,
+      5,
+      -1,
+      6
+     ],
+     [
+      "addScaled",
+      1,
+      5,
+      -1,
+      4
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      1,
+      1
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      1,
+      0
+     ],
+     [
+      "phaseProduct",
+      1
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      -1,
+      2
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      -1,
+      1
+     ],
+     [
+      "phaseProduct",
+      1
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      1,
+      1
+     ],
+     [
+      "addScaled",
+      1,
+      0,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      -1,
+      0
+     ],
+     [
+      "shiftR",
+      0,
+      3
+     ],
+     [
+      "addScaled",
+      2,
+      4,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      -1,
+      0
+     ],
+     [
+      "shiftR",
+      0,
+      3
+     ],
+     [
+      "addScaled",
+      2,
+      0,
+      -1,
+      1
+     ],
+     [
+      "addScaled",
+      4,
+      0,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      1,
+      3,
+      -1,
+      0
+     ],
+     [
+      "shiftR",
+      1,
+      3
+     ],
+     [
+      "addScaled",
+      3,
+      5,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      1,
+      3,
+      -1,
+      0
+     ],
+     [
+      "shiftR",
+      1,
+      3
+     ],
+     [
+      "addScaled",
+      3,
+      1,
+      -1,
+      1
+     ],
+     [
+      "addScaled",
+      5,
+      1,
+      1,
+      0
+     ]
+    ]
+   },
+   {
+    "threshold": 200,
+    "mode": "PhaseProduct",
+    "k": 5,
+    "point_order": [
+     "0",
+     "inf",
+     "-2",
+     "2",
+     "1",
+     "-1",
+     "1/3",
+     "-1/2",
+     "1/2"
+    ],
+    "operations": [
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "phaseProduct",
+      4
+     ],
+     [
+      "shiftL",
+      2,
+      2
+     ],
+     [
+      "addScaled",
+      2,
+      0,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      1,
+      3,
+      1,
+      2
+     ],
+     [
+      "addScaled",
+      2,
+      1,
+      -1,
+      1
+     ],
+     [
+      "addScaled",
+      2,
+      4,
+      1,
+      4
+     ],
+     [
+      "phaseProduct",
+      2
+     ],
+     [
+      "addScaled",
+      2,
+      1,
+      1,
+      2
+     ],
+     [
+      "phaseProduct",
+      2
+     ],
+     [
+      "addScaled",
+      2,
+      0,
+      -1,
+      0
+     ],
+     [
+      "shiftR",
+      2,
+      1
+     ],
+     [
+      "addScaled",
+      1,
+      3,
+      -1,
+      2
+     ],
+     [
+      "shiftL",
+      0,
+      1
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      2,
+      4,
+      -1,
+      3
+     ],
+     [
+      "addScaled",
+      2,
+      0,
+      1,
+      0
+     ],
+     [
+      "shiftR",
+      2,
+      1
+     ],
+     [
+      "addScaled",
+      2,
+      3,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      4,
+      2,
+      1,
+      0
+     ],
+     [
+      "phaseProduct",
+      4
+     ],
+     [
+      "addScaled",
+      4,
+      3,
+      -1,
+      1
+     ],
+     [
+      "addScaled",
+      4,
+      1,
+      -1,
+      1
+     ],
+     [
+      "phaseProduct",
+      4
+     ],
+     [
+      "addScaled",
+      4,
+      3,
+      -1,
+      2
+     ],
+     [
+      "addScaled",
+      4,
+      0,
+      1,
+      2
+     ],
+     [
+      "addScaled",
+      4,
+      1,
+      -1,
+      4
+     ],
+     [
+      "addScaled",
+      4,
+      0,
+      1,
+      5
+     ],
+     [
+      "addScaled",
+      4,
+      2,
+      1,
+      3
+     ],
+     [
+      "phaseProduct",
+      4
+     ],
+     [
+      "addScaled",
+      4,
+      2,
+      -1,
+      0
+     ],
+     [
+      "shiftL",
+      2,
+      1
+     ],
+     [
+      "addScaled",
+      2,
+      0,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      4,
+      2,
+      -1,
+      1
+     ],
+     [
+      "addScaled",
+      4,
+      0,
+      -1,
+      5
+     ],
+     [
+      "phaseProduct",
+      4
+     ],
+     [
+      "addScaled",
+      2,
+      3,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      4,
+      1,
+      1,
+      4
+     ],
+     [
+      "addScaled",
+      2,
+      1,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      4,
+      3,
+      1,
+      2
+     ],
+     [
+      "phaseProduct",
+      4
+     ],
+     [
+      "addScaled",
+      4,
+      0,
+      -1,
+      3
+     ],
+     [
+      "addScaled",
+      4,
+      2,
+      -1,
+      1
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      -1,
+      0
+     ],
+     [
+      "shiftR",
+      0,
+      1
+     ],
+     [
+      "addScaled",
+      2,
+      3,
+      -1,
+      0
+     ],
+     [
+      "shiftR",
+      2,
+      1
+     ]
+    ]
+   },
+   {
+    "threshold": 40,
+    "mode": "PhaseProduct",
+    "k": 3,
+    "point_order": [
+     "0",
+     "-2",
+     "-1",
+     "1",
+     "inf"
+    ],
+    "operations": [
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      -1,
+      1
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      1,
+      2
+     ],
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      1,
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      -1,
+      2
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      1,
+      0
+     ],
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      1,
+      1
+     ],
+     [
+      "phaseProduct",
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      1,
+      -1,
+      0
+     ],
+     [
+      "addScaled",
+      0,
+      2,
+      -1,
+      0
+     ],
+     [
+      "phaseProduct",
+      2
+     ]
+    ]
+   }
+  ]
+ },
+ "mode": "PhaseProduct",
+ "price": {
+  "model": "tree-site/v2",
+  "rule": "tree-overlay-v1",
+  "n": 2048,
+  "t_without_rotations": 7713784,
+  "rotations": 29070,
+  "leaf_calls": 495,
+  "explicit_steps": 1,
+  "qubits": 4331,
+  "qubits_extra": 235,
+  "priced": [
+   {
+    "delta": 0.01,
+    "T": 9747481.414665872,
+    "t_without_rotations": 7713784,
+    "rotations": 29070,
+    "ts_per_rotation": 69.95863139545486,
+    "qubits": 4331,
+    "score": 42216342006.91789
+   },
+   {
+    "delta": 0.0003,
+    "T": 10199697.186253794,
+    "t_without_rotations": 7713784,
+    "rotations": 29070,
+    "ts_per_rotation": 85.51472948929458,
+    "qubits": 4331,
+    "score": 44174888513.66518
+   },
+   {
+    "delta": 0.0001,
+    "T": 10341377.380433884,
+    "t_without_rotations": 7713784,
+    "rotations": 29070,
+    "ts_per_rotation": 90.38848917901213,
+    "qubits": 4331,
+    "score": 44788505434.65915
+   },
+   {
+    "delta": 1e-06,
+    "T": 10935273.346201893,
+    "t_without_rotations": 7713784,
+    "rotations": 29070,
+    "ts_per_rotation": 110.81834696256942,
+    "qubits": 4331,
+    "score": 47360668862.4004
+   }
+  ]
+ },
+ "widthsProof": {
+  "module": "ForShor.ShorVerification.Submission.TreePolicyWidths",
+  "theorem": "TreePolicyWidths.widths",
+  "n": 2048,
+  "code": [
+   2,
+   0,
+   6,
+   2048,
+   2048,
+   352,
+   11,
+   1,
+   342,
+   342,
+   1,
+   343,
+   343,
+   1,
+   349,
+   349,
+   1,
+   349,
+   349,
+   1,
+   348,
+   348,
+   1,
+   348,
+   348,
+   1,
+   345,
+   345,
+   1,
+   345,
+   345,
+   1,
+   352,
+   352,
+   1,
+   351,
+   351,
+   1,
+   351,
+   351
+  ],
+  "source": "import ForShor.ShorVerification.Submission.TreePolicyTemplate\nimport ForShor.ShorVerification.Implementation.QubitCount.Proofs.TreeQubitsFast\n\n/-! Generated by `evaluation/tree_route/lean_modules.py`: the width of every call of this submission's tree on two\n2048-bit operands, from the definitions the lowering uses (`Shor.Tree.widthCode`). -/\n\nnamespace TreePolicyWidths\n\nopen Shor\n\nset_option maxHeartbeats 0 in\n/-- The code with every table's rows and every node's widths evaluated once (`Tree.widthCodeF`). -/\ntheorem widthsAt : Tree.forceTables (Tree.litsOfF (ShorTreeSubmission.policy TreePolicySubmission.policy))\n    (fun L => Tree.widthCodeF (ShorTreeSubmission.policy TreePolicySubmission.policy) L\n      (ShorTreeSubmission.tree TreePolicySubmission.policy) 2048 2048)\n    = [2, 0, 6, 2048, 2048, 352, 11, 1, 342, 342, 1, 343, 343, 1, 349, 349, 1, 349, 349, 1, 348, 348, 1, 348, 348, 1, 345, 345, 1, 345, 345, 1, 352, 352, 1, 351, 351, 1, 351, 351] := by\n  decide +kernel\n\n/-- **The widths**: the width the lowering hands every call of this submission's tree. -/\ntheorem widths : Tree.widthCode (ShorTreeSubmission.policy TreePolicySubmission.policy)\n    (ShorTreeSubmission.tree TreePolicySubmission.policy) 2048 2048 = [2, 0, 6, 2048, 2048, 352, 11, 1, 342, 342, 1, 343, 343, 1, 349, 349, 1, 349, 349, 1, 348, 348, 1, 348, 348, 1, 345, 345, 1, 345, 345, 1, 352, 352, 1, 351, 351, 1, 351, 351] := by\n  rw [\u2190 widthsAt]\n  simp only [Tree.forceTables_eq, Tree.litsOfF_eq, Tree.widthCodeF_eq]\n\nend TreePolicyWidths\n\n#print axioms TreePolicyWidths.widthsAt\n#print axioms TreePolicyWidths.widths\n",
+  "sha256": "9fc736eb62fc471a515c124648c49c6ea86d2a6a87fa7248c0749a0dfd74499c"
+ },
+ "fullQubitsProof": {
+  "module": "ForShor.ShorVerification.Submission.TreePolicyFullQubits",
+  "theorem": "TreePolicyFullQubits.fullQubits",
+  "extra": 534,
+  "source": "import ForShor.ShorVerification.Submission.TreePolicyTemplate\nimport ForShor.ShorVerification.Implementation.QubitCount.Proofs.TreeFullQubits\n\n/-! Generated by `evaluation/tree_route/lean_modules.py`: the live-peak qubit count of this submission's balanced\n2048-bit order-finding circuit, the circuit the full board prices and `TreePolicySubmission.orderFinding_correct_balanced`\ncertifies. -/\n\nnamespace TreePolicyFullQubits\n\nopen Shor\n\nset_option maxHeartbeats 0 in\n/-- The width-only balanced budget at 4096 exponent qubits, every table's rows forced once (`Tree.fullPeakF`). -/\ntheorem peakAt4096 : Tree.forceTables (Tree.litsOfF (ShorTreeSubmission.policy TreePolicySubmission.policy))\n    (fun L => Tree.fullPeakF (ShorTreeSubmission.policy TreePolicySubmission.policy) L (ShorTreeSubmission.tree TreePolicySubmission.policy) 4096 2048 2347 4398) = 534 := by\n  decide +kernel\n\nset_option maxHeartbeats 0 in\n/-- The width-only balanced budget at 4095 exponent qubits, every table's rows forced once (`Tree.fullPeakF`). -/\ntheorem peakAt4095 : Tree.forceTables (Tree.litsOfF (ShorTreeSubmission.policy TreePolicySubmission.policy))\n    (fun L => Tree.fullPeakF (ShorTreeSubmission.policy TreePolicySubmission.policy) L (ShorTreeSubmission.tree TreePolicySubmission.policy) 4095 2048 2347 4398) = 534 := by\n  decide +kernel\n\n/-- **The full board's qubit count**: for every 2048-bit modulus, the balanced reference circuit of this submission's\ntree peaks at `xW + 8795 + 534` qubits from its registers, and never above `4096 + 8795 + 534`. -/\ntheorem fullQubits : QubitCount.TreeReferenceBalancedPeakIs (ShorTreeSubmission.policy TreePolicySubmission.policy) (ShorTreeSubmission.tree TreePolicySubmission.policy) 534 :=\n  QubitCount.treeReferenceBalancedPeakIs_of (ShorTreeSubmission.policy TreePolicySubmission.policy) (ShorTreeSubmission.tree TreePolicySubmission.policy)\n    (ShorTreeSubmission.policy_admissible TreePolicySubmission.policy) peakAt4096 peakAt4095\n\nend TreePolicyFullQubits\n\n#print axioms TreePolicyFullQubits.peakAt4096\n#print axioms TreePolicyFullQubits.peakAt4095\n#print axioms TreePolicyFullQubits.fullQubits\n",
+  "sha256": "745e20f87d71b8d57a7c284229ab98802a9a448b471aee5c051718bf6e94191c"
+ },
+ "envelope": {
+  "schema": "forshor.mirror-evidence/v1",
+  "policyDigest": "ad7f2b03ee48bff0c80dfd75b7a935e668d9208f88e05262dd4dea53aa6c3fd0",
+  "policyFile": {
+   "name": "ad7f2b03ee48bff0.policy.json",
+   "sha256": "7375f595e27245971ef0f564f9bcadb0c7b10e07521f156d8bfc0148af613e77"
+  },
+  "harness": "forshor_tree_check",
+  "record": {
+   "tool": "forshor_tree_check",
+   "pointRule": "general-kernel",
+   "policy_sha256": "7375f595e27245971ef0f564f9bcadb0c7b10e07521f156d8bfc0148af613e77",
+   "target_width": 2048,
+   "widths_rule": "exact",
+   "verdict": "accepted",
+   "mode": "PhaseProduct",
+   "bands": [
+    {
+     "threshold": 1000000,
+     "k": 6
+    },
+    {
+     "threshold": 200,
+     "k": 5
+    },
+    {
+     "threshold": 40,
+     "k": 3
+    }
+   ],
+   "kernel": {
+    "forshorCommit": "ca934108f733b51cd5c5098cb131074c346cf6ca",
+    "theorems": [
+     "TreePolicySubmission.board_tables",
+     "TreePolicyWidths.widths"
+    ],
+    "statement": "Shor.Board.tableObligation (Shor.ShorTreeSubmission.policy TreePolicySubmission.policy) = true",
+    "width": 2048,
+    "widthsModuleSha256": "9fc736eb62fc471a515c124648c49c6ea86d2a6a87fa7248c0749a0dfd74499c"
+   },
+   "crossCheck": {
+    "tool": "export_v2/point_rule.py",
+    "pointRule": "general-kernel",
+    "policy_sha256": "7375f595e27245971ef0f564f9bcadb0c7b10e07521f156d8bfc0148af613e77",
+    "mode": "PhaseProduct",
+    "bands": [
+     {
+      "threshold": 1000000,
+      "k": 6
+     },
+     {
+      "threshold": 200,
+      "k": 5
+     },
+     {
+      "threshold": 40,
+      "k": 3
+     }
+    ],
+    "tables": [
+     {
+      "band": 0,
+      "pointRule": "general-kernel",
+      "problems": []
+     },
+     {
+      "band": 1,
+      "pointRule": "general-kernel",
+      "problems": []
+     },
+     {
+      "band": 2,
+      "pointRule": "dyadic-sto",
+      "problems": []
+     }
+    ],
+    "verdict": "accepted"
+   }
+  },
+  "tree": {
+   "lean": "leanprover/lean4:v4.36.0-rc1",
+   "forshorPin": "21e129aeefc0fd1bbb8fa63402f5799af2490788",
+   "stoBase": "361e81e"
+  }
+ },
+ "status": "success",
+ "phase": "full",
+ "detail": "kernel-checked tree submission",
+ "axioms": {
+  "TreePolicyAudit.docBinding": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyQubits.peakAt": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyQubits.qubits": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyWidths.widthsAt": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyWidths.widths": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyFullQubits.peakAt4096": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyFullQubits.peakAt4095": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyFullQubits.fullQubits": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ]
+ },
+ "obligations": [
+  "TreePolicyAudit.docBinding",
+  "TreePolicyQubits.peakAt",
+  "TreePolicyQubits.qubits",
+  "TreePolicyWidths.widthsAt",
+  "TreePolicyWidths.widths",
+  "TreePolicyFullQubits.peakAt4096",
+  "TreePolicyFullQubits.peakAt4095",
+  "TreePolicyFullQubits.fullQubits"
+ ],
+ "claim": {
+  "kind": "tree",
+  "board": "pp",
+  "n": 2048,
+  "model": "tree-site/v2",
+  "rule": "tree-overlay-v1",
+  "qubits": 4331,
+  "qubitsProved": true,
+  "leaves": 495,
+  "tWithoutRotations": 7713784,
+  "rotations": 29070,
+  "tree": {
+   "well_formed": true,
+   "nodes": 1,
+   "depth": 1
+  },
+  "shape": {
+   "nodes": 1,
+   "mixed_arity_nodes": 0,
+   "mixed_kind_nodes": 0,
+   "k_by_depth": [
+    [
+     6
+    ]
+   ]
+  },
+  "bands": [
+   [
+    1000000,
+    6
+   ],
+   [
+    200,
+    5
+   ],
+   [
+    40,
+    3
+   ]
+  ],
+  "pointRule": "general-kernel",
+  "leanModel": {
+   "resources": {
+    "h": 0,
+    "x": 261608,
+    "cnot": 1528350,
+    "toffoli": 268736,
+    "rz": 1280745,
+    "clean_anc": 1
+   },
+   "qubits": 5485,
+   "leaves": 495
+  },
+  "assurance": "kernel-checked: C1-C4 per band, the thresholds, a well-formed tree, the correctness and order-finding certificates at this submission; and the live-peak qubit count at the board width (TreePolicyQubits.qubits); the full board's balanced circuit, its certificate and its qubit count (TreePolicyFullQubits.fullQubits); evaluated, not proved: the T count"
+ },
+ "qubitsProof": {
+  "module": "ForShor.ShorVerification.Submission.TreePolicyQubits",
+  "theorem": "TreePolicyQubits.qubits",
+  "n": 2048,
+  "extra": 235,
+  "qubits": 4331,
+  "source": "import ForShor.ShorVerification.Submission.TreePolicyTemplate\nimport ForShor.ShorVerification.Implementation.QubitCount.Proofs.TreeQubitsFast\n\n/-! Generated by `evaluation/tree_route/lean_modules.py`: the live-peak qubit count of this submission's\nsigned phase product at width 2048. -/\n\nnamespace TreePolicyQubits\n\nopen Shor\n\nset_option maxHeartbeats 0 in\n/-- The extra qubits at the peak, evaluated by the kernel with every table's rows and every\nnode's widths evaluated once (`Tree.peakNeedF`). The kernel's time is bounded by\nthe verifier's time limit, not by heartbeats. -/\ntheorem peakAt : Tree.forceTables (Tree.litsOfF (ShorTreeSubmission.policy TreePolicySubmission.policy))\n    (fun L => Tree.peakNeedF (ShorTreeSubmission.policy TreePolicySubmission.policy) L\n      (ShorTreeSubmission.tree TreePolicySubmission.policy) 2048 2048)\n    = 235 := by\n  decide +kernel\n\n/-- **The qubit count**: for every angle and every pair of 2048-bit operand registers with the\nreserve the tree needs, the phase product lowered through this submission's tree, started with\nits two operands live, peaks at 4331 qubits, scratch included. -/\ntheorem qubits (phi : Angle) (x z : ExtReg) (hx : x.width = 2048) (hz : z.width = 2048)\n    (hws : Tree.WorkspaceOK (ShorTreeSubmission.policy TreePolicySubmission.policy) (ShorTreeSubmission.tree TreePolicySubmission.policy) x z) :\n    (Tree.lowerSignedPhaseProd (ShorTreeSubmission.policy TreePolicySubmission.policy) (ShorTreeSubmission.tree TreePolicySubmission.policy)\n        phi x z).peakQubitsFor (ShorTreeSubmission.policy TreePolicySubmission.policy).negation\n        (regQubitSet x.active \u222a regQubitSet z.active) = 4331 := by\n  rw [Tree.signedPhaseProductQubitsF _ (ShorTreeSubmission.policy_admissible TreePolicySubmission.policy) _ phi x z hws,\n    hx, hz, peakAt]\n\nend TreePolicyQubits\n\n#print axioms TreePolicyQubits.peakAt\n#print axioms TreePolicyQubits.qubits\n"
+ },
+ "stages": {
+  "kernel": 29.4,
+  "document": 3.7,
+  "audit": 1.8,
+  "qubits": 6.6,
+  "widths": 3.8,
+  "full-qubits": 139.9
+ },
+ "seconds": 195.4,
+ "login": "BeLazy167",
+ "ciVerification": {
+  "schema": "forshor-verification/v1",
+  "key": "9d2ed0e6622216ea1a223904dec578f3004c879b199aee600120ab1a5f9aeb43",
+  "headSha": "f1b4b437627fd452022a347880682c3ad9b64304",
+  "fingerprint": "9263539d111959cd504c6a7694f4c897a30a0f9cd81a8a4a628fa10eba474496",
+  "runId": "47176207671",
+  "runAttempt": 1,
+  "pullRequest": 215
+ }
+}
