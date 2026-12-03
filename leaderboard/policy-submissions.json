@@ -1416,6 +1416,40 @@
      "t": 47
     }
    }
+  },
+  {
+   "policy_id": "8dd15ffee5db7e3ff2bf27ea13caf65d0a14e154",
+   "digest": "670d2cc711e9fd57dee4c8dfaabd4db1c74dd829334f666cdf693f766a98c70d",
+   "mode": "PhaseProduct",
+   "board": "pp",
+   "sha256": "18a3d9dd2ee661c18b63342ad94ad2c6c684bad19ee5373344217e4a7a75842e",
+   "path": "results/policy-submissions/8dd15ffee5db7e3ff2bf27ea13caf65d0a14e154",
+   "source": {
+    "repository": "zapatacomputing/forshor-submissions",
+    "pr_number": 195,
+    "github_login": "npdeep",
+    "run_id": "47031912637",
+    "created_at": "2026-12-03T04:06:03Z"
+   },
+   "readout": "semiclassical",
+   "boards": [
+    "full"
+   ],
+   "aqft": {
+    "dataCarry": {
+     "choice": "arithmeticCT",
+     "t": 46
+    },
+    "schema": "forshor.aqft-driver/v1",
+    "scratch": {
+     "choice": "arithmeticCT",
+     "t": 45
+    },
+    "work": {
+     "choice": "arithmeticCT",
+     "t": 46
+    }
+   }
   }
  ]
 }
