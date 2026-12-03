@@ -30,8 +30,9 @@ SHAPE = ("one public `def` at column 0 directly inside `namespace PolicySubmissi
          "same line, nothing continuing it on the next line, no attribute or modifier line before it, and declared exactly once")
 SHIPPED_ONLY = f"the HRS-PP-hybrid comparator is accepted only in its shipped form `{HYBRID}` ({SHAPE}), on the PhaseProduct board"
 APPROX_ONLY = (f"`submittedHybridApproxCT` is accepted only beside `{HYBRID}`, as one structure literal on the line of its "
-               "declaration that sets only cutoff slots -- `t1`, `t2`, `t5` to `some (.truncated t)` or `some (.leadingBit t)`, "
-               "`wide`, `carry`, `accum`, `low` to `some t` (each may be `none`) -- with t a numeral, as " + SHAPE)
+               "declaration that sets only cutoff slots -- `t1`, `t2`, `t5` to `some (.truncated t)`, `some (.leadingBit t)` or "
+               "`some (.classic m)`, `wide`, `carry`, `accum`, `low` to `some t` (each may be `none`) -- with t and m numerals, as "
+               + SHAPE)
 DROPIN = EVAL / "starter" / "pack" / "examples" / "forshor_dropin.policy.json"
 
 

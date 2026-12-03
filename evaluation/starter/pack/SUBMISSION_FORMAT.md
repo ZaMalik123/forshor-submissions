@@ -124,7 +124,8 @@ an option**, because the three are not degrees of the same thing:
    The first is the existing scratch comparator of Steps 3 and 4; the second cuts nothing (exact CT); the third is
    route A. Each is identical to omission. The other comparator, `.hrsPPHybrid` ("HRS-PP-hybrid", the streamed
    PhaseProduct/CT comparator without a scratch register), an approximate CT that cuts something (one optional cutoff
-   per transform: `t1`, `t5` on `work`, `t2` on `data`, each `.truncated t` or ApproxQFT's `.leadingBit t`, and `wide`,
+   per transform: `t1`, `t5` on `work`, `t2` on `data`, each `.truncated t`, ApproxQFT's `.leadingBit t` or its
+   order-truncated `.classic m` (the cut the approximate-QFT driver's `classic m` role builds), and `wide`,
    `carry`, `accum`, `low` on the comparator's a = 1 members), a catalytic a = −M route other than A (`.leafY`,
    `.extendedHalf`, `.partialProductKicks`) and a `comparator` family in `submittedFullRunDesign` are **verified and
    priced by hosted intake** and published on the full board at `1e-2` only (a hybrid has no full-board row at the other

@@ -112,7 +112,12 @@ KNOWN_DUPLICATE_COLUMNS = [('check_full_run_selector', 'check_legacy_full_run_so
 #: and the exponent family's `fullrun/exponent-*`, `comparator/hybrid-exponent-coherent`), bodies unchanged: every verdict
 #: and every message of every row is identical under the rename. The digests that read those names moved with them
 #: (`SURFACE_DIGEST`, `PRE_EXPONENT_DIGEST`, `PRE_CMA_DIGEST`, `PRE_SYNTHESIS_DIGEST`); the earlier ones read none of them.
-SURFACE_DIGEST = '27b375e76c5c270062c26e2b603a6dd8b72f8ebbd9a6624dbaf1247ab5b322d3'
+#: And again when ApproxQFT's `classic` cut was admitted written directly in the hybrid's work and data slots
+#: (`27b375e7...` before, now `PRE_CLASSIC_DIGEST`): over the 1901 sources the corpus had then, NO verdict moved and only
+#: the approximate CT's shipped-form refusal did (re-checked by `pre_classic_digest`, which maps it back). The corpus
+#: gained two bodies (1941 sources): the classic cut in `t1`/`t2`/`t5`, admitted beside the hybrid, and on a comparator
+#: member, refused by name.
+SURFACE_DIGEST = '37d17d5a8a7ea315d7b05b8227a4e583997ab53e2c2750cc5a7a38b04ca1bb5a'
 
 HEADERS = {
     'policy': f'import {POLICY_IMPORT}\n',
@@ -247,6 +252,13 @@ BODIES = (
         + _DESIGN.format('synthesis := some .direct, comparatorRotations := some .mixedFallback')),
        ('fullrun/synthesis-hybrid-step', _MEASURED + 'def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid\n'
         + _DESIGN.format('step2 := some .fallback'))]
+    # ApproxQFT's `classic` cut written directly in the hybrid's work and data slots, admitted beside the hybrid; and on a
+    # comparator member, which takes a numeral only, refused by name.
+    + [('comparator/classic-cut', 'def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid\n'
+        'def submittedHybridApproxCT : Shor.HybridApproxCT := { t1 := some (.classic 60), t2 := some (.classic 60), '
+        't5 := some (.classic 60) }'),
+       ('comparator/classic-cut-member', 'def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid\n'
+        'def submittedHybridApproxCT : Shor.HybridApproxCT := { wide := some (.classic 60) }')]
     + [('plain/data', 'def points := #[1, 2, 3]'),
        ('plain/empty', ''),
        ('plain/banned', 'def p := by native_decide'),
@@ -472,7 +484,7 @@ _SYNTHESIS_SENTENCES = (('exact or approximate), catalytic phase-product steps a
 
 def _pre_synthesis_source(name):
     parts = name.split('|')
-    return not (len(parts) == 3 and parts[2].startswith(_SYNTHESIS_BODIES))
+    return _pre_classic_source(name) and not (len(parts) == 3 and parts[2].startswith(_SYNTHESIS_BODIES))
 
 
 def observe_pre_synthesis(source):
@@ -481,7 +493,37 @@ def observe_pre_synthesis(source):
         for new, old in _SYNTHESIS_SENTENCES:
             v = v.replace(new, old)
         return v
-    return {point: tuple(back(v) for v in row) for point, row in observe(source).items()}
+    return {point: tuple(back(v) for v in row) for point, row in observe_pre_classic(source).items()}
+
+
+#: The classic cut written directly (`.classic m` in `t1`/`t2`/`t5`): every row over the 1901 sources the corpus had
+#: before it (`SURFACE_DIGEST` then). It moved no verdict and one message, the approximate CT's shipped-form refusal,
+#: which now names the classic cut (480 observations on 120 sources). `pre_classic_digest` recomputes the rows with the
+#: CURRENT gate, maps that message back (`observe_pre_classic`), and compares. Every earlier baseline is recomputed
+#: through the same map.
+PRE_CLASSIC_DIGEST = '27b375e76c5c270062c26e2b603a6dd8b72f8ebbd9a6624dbaf1247ab5b322d3'
+_CLASSIC_BODIES = ('comparator/classic-',)
+_CLASSIC_SENTENCE = ('`t1`, `t2`, `t5` to `some (.truncated t)`, `some (.leadingBit t)` or `some (.classic m)`, `wide`, '
+                     '`carry`, `accum`, `low` to `some t` (each may be `none`) -- with t and m numerals, as ',
+                     '`t1`, `t2`, `t5` to `some (.truncated t)` or `some (.leadingBit t)`, `wide`, `carry`, `accum`, '
+                     '`low` to `some t` (each may be `none`) -- with t a numeral, as ')
+
+
+def _pre_classic_source(name):
+    parts = name.split('|')
+    return not (len(parts) == 3 and parts[2].startswith(_CLASSIC_BODIES))
+
+
+def observe_pre_classic(source):
+    """`observe`, with the approximate CT's refusal as it was before the classic cut was admitted directly."""
+    new, old = _CLASSIC_SENTENCE
+    return {point: tuple(v.replace(new, old) for v in row) for point, row in observe(source).items()}
+
+
+def pre_classic_digest():
+    """Every row, recomputed by the current gate, over exactly the sources the corpus had before the classic cut."""
+    observed = {name: observe_pre_classic(source) for name, source in sources() if _pre_classic_source(name)}
+    return digest(ENTRY_POINTS, observed), len(observed)
 
 
 def pre_synthesis_digest():

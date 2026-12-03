@@ -99,10 +99,11 @@ _MEASURED_DECL = {name: re.compile(rf'def[ \t]+{name}[ \t]*{form}[ \t]*(?:\n|\Z)
 # `hybrid` block the verifier prints), recognised in their shipped forms by the same walker under the same discipline as
 # the explicit defaults: one public `def` at column 0 directly inside `namespace PolicySubmission`, the repo's type,
 # the value on the statement's own line and nothing continuing it. The approximate CT is one structure literal that
-# names only cutoff slots, each `none` or a literal cutoff: `t1`/`t2`/`t5` take `some (.truncated t)` or
-# `some (.leadingBit t)`, the comparator's a = 1 members `wide`/`carry`/`accum`/`low` take `some t`. Lean decides
+# names only cutoff slots, each `none` or a literal cutoff: `t1`/`t2`/`t5` take `some (.truncated t)`,
+# `some (.leadingBit t)` or `some (.classic m)` (ApproxQFT's order-truncated plan, the cut the approximate-QFT driver's
+# `classic m` folds into), the comparator's a = 1 members `wide`/`carry`/`accum`/`low` take `some t`. Lean decides
 # validity (`PolicyCheck`'s `Shor.OptIn` rules); recognition here is lexical only.
-_CUT = rf'some[ \t]*\([ \t]*(?:\.|{_SHOR}HybridCut\.)(?:truncated|leadingBit)[ \t]+\d+[ \t]*\)'
+_CUT = rf'some[ \t]*\([ \t]*(?:\.|{_SHOR}HybridCut\.)(?:truncated|leadingBit|classic)[ \t]+\d+[ \t]*\)'
 _CT_SLOT = rf'(?:(?:t1|t2|t5)[ \t]*:=[ \t]*(?:none|{_CUT})|(?:wide|carry|accum|low)[ \t]*:=[ \t]*(?:none|some[ \t]+\d+))'
 _HYBRID_FORMS = {
     'submittedComparator': (rf':[ \t]*{_SHOR}ComparatorChoice[ \t]*:=[ \t]*(?:\.|{_SHOR}ComparatorChoice\.)hrsPPHybrid',
@@ -271,8 +272,9 @@ STEP3_SHIPPED_ONLY = ('the flag-carry Step 3 (`.flagCarry`) is accepted only bes
 #: Why a cutting approximate CT is refused when it is not the recognised literal, or not beside the hybrid.
 APPROX_CT_SHIPPED_ONLY = ('`submittedHybridApproxCT` is accepted only beside '
                           f'`{SHIPPED_HYBRID_FORM}`, as one structure literal on the line of its declaration that sets '
-                          'only cutoff slots -- `t1`, `t2`, `t5` to `some (.truncated t)` or `some (.leadingBit t)`, '
-                          '`wide`, `carry`, `accum`, `low` to `some t` (each may be `none`) -- with t a numeral, as '
+                          'only cutoff slots -- `t1`, `t2`, `t5` to `some (.truncated t)`, `some (.leadingBit t)` or '
+                          '`some (.classic m)`, '
+                          '`wide`, `carry`, `accum`, `low` to `some t` (each may be `none`) -- with t and m numerals, as '
                           f'{_HYBRID_FORM_RULE}')
 
 #: Why a comparator selector declared both as its explicit default and in a non-default shipped form is refused.
