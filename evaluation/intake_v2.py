@@ -406,8 +406,9 @@ def without_primitive(document: Any) -> Any:
     return {k: v for k, v in document.items() if k != PRIMITIVE_KEY}
 
 
-#: The pairs a full-board primitive is not priced with, refused by ForShor's names (Lean's `Shor.OptIn.aqftExclusive` and
-#: `Shor.OptIn.primitiveGlobalSynthesis`), on the verifier route and again at publication.
+#: The pairs a full-board primitive is not priced with, refused by ForShor's names (Lean's `Shor.OptIn.aqftExclusive`,
+#: `Shor.OptIn.catalyticStepPrimitive` and `Shor.OptIn.primitiveGlobalSynthesis`), on the verifier route and again at
+#: publication.
 PRIMITIVE_AQFT_REFUSAL = ("R:exclusive: submittedAqftDriver and submittedPrimitive are both set, and that pair is not "
                           "qualified (Shor.OptIn.aqftExclusive): remove one of them")
 PRIMITIVE_GLOBAL_SYNTHESIS_REFUSAL = (
@@ -415,16 +416,25 @@ PRIMITIVE_GLOBAL_SYNTHESIS_REFUSAL = (
     "(Shor.OptIn.primitiveGlobalSynthesis): the primitive re-synthesises every phase-product leaf rotation of the run, and "
     "the global `synthesis` field names every other rotation, so the two are not priced together; name the QFT families "
     "and phase-product steps instead")
+PRIMITIVE_CATALYTIC_STEP_REFUSAL = (
+    "R:catalytic-step-primitive: submittedPrimitive is refused together with a catalytic phase-product step "
+    "(Shor.OptIn.catalyticStepPrimitive): the primitive re-synthesises the phase-product leaf rotations that the catalytic "
+    "step replaces, and the two are not priced together; remove submittedPrimitive, or the catalytic step")
 
 
 def check_full_board_primitive_beside(document: Any) -> None:
     """A compiled export naming a full-board primitive names nothing it is not priced with: no approximate-QFT driver on
-    either multiplication, and no global synthesis method. Raises `Refused`."""
+    either multiplication, no catalytic phase-product step and no global synthesis method. Raises `Refused`."""
     if not isinstance(document, dict) or PRIMITIVE_KEY not in document:
         return
     if AQFT_KEY in document:
         raise Refused("format", PRIMITIVE_AQFT_REFUSAL)
     if FULL_RUN_KEY in document:
+        selection = document[FULL_RUN_KEY]
+        body = selection.get("design") if isinstance(selection, dict) else None
+        steps = body.get("phase_product") if isinstance(body, dict) else None
+        if isinstance(steps, dict) and any(isinstance(v, dict) and v.get("backend") == "catalytic" for v in steps.values()):
+            raise Refused("format", PRIMITIVE_CATALYTIC_STEP_REFUSAL)
         from export_v2 import fallback_overlay
         methods = fallback_rotations(without_primitive(document),
                                      hybrid=document.get(COMPARATOR_KEY) == COMPARATOR_LABEL)[1]
