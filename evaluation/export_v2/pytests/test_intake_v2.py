@@ -387,19 +387,26 @@ def test_forshor_timeout_is_incomplete_not_a_failed_proof(monkeypatch, tmp_path,
     receipt.write_text(json.dumps({"schema": intake_v2.VERIFICATION_SCHEMA}))
     monkeypatch.delenv("PUBLISHER_URL", raising=False)
     real_run = intake_v2.subprocess.run
+    expires = timeout
 
     def process(args, **kwargs):
-        if args[:2] == ["lake", step]:
-            if timeout:
-                raise intake_v2.subprocess.TimeoutExpired(args, kwargs["timeout"])
-            if step == "build":
-                print("error: proof failed", file=kwargs["stdout"])
-            return intake_v2.subprocess.CompletedProcess(args, 1, "", "proof failed")
         if args[0] in {"lake", "bash"}:
             return intake_v2.subprocess.CompletedProcess(args, 0)
         return real_run(args, **kwargs)
 
+    def lake(args, *, cwd=None, timeout=None, pass_fds=(), stdout_path=None, merge_stderr=False, **kw):
+        # ForShor's `lake` commands run under `tree_route.guard.run`; it answers with its record
+        if args[:2] != ["lake", step]:
+            return {"returncode": 0, "outcome": None, "reason": None, "signal": None, "stdout": "", "stderr": ""}
+        if expires:
+            return {"returncode": None, "outcome": "timeout", "reason": f"killed: timeout {timeout:g} s", "signal": None,
+                    "stdout": "", "stderr": ""}
+        if step == "build":
+            Path(stdout_path).write_text("error: proof failed\n")
+        return {"returncode": 1, "outcome": None, "reason": None, "signal": None, "stdout": "", "stderr": "proof failed"}
+
     monkeypatch.setattr(intake_v2.subprocess, "run", process)
+    monkeypatch.setattr(intake_v2.guard, "run", lake)
     code = intake_v2.main(["--no-publish", "--login", "tester", "--lean-policy", str(source), "--tree", str(tmp_path),
                            "--forshor-tree", str(tree), "--workdir", str(work), "--out", str(result)])
     got = json.loads(result.read_text())

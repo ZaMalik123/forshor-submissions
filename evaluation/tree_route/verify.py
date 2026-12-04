@@ -47,12 +47,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import summary_tex  # noqa: E402  (the shared rules for the optional summary.tex; evaluation/ is on the path wherever `tree_route` is importable)
 from . import ALLOWED_AXIOMS, DOCUMENT_SCHEMA, NAMESPACE, VERIFICATION_SCHEMA
 from . import board as boards
-from . import lean_modules, mirror, shape
+from . import guard, lean_modules, mirror, shape
 
 REPO = Path(__file__).resolve().parents[2]
 SUBMISSION_DIR = Path("ForShor/ShorVerification/Submission")
@@ -63,6 +63,8 @@ WIDTHS = SUBMISSION_DIR / "TreePolicyWidths.lean"
 FULL_QUBITS = SUBMISSION_DIR / "TreePolicyFullQubits.lean"
 TARGETS = ("TreePolicySubmission", "forshor_tree_policy_submission")
 EXE = "forshor_tree_policy_submission"
+#: Lean's own `-M` (its allocator's ceiling; the message below). Unchanged. The guard (`tree_route.guard`) adds NO memory cap by default:
+#: an optional cap on the whole process group's resident plus swapped pages is switched on with `POLICY_GUARD_CAP_MB` (see `Lake`).
 MEMORY_MB = 16384
 MEMORY_MESSAGE = "excessive memory consumption detected"
 #: What `TreePolicyCheck.lean` asserts with `#assert_axioms` (its build fails otherwise).
@@ -102,23 +104,17 @@ def digest_of(raw: dict) -> str:
 class Lake:
     """`lake` in a prepared ForShor checkout. A test replaces it with a fake that answers the same three calls."""
 
-    def __init__(self, tree: Path, timeout: float):
+    def __init__(self, tree: Path, timeout: float, cap_mb: Optional[int] = None):
+        # cap_mb: the group's memory cap in MiB; None (the default) reads POLICY_GUARD_CAP_MB, and unset there means NO cap
         self.tree, self.deadline = Path(tree), time.monotonic() + timeout
+        self.cap_mb = guard.cap_mb_from_env() if cap_mb is None else cap_mb
 
     def remaining(self) -> float:
         return max(5.0, self.deadline - time.monotonic())
 
     def _run(self, args: List[str], log: Path) -> Dict[str, Any]:
-        started = time.monotonic()
-        try:
-            proc = subprocess.run(args, cwd=self.tree, capture_output=True, text=True, timeout=self.remaining())
-            code, out, err = proc.returncode, proc.stdout, proc.stderr
-        except subprocess.TimeoutExpired as expired:
-            code = None
-            out = expired.stdout.decode("utf-8", "replace") if isinstance(expired.stdout, bytes) else (expired.stdout or "")
-            err = expired.stderr.decode("utf-8", "replace") if isinstance(expired.stderr, bytes) else (expired.stderr or "")
-        record = {"args": args, "returncode": code, "seconds": round(time.monotonic() - started, 1), "stdout": out,
-                  "stderr": err}
+        record = {"args": args, **guard.run(args, cwd=self.tree, timeout=self.remaining(),
+                                            cap_bytes=None if self.cap_mb is None else self.cap_mb << 20)}
         log.write_text(json.dumps(record, indent=1), encoding="utf-8")
         return record
 
@@ -144,12 +140,25 @@ def _messages(stdout: str) -> List[dict]:
     return out
 
 
-def _limit(record: Dict[str, Any]) -> Optional[str]:
-    if record["returncode"] is None:
-        return "time limit"
+def _limit(record: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """`(kind, sentence)` when the command stopped on a resource limit, `kind` being `timeout` or `memory` (the check names the
+    notifier and the CLI already treat as not-a-verdict), else None."""
+    outcome = record.get("outcome")
+    if outcome == "timeout" or (outcome is None and record["returncode"] is None):
+        return "timeout", "time limit"
+    if outcome == "memory":
+        return "memory", f"memory limit ({record.get('reason') or 'the guard cap'})"
     if MEMORY_MESSAGE in record["stdout"] or MEMORY_MESSAGE in record["stderr"]:
-        return f"memory limit ({MEMORY_MB} MB)"
+        return "memory", f"memory limit ({MEMORY_MB} MB)"
+    killed = guard.sigkill_code(record["returncode"], record["stdout"], record["stderr"])
+    if killed is not None:                       # the OOM killer's own SIGKILL (real `lake build` reports it as exit 1 and a "Lean exited with code 137" line)
+        return "memory", f"memory limit (the command was killed with SIGKILL, code {killed}: the runner's out-of-memory killer)"
     return None
+
+
+def _limit_stop(limit: Tuple[str, str], stage: str, doing: str) -> "Stop":
+    kind, sentence = limit
+    return Stop("unverified", stage, f"{sentence} reached {doing}", check=kind)
 
 
 def _first_error(record: Dict[str, Any]) -> str:
@@ -391,7 +400,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         built = lake.build(logs / "kernel.json")
         stages["kernel"] = built["seconds"]
         if (limit := _limit(built)):
-            raise Stop("unverified", "kernel", f"{limit} reached while checking the submission")
+            raise _limit_stop(limit, "kernel", "while checking the submission")
         if built["returncode"] != 0:
             detail = _first_error(built)
             raise Stop("refused", "axioms" if "axiom" in detail else "kernel", detail)
@@ -399,7 +408,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         printed = lake.exe([str(rules["n"])], logs / "document.json")
         stages["document"] = printed["seconds"]
         if (limit := _limit(printed)):
-            raise Stop("unverified", "document", f"{limit} reached while printing the submission")
+            raise _limit_stop(limit, "document", "while printing the submission")
         document = _document(printed)
         raw = document["raw"]
         record.update(printed=document, digest=digest_of(raw))
@@ -408,7 +417,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         audited = lake.lean(AUDIT, logs / "audit.json")
         stages["audit"] = audited["seconds"]
         if (limit := _limit(audited)):
-            raise Stop("unverified", "audit", f"{limit} reached in the audit module")
+            raise _limit_stop(limit, "audit", "in the audit module")
         if audited["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(audited["stdout"])):
             raise Stop("unverified", "audit", "the kernel did not bind the printed document to the submission: "
                                               + _first_error(audited))
@@ -483,7 +492,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
             proved = lake.lean(QUBITS, logs / "qubits.json")
             stages["qubits"] = proved["seconds"]
             if (limit := _limit(proved)):
-                raise Stop("unverified", "qubits", f"{limit} reached while proving the qubit count")
+                raise _limit_stop(limit, "qubits", "while proving the qubit count")
             if proved["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(proved["stdout"])):
                 raise Stop("unverified", "qubits", "the kernel did not confirm the claimed qubit count: " + _first_error(proved))
             axioms.update(axiom_report(proved))
@@ -498,7 +507,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         widths = lake.lean(WIDTHS, logs / "widths.json")
         stages["widths"] = widths["seconds"]
         if (limit := _limit(widths)):
-            raise Stop("unverified", "widths", f"{limit} reached while checking the tree's widths")
+            raise _limit_stop(limit, "widths", "while checking the tree's widths")
         if widths["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(widths["stdout"])):
             raise Stop("unverified", "widths", "the kernel did not confirm the widths the price uses: " + _first_error(widths))
         axioms.update(axiom_report(widths))
@@ -520,7 +529,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         full = lake.lean(FULL_QUBITS, logs / "full_qubits.json")
         stages["full-qubits"] = full["seconds"]
         if (limit := _limit(full)):
-            raise Stop("unverified", "full-qubits", f"{limit} reached while proving the full board's qubit count")
+            raise _limit_stop(limit, "full-qubits", "while proving the full board's qubit count")
         if full["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(full["stdout"])):
             raise Stop("unverified", "full-qubits",
                        "the kernel did not confirm the full board's qubit count: " + _first_error(full))

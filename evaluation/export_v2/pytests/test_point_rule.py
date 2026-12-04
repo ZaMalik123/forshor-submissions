@@ -391,12 +391,14 @@ def test_intake_admits_a_non_dyadic_policy_only_on_forshors_kernel(tmp_path, mon
     def check_output(cmd, cwd=None, text=None):
         return state["head"] + "\n" if cmd[1] == "rev-parse" else state["dirty"]
 
-    def run(cmd, cwd=None, stdout=None, stderr=None, timeout=None, pass_fds=None):
+    def run(cmd, *, cwd=None, timeout=None, pass_fds=(), stdout_path=None, merge_stderr=False, **kw):
+        # the lake command goes through `tree_route.guard.run` (its record, not a CompletedProcess)
         calls.append(list(cmd))
-        return sp.CompletedProcess(cmd, state["rc"])
+        Path(stdout_path).write_text("")                      # the real guard opens the log, as `open(log, "w")` did
+        return {"returncode": state["rc"], "outcome": None, "reason": None, "signal": None, "stdout": "", "stderr": ""}
 
     monkeypatch.setattr(intake_v2.subprocess, "check_output", check_output)
-    monkeypatch.setattr(intake_v2.subprocess, "run", run)
+    monkeypatch.setattr(intake_v2.guard, "run", run)
     ladder = pr.check_policy(SCALED_ADD, 2048)["exact_ladder"]
     printed = {**printed_of(SCALED_ADD), "board_check": board_check_of(ladder)}
 

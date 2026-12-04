@@ -352,6 +352,29 @@ class OptionalSummary(unittest.TestCase):
         self.assertIn("does not carry the summary", result["checks"][-1]["details"])
         self.assertIsNone(result["verification"])
 
+    def test_a_tree_stopped_on_a_limit_names_the_memory_or_timeout_check_and_gets_the_banner(self):
+        """The tree route says `check` for a resource stop (its stage stays in `stage`): the check is then `memory` or `timeout`, which `summary()` and the notifier
+        already read as not-a-verdict. An older result without `check` still names the stage."""
+        for check in ("memory", "timeout"):
+            self.tree_stop = {"status": "unverified", "stage": "full-qubits", "check": check, "detail": "x reached while proving", "verified": False, "refused": False}
+            code, result = self.run_tree_stop()
+            self.assertEqual((code, result["checks"][-1]["name"], result["checks"][-1]["status"] == "success"), (1, check, False))
+            text = (self.out / "table-generation-summary.md").read_text()
+            self.assertIn("Stopped: memory limit reached" if check == "memory" else "Stopped: time limit reached", text)
+        self.tree_stop = {"status": "unverified", "stage": "widths", "detail": "d", "verified": False, "refused": False}
+        self.assertEqual(self.run_tree_stop()[1]["checks"][-1]["name"], "widths")
+
+    def run_tree_stop(self):
+        script = self.tmp / "stub_stop.py"
+        script.write_text("import json, sys\n"
+                          f"o = {self.tree_stop!r}\n"
+                          "open(sys.argv[sys.argv.index('--out') + 1], 'w').write(json.dumps(o))\n")
+        wrapper = self.tmp / "stub_stop.sh"
+        wrapper.write_text(f"#!/bin/sh\nshift 2\nexec {sys.executable} {script} \"$@\"\n")
+        wrapper.chmod(0o755)
+        (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
+        return self.run_pv(files=[pv.SUBMISSION], env={**self.env, "ENGINE_PYTHON": str(wrapper)})
+
     def test_a_summary_alone_is_not_a_submission(self):
         self.summary_path().write_text("hello\n")
         code, result = self.run_pv(files=[pv.SUMMARY])

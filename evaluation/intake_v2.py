@@ -46,6 +46,7 @@ sys.path.insert(0, str(HERE / "starter" / "pack" / "harness"))
 from publish import RetryPublication, request_json  # noqa: E402  (v1 helpers, unchanged)
 from publish_v2 import ModelMismatch, ReservedHandle, policy_name, publish_v2_with_recovery  # noqa: E402
 from export_v2.attempt import AttemptBusy, exclusive_attempt  # noqa: E402
+from tree_route import guard  # noqa: E402  (the tree route's process-group guard: ForShor's own `lake` commands run under it too)
 from export_v2.point_rule import GENERAL as GENERAL_POINTS  # noqa: E402
 from export_v2 import phase_leaf  # noqa: E402  (the PhaseProduct leaf's one parser)
 import summary_tex  # noqa: E402  (the shared rules for the optional summary.tex)
@@ -235,12 +236,8 @@ def general_kernel_envelope(policy_json: Dict[str, Any], printed: Any, forshor_t
     board_log = Path(workdir).resolve() / "forshor-board.log"
     log("  ForShor's kernel: the exact ladder (lake build PolicyBoardLadder) ...")
     with exclusive_attempt(Path(workdir).resolve() / ".forshor-build.lock") as lock_fd:
-        try:
-            with open(board_log, "w") as out:
-                built = subprocess.run(["lake", "build", "PolicyBoardLadder"], cwd=built_tree, stdout=out,
-                                       stderr=subprocess.STDOUT, timeout=timeout, pass_fds=(lock_fd,))
-        except subprocess.TimeoutExpired:
-            raise Incomplete("timeout", f"the kernel check of the exact ladder reached its {timeout:g}s time limit") from None
+        built = _guarded_lake(["lake", "build", "PolicyBoardLadder"], built_tree, timeout, lock_fd, board_log,
+                              "the kernel check of the exact ladder", f"the kernel check of the exact ladder reached its {timeout:g}s time limit")
     if built.returncode != 0:
         raise Incomplete("unverified", "ForShor's kernel did not confirm the exact ladder that its document and the Python "
                                        "cross-check agree on: " + lean_build_errors(board_log.read_text()))
@@ -1360,6 +1357,29 @@ def lean_build_errors(text: str) -> str:
     return "\n".join(kept)
 
 
+def _guarded_lake(args: List[str], cwd: Path, timeout: float, lock_fd: int, log: Optional[Path], subject: str,
+                  timed_out: str) -> "subprocess.CompletedProcess":
+    """`subprocess.run` of a ForShor `lake` command, as the tree route runs its own (`tree_route.guard`): in its own process group, so a
+    time limit ends `lean` too, and a command the system's out-of-memory killer ended is `Incomplete("memory")`, not a refusal of the policy.
+    There is no memory cap by default; `POLICY_GUARD_CAP_MB` switches one on (a stop on it is `Incomplete("memory")` too). `log` takes stdout
+    and stderr together as they are written (the `lake build` form); None captures both as text. A command that ends by itself returns what
+    `subprocess.run` returned, unchanged."""
+    cap_mb = guard.cap_mb_from_env()          # no memory cap unless the operator set POLICY_GUARD_CAP_MB
+    ran = guard.run(args, cwd=cwd, timeout=timeout, cap_bytes=None if cap_mb is None else cap_mb << 20, pass_fds=(lock_fd,),
+                    stdout_path=log, merge_stderr=log is not None)
+    if ran["outcome"] == "timeout":
+        raise Incomplete("timeout", timed_out)
+    if ran["outcome"] == "memory":
+        raise Incomplete("memory", f"{subject} reached the memory limit ({ran['reason']})")
+    texts = (ran["stdout"], ran["stderr"])
+    if log is not None and ran["returncode"] not in (None, 0):
+        texts += (log.read_text(errors="replace"),)          # `lake build` logs its killed `lean` child here and exits 1
+    killed = guard.sigkill_code(ran["returncode"], *texts)
+    if killed is not None:
+        raise Incomplete("memory", f"{subject} was killed with SIGKILL (code {killed}): the runner's out-of-memory killer")
+    return subprocess.CompletedProcess(args, ran["returncode"], ran["stdout"], ran["stderr"])
+
+
 def forshor_build(forshor_tree: Path, template: str, workdir: Path, timeout: int = 7200, kind: str = "pp", *,
                   qualify_readout: bool = False, qualify_primitive: bool = False) -> Dict[str, Any]:
     """The Lean file as ForShor's template (`kind`: `pp` or `ptp`), in a disposable copy of the checkout: ForShor's lexical gate, its build, then the document its
@@ -1420,20 +1440,15 @@ def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_reado
     if gate.returncode != 0:
         raise Refused("lexical", "ForShor's lexical gate refused the file: " + (gate.stdout + gate.stderr)[-500:].strip())
     log = workdir / "forshor.log"
-    try:
-        with open(log, "w") as out:
-            built = subprocess.run(["lake", "build", *targets], cwd=tree, stdout=out, stderr=subprocess.STDOUT, timeout=timeout, pass_fds=(lock_fd,))
-    except subprocess.TimeoutExpired:
-        raise Incomplete("timeout", f"ForShor's Lean build reached its {timeout:g}s time limit") from None
+    built = _guarded_lake(["lake", "build", *targets], tree, timeout, lock_fd, log, "ForShor's Lean build",
+                          f"ForShor's Lean build reached its {timeout:g}s time limit")
     if built.returncode != 0:
         text = log.read_text()
         if kind == "pp" and "board_check" in lean_build_errors(text):
             raise Refused("check", BOARD_CHECK_FAILED + lean_build_errors(text))
         raise Refused("forshor", BUILD_FAILED + lean_build_errors(text))
-    try:
-        printed = subprocess.run(["lake", "exe", *exe], cwd=tree, capture_output=True, text=True, timeout=timeout, pass_fds=(lock_fd,))
-    except subprocess.TimeoutExpired:
-        raise Incomplete("timeout", f"ForShor's circuit extraction and checks reached their {timeout:g}s time limit") from None
+    printed = _guarded_lake(["lake", "exe", *exe], tree, timeout, lock_fd, None, "ForShor's circuit extraction and checks",
+                            f"ForShor's circuit extraction and checks reached their {timeout:g}s time limit")
     if printed.returncode != 0:
         raise Refused("forshor", "ForShor's check refused the policy: " + (printed.stderr or printed.stdout)[-500:])
     if target.read_bytes() != source:

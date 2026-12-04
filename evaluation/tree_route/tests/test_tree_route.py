@@ -560,8 +560,39 @@ def test_stages_refuse_or_withhold_at_the_stage_that_fails(tmp_path):
     assert verify.DETERMINISTIC_NOTE in split["detail"]
     slow = run(tmp_path / "e", timeout_at="kernel")[0]
     assert (slow["status"], slow["phase"]) == ("unverified", "kernel") and "time limit" in slow["detail"]
+    assert slow["check"] == "timeout"                       # a resource stop names its limit; the stage stays in `phase`
     axioms = run(tmp_path / "f", axioms=("propext", "sorryAx"))[0]
     assert (axioms["status"], axioms["phase"]) == ("refused", "axioms")
+
+
+@pytest.mark.parametrize("code,output", [(137, ""), (-9, ""),
+                                         (1, "error: Lean exited with code 137\nerror: build failed")])   # real `lake build`: exit 1 and this line
+def test_a_kernel_stage_killed_by_the_out_of_memory_killer_is_a_memory_stop_not_a_refusal(tmp_path, code, output):
+    """The runner's OOM killer takes `lean` under `lake build`; real Lake does not forward the code: it logs `error: Lean exited with code 137` and exits 1.
+    That was `refused kernel`, a verdict on the tree."""
+    result = run(tmp_path, build_rc=code, build_out=output)[0]
+    assert (result["status"], result["phase"], result["check"]) == ("unverified", "kernel", "memory")
+    assert "memory limit" in result["detail"] and "out-of-memory killer" in result["detail"]
+
+
+def test_a_failed_proof_is_still_a_refusal_and_names_no_limit(tmp_path):
+    for rc, text in ((1, "error: wellFormed: decide failed"), (2, "error: wellFormed: decide failed"), (-11, "error: wellFormed: decide failed"),
+                     (1, "error: Lean exited with code 1"),                              # another child code
+                     (1, "note: error: Lean exited with code 137"),                       # not at a line start
+                     (0, "error: Lean exited with code 137")):                            # a build that succeeded is not read from its text
+        result = run(tmp_path / f"{rc}-{len(text)}", build_rc=rc, build_out=text)[0]
+        if rc:
+            assert (result["status"], result["phase"]) == ("refused", "kernel") and "check" not in result, (rc, text)
+
+
+def test_the_command_line_summary_carries_the_limit_check_only_when_there_is_one(tmp_path, monkeypatch):
+    for check in ("memory", None):
+        result = {"status": "unverified", "phase": "kernel", "detail": "d", **({"check": check} if check else {})}
+        monkeypatch.setattr(verify, "verify", lambda *a, **k: result)
+        (tmp_path / "Policy.lean").write_text("x")
+        out = tmp_path / f"out-{check}.json"
+        verify.main(["--lean-policy", str(tmp_path / "Policy.lean"), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
+        assert json.loads(out.read_text()).get("check") == check
 
 
 def test_a_printed_document_the_mirror_disagrees_with_is_a_deterministic_tool_failure(tmp_path):
@@ -700,6 +731,7 @@ def test_a_stopped_run_reports_where_its_lean_seconds_went(tmp_path):
                            lake=FakeLake(tmp_path / "t", document(), timeout_at="full-qubits"), pricer=fake_pricer,
                            full_extras=lambda raw: {4095: 416, 4096: 416}, timeout=2400)
     assert (result["status"], result["phase"]) == ("unverified", "full-qubits")
+    assert result["check"] == "timeout"
     assert "time limit reached while proving the full board's qubit count" in result["detail"]
     assert "Lean seconds by stage: kernel 1, document 1, audit 1, qubits 1, widths 1, full-qubits 1;" in result["detail"]
     assert "of the 2400 s budget" in result["detail"]
