@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -8,7 +9,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from policy_environment import configuration, build, run_with_disk_budget, share_matching_dependencies
+from policy_environment import (await_toolchain, build, configuration, run_with_disk_budget, run_with_retry,
+                                share_matching_dependencies)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -125,3 +127,159 @@ class PolicyEnvironmentTests(unittest.TestCase):
             # Restored relative links remain safe to prepare again.
             share_matching_dependencies(destination, source)
             self.assertTrue(shared.is_dir())
+
+
+def _build_with(env, directory, **kwargs):
+    """`build` with every external effect patched out; returns the `lake` commands run, the timing records, and the share mock."""
+    config = configuration(ROOT)
+    with patch('policy_environment.subprocess.check_output', return_value=config['forshor']['ref']), \
+         patch('policy_environment.share_matching_dependencies') as share, \
+         patch('policy_environment.verify_mathlib_cache'), \
+         patch('policy_environment.time.sleep'), \
+         patch.dict('os.environ', env), \
+         patch('policy_environment.run_with_disk_budget') as run:
+        log = Path(directory) / 'bootstrap.json'
+        build(ROOT, Path(directory), log, **kwargs)
+        return [c.args[0] for c in run.call_args_list], json.loads(log.read_text()), share
+
+
+class CacheGetSkipTests(unittest.TestCase):
+    """The Mathlib fetch is skipped only for an exact cache hit that still holds the compiled Mathlib."""
+
+    def test_cache_get_skipped_only_on_exact_hit_with_sentinel(self):
+        get = ['lake', 'exe', 'cache', 'get', 'Mathlib']
+        with tempfile.TemporaryDirectory() as directory:
+            commands, records, _ = _build_with({'POLICY_FORSHOR_CACHE_HIT': 'true', 'POLICY_STO_CACHE_HIT': 'true'}, directory)
+        self.assertEqual(commands.count(get), 0)
+        self.assertEqual([c[:2] for c in commands], [['lake', 'build'], ['lake', 'build']])
+        self.assertEqual([r.get('skipped') for r in records], ['exact cache hit', None, 'exact cache hit', None])
+        self.assertTrue(all(r['success'] for r in records))
+
+    def test_only_the_tree_that_hit_is_skipped(self):
+        get = ['lake', 'exe', 'cache', 'get', 'Mathlib']
+        with tempfile.TemporaryDirectory() as directory:
+            commands, records, _ = _build_with({'POLICY_FORSHOR_CACHE_HIT': 'true', 'POLICY_STO_CACHE_HIT': 'false'}, directory)
+        self.assertEqual(commands.count(get), 1)
+        self.assertEqual([r['cacheHit'] for r in records], [True, True, False, False])
+
+    def test_fallback_restore_or_miss_always_fetches(self):
+        get = ['lake', 'exe', 'cache', 'get', 'Mathlib']
+        for env in ({}, {'POLICY_FORSHOR_CACHE_HIT': 'false', 'POLICY_FORSHOR_MATCHED_KEY': 'policy-forshor-v2-Linux-X64-old'}, {'POLICY_FORSHOR_CACHE_HIT': ''}):
+            with tempfile.TemporaryDirectory() as directory:
+                commands, records, _ = _build_with({'POLICY_STO_CACHE_HIT': '', **env}, directory)
+            self.assertEqual(commands.count(get), 2, env)
+        self.assertEqual(records[0]['matchedKey'], None)
+
+    def test_exact_hit_without_the_compiled_mathlib_still_fetches_then_refuses(self):
+        config = configuration(ROOT)
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('policy_environment.subprocess.check_output', return_value=config['forshor']['ref']), \
+             patch.dict('os.environ', {'POLICY_FORSHOR_CACHE_HIT': 'true'}), \
+             patch('policy_environment.run_with_disk_budget') as run:
+            with self.assertRaisesRegex(RuntimeError, 'refusing to rebuild Mathlib'):
+                build(ROOT, Path(directory), Path(directory) / 'bootstrap.json')
+            self.assertEqual([c.args[0] for c in run.call_args_list], [['lake', 'exe', 'cache', 'get', 'Mathlib']])
+
+    def test_matched_key_is_recorded_for_the_first_real_measurement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, records, _ = _build_with({'POLICY_FORSHOR_MATCHED_KEY': 'policy-forshor-v2-Linux-X64-abc', 'POLICY_STO_MATCHED_KEY': ''}, directory)
+        self.assertEqual({r['matchedKey'] for r in records if r['tree'] == 'ForShor'}, {'policy-forshor-v2-Linux-X64-abc'})
+        self.assertEqual({r['matchedKey'] for r in records if r['tree'] == 'STO'}, {None})
+
+    def test_skip_sto_builds_only_forshor_and_never_shares_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            commands, records, share = _build_with({}, directory, build_sto=False)
+        share.assert_not_called()
+        self.assertEqual([(r['tree'], r['stage']) for r in records], [('ForShor', 'dependencies'), ('ForShor', 'build')])
+        self.assertEqual(len(commands), 2)
+        with tempfile.TemporaryDirectory() as directory:
+            commands, records, share = _build_with({}, directory)
+        share.assert_called_once()
+        self.assertEqual(len(records), 4)
+
+
+class RetryTests(unittest.TestCase):
+    def test_cache_get_retries_network_failures_not_disk_failures(self):
+        failure = subprocess.CalledProcessError(1, ['lake'])
+        with patch('policy_environment.time.sleep') as sleep, \
+             patch('policy_environment.run_with_disk_budget', side_effect=[failure, failure, None]) as run:
+            run_with_retry(['lake'], ROOT, {})
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [5, 20])
+        with patch('policy_environment.time.sleep'), \
+             patch('policy_environment.run_with_disk_budget', side_effect=RuntimeError('disk budget')) as run:
+            with self.assertRaisesRegex(RuntimeError, 'disk budget'):
+                run_with_retry(['lake'], ROOT, {})
+            self.assertEqual(run.call_count, 1)
+        with patch('policy_environment.time.sleep'), \
+             patch('policy_environment.run_with_disk_budget', side_effect=[failure, failure, failure]) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                run_with_retry(['lake'], ROOT, {})
+            self.assertEqual(run.call_count, 3)
+
+    def test_only_the_fetch_is_retried_never_a_build(self):
+        config = configuration(ROOT)
+        failure = subprocess.CalledProcessError(1, ['lake'])
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('policy_environment.subprocess.check_output', return_value=config['forshor']['ref']), \
+             patch('policy_environment.share_matching_dependencies'), patch('policy_environment.verify_mathlib_cache'), \
+             patch('policy_environment.time.sleep'), \
+             patch('policy_environment.run_with_disk_budget', side_effect=[None, failure]) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                build(ROOT, Path(directory), Path(directory) / 'bootstrap.json')
+            self.assertEqual(run.call_count, 2)
+
+
+class ToolchainMarkerTests(unittest.TestCase):
+    def test_toolchain_prefetch_marker_protocol(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory)
+            # Nothing started (no pid file): the old behaviour, no waiting, no install.
+            with patch('policy_environment.subprocess.run') as run:
+                self.assertEqual(await_toolchain([ROOT], marker), 'off')
+                self.assertEqual(await_toolchain([ROOT], None), 'off')
+                run.assert_not_called()
+            (marker / 'pid').write_text(str(os.getpid()))
+            (marker / 'done').write_text('')
+            with patch('policy_environment.subprocess.run') as run:
+                self.assertEqual(await_toolchain([ROOT], marker), 'done')
+                run.assert_not_called()
+            (marker / 'done').unlink()
+            (marker / 'failed').write_text('')
+            with patch('policy_environment.subprocess.run') as run:
+                self.assertEqual(await_toolchain([ROOT, Path('/x')], marker), 'foreground')
+            command = run.call_args.args[0]
+            self.assertEqual(command[0], 'bash')
+            self.assertTrue(command[1].endswith('prefetch_toolchain.sh'))
+            self.assertEqual(command[2:], [str(ROOT), '/x'])
+            self.assertEqual(run.call_args.kwargs['env']['POLICY_TOOLCHAIN_DIR'], str(marker))
+
+    def test_a_vanished_background_process_falls_back_at_once(self):
+        with tempfile.TemporaryDirectory() as directory, patch('policy_environment.subprocess.run') as run, \
+             patch('policy_environment.time.sleep', side_effect=AssertionError('waited for a process that is gone')):
+            marker = Path(directory)
+            gone = subprocess.Popen(['true']); gone.wait()
+            (marker / 'pid').write_text(str(gone.pid))
+            self.assertEqual(await_toolchain([ROOT], marker, wait=600), 'foreground')
+            run.assert_called_once()
+
+    def test_a_slow_background_process_is_stopped_and_replaced_after_the_wait(self):
+        with tempfile.TemporaryDirectory() as directory, patch('policy_environment.subprocess.run') as run, \
+             patch('policy_environment.time.sleep'), patch('policy_environment.os.killpg') as kill:
+            marker = Path(directory)
+            (marker / 'pid').write_text(str(os.getpid()))
+            self.assertEqual(await_toolchain([ROOT], marker, wait=0), 'foreground')
+            kill.assert_called_once_with(os.getpid(), signal.SIGTERM)
+            run.assert_called_once()
+
+    def test_build_waits_for_the_toolchain_before_any_lake_call(self):
+        order = []
+        config = configuration(ROOT)
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('policy_environment.subprocess.check_output', return_value=config['forshor']['ref']), \
+             patch('policy_environment.share_matching_dependencies'), patch('policy_environment.verify_mathlib_cache'), \
+             patch('policy_environment.await_toolchain', side_effect=lambda *a, **k: order.append('toolchain')), \
+             patch('policy_environment.run_with_disk_budget', side_effect=lambda *a, **k: order.append('lake')):
+            build(ROOT, Path(directory), Path(directory) / 'bootstrap.json')
+        self.assertEqual(order[0], 'toolchain')
+        self.assertEqual(order.count('toolchain'), 1)

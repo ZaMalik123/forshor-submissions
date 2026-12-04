@@ -111,11 +111,25 @@ jobs:
       - name: Select the verified submission format
         id: format
         run: |
-          python3 - <<'PYCODE' >> "$GITHUB_OUTPUT"
+          python3 -B - <<'PYCODE' >> "$GITHUB_OUTPUT"
           import json
+          import sys
           from pathlib import Path
           result = json.loads(Path('submission/artifacts/table-generation-submission-result.json').read_text())
-          print('kind=' + ('policy' if result.get('kind') == 'policy' else 'table'))
+          kind = 'policy' if result.get('kind') == 'policy' else 'table'
+          print('kind=' + kind)
+          # `route` only decides whether the STO build is needed. It uses the verifier's own is_tree_file; any doubt (an older
+          # verifier without it, an unreadable file) leaves 'band', which builds everything as before.
+          route = 'band'
+          if kind == 'policy':
+              try:
+                  sys.path.insert(0, 'verifier')
+                  from scripts.policy_verifier import is_tree_file
+                  if is_tree_file(Path('submission/TableGeneration/Submission/Policy.lean').read_text(errors='replace')):
+                      route = 'tree'
+              except Exception:
+                  pass
+          print('route=' + route)
           PYCODE
 
       - name: Checkout current trusted policy controls
@@ -168,6 +182,9 @@ jobs:
       - name: Prepare policy Lean checkers
         if: steps.format.outputs.kind == 'policy'
         uses: ./verifier/.github/actions/policy-lean-environment
+        with:
+          # A tree submission reads only three files of the STO checkout (lean-toolchain, lake-manifest.json, PROVENANCE.md).
+          build-sto: ${{ steps.format.outputs.route != 'tree' }}
 
       # Restore the build cache produced by `lean-build-cache.yml` on `main`.
       #
