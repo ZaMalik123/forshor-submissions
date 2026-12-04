@@ -266,6 +266,23 @@ def bands_evidence(policy_json: Dict[str, Any], *, sto_tree: Optional[Path], wor
     return tree_general_envelope(policy_json, Path(sto_tree), out, kernel)
 
 
+def _palette_gate(policy_json: Dict[str, Any], *, sto_tree: Optional[Path], workdir: Path, mirror_fn, document: Dict[str, Any],
+                  widths_sha256: str, forshor_commit: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The board's evidence for the palette (`bands_evidence`) and the policy check's verdict on it (`stomirror_from_envelope`): the envelope,
+    or None when there is no STO checkout; a `Stop` when the board or the policy check refuses. Python only: it needs the printed document, the
+    policy and the sha-256 of the widths module's text, not the widths proof. Run twice per verification, an early dry run into another
+    directory and the real call (see `verify`)."""
+    envelope = bands_evidence(policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn, document=document,
+                              widths_sha256=widths_sha256, forshor_commit=forshor_commit)
+    if envelope is not None:
+        from export_v2 import epoch
+        from export_v2.evidence import stomirror_from_envelope
+        accepted, why = stomirror_from_envelope(envelope, policy_json, epoch.model_of(), "pp")
+        if accepted is None:
+            raise Stop("refused", "mirror", f"the policy check does not accept the bands: {why}")
+    return envelope
+
+
 def selection_record(raw: dict, document: dict, source: str) -> Dict[str, Any]:
     """The readout route's verification of the printed document's selections (the readout, the full-run design, the
     synthesis methods, the driver, the HRS-PP-hybrid, the full-board primitive), through the functions a band policy's
@@ -352,6 +369,11 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
             lake = Lake(_prepare(Path(forshor_tree), workdir, source_bytes), timeout)
         logs = workdir / "logs"
         logs.mkdir(exist_ok=True)
+        if sto_tree is not None and mirror_fn is None:        # the pin a tree's palette is admitted at: an environment error, known before any Lean runs
+            from export_v2.readout_overlay import VERIFIER_PIN
+            if (commit := checkout_commit(forshor_tree)) != VERIFIER_PIN:
+                raise Stop("refused", "points", f"a tree's palette is admitted by ForShor's kernel at the pinned verifier "
+                                                f"{VERIFIER_PIN[:9]}, and this check ran at {str(commit)[:9]}")
 
         built = lake.build(logs / "kernel.json")
         stages["kernel"] = built["seconds"]
@@ -407,6 +429,21 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         lean_price = next((p for p in document["prices"] if p["n"] == rules["n"]), None)
         if lean_price is None:
             raise Stop("tool-failure", "price", f"ForShor printed no Lean-model price at the board width {rules['n']}", deterministic=True)
+
+        # The palette gate needs the document, the policy and the sha-256 of the widths module's text, all known now: run it as a dry run (its
+        # evidence goes to another directory, so a run that later stops leaves no envelope) before the Lean stages that cost minutes. The real
+        # call after the widths proof is unchanged and sets `record["envelope"]`.
+        if sto_tree is not None or mirror_fn is not None:
+            from export_v2 import tree_overlay
+            try:
+                _palette_gate(policy_json, sto_tree=sto_tree, workdir=workdir / "preflight", mirror_fn=mirror_fn, document=document,
+                              widths_sha256=sha256_bytes(lean_modules.widths_source(
+                                  rules["n"], tree_overlay.width_code(raw, rules["n"])).encode("utf-8")),
+                              forshor_commit=checkout_commit(forshor_tree))
+            except Stop:                    # the late call used to leave its evidence for "Collect compact policy diagnostics" on a refusal: keep that
+                if (workdir / "preflight" / "evidence").is_dir():
+                    shutil.copytree(workdir / "preflight" / "evidence", workdir / "evidence", dirs_exist_ok=True)
+                raise
 
         qubit_proof = None
         axioms = axiom_report(audited)
@@ -466,15 +503,9 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
                                      "theorem": f"{lean_modules.FULL_QUBITS_NAMESPACE}.fullQubits", "extra": full_extra,
                                      "source": full_source, "sha256": sha256_bytes(full_source.encode("utf-8"))}
 
-        envelope = bands_evidence(policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn,
-                                  document=document, widths_sha256=widths_proof["sha256"],
-                                  forshor_commit=checkout_commit(forshor_tree))
+        envelope = _palette_gate(policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn, document=document,
+                                 widths_sha256=widths_proof["sha256"], forshor_commit=checkout_commit(forshor_tree))
         if envelope is not None:
-            from export_v2 import epoch
-            from export_v2.evidence import stomirror_from_envelope
-            accepted, why = stomirror_from_envelope(envelope, policy_json, epoch.model_of(), "pp")
-            if accepted is None:
-                raise Stop("refused", "mirror", f"the policy check does not accept the bands: {why}")
             record["envelope"] = envelope
 
         problems = check_axioms(axioms, required)
