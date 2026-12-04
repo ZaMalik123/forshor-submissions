@@ -20,6 +20,28 @@ def steps(text):
     return [p for p in parts[1:]]
 
 
+class PublishLane(unittest.TestCase):
+    def test_the_publish_battery_and_phase_plan_skip_an_unsuccessful_verification(self):
+        # I-20: failed or cancelled verifications (17% of runs) end in `inspect` with process=false; they need neither the 55-71 s test battery nor a planner runner.
+        text = code(WORKFLOWS["publish-results.yml"])
+        battery = [s for s in steps(text) if "Test archive and recovery trust boundaries" in s]
+        self.assertEqual(len(battery), 1)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'", battery[0])
+        for command in ("node scripts/test_report_trust.js", "node --test scripts/test_notify_submitters.js", "unittest discover -s scripts/ci"):
+            self.assertIn(command, battery[0])
+        plan = text.split("phase-plan:\n", 1)[1].split("\n    runs-on", 1)[0]
+        self.assertIn("if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')", plan)
+
+    def test_the_publisher_still_checks_out_full_history_and_keeps_the_tests_before_any_credentialed_step(self):
+        text = code(WORKFLOWS["publish-results.yml"])
+        publish = text.split("\n  publish:\n", 1)[1]
+        first = steps(publish)[0]
+        self.assertRegex(first, r"fetch-depth:\s*0")       # export_v2/epoch.py runs `git log -1 -- evaluation/engine` at publication
+        self.assertLess(publish.index("Test archive and recovery trust boundaries"), publish.index("Obtain short-lived publisher identity"))
+        self.assertLess(publish.index("Test archive and recovery trust boundaries"), publish.index("Inspect the exact source attempt"))
+        self.assertRegex(publish, r"(?m)^    if: \$\{\{ !cancelled\(\) && ")     # a skipped planner must not skip the publish job
+
+
 class PullRequestCode(unittest.TestCase):
     def test_there_is_no_pull_request_target(self):
         for name, text in {**WORKFLOWS, **ACTIONS}.items():
