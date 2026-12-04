@@ -397,3 +397,28 @@ test('parseExact reads every other value as JSON.parse does', () => {
   assert.deepEqual(exact.a.slice(0, 7), plain.a.slice(0, 7));
   assert.equal(exact.n, plain.n); assert.equal(exact.f, plain.f);
 });
+
+// The real record of PR 243 (scripts/tests/pr243_verification_slim.json: its printed tree and digest, as the verifier wrote them).
+// The synthetic test above holds one made-up integer; this one holds the integers ssenge's tree printed, through the same read and write,
+// and scripts/ci/test_exact_json_record.py recomputes the digest of what is written here.
+const RECORD243 = path.join(__dirname, 'tests', 'pr243_verification_slim.json');
+
+test('the verification record of PR 243 survives the exact read and write byte for byte', () => {
+  const text = fs.readFileSync(RECORD243, 'utf8').replace(/\n$/, '');
+  assert.ok(text.includes(BIG), 'the fixture carries the 70-digit point');
+  assert.equal(stringifyExact(parseExact(text)), text, 'the whole record is written back as it was read');
+  assert.notEqual(JSON.stringify(JSON.parse(text)), text, 'control: JSON.parse + JSON.stringify (the defect of PR 243) does change it');
+  assert.ok(/e\+69/.test(JSON.stringify(JSON.parse(text))), 'control: ... into exponent form');
+});
+
+test('prepare writes the printed tree of PR 243 back with every integer exact', () => fixture(async f => {
+  const exact = parseExact(fs.readFileSync(RECORD243, 'utf8'));
+  const rawText = stringifyExact(exact.printed.raw);                              // the printed tree as the verifier wrote it
+  assert.ok(rawText.includes(BIG));
+  asTreeRecord(f.verification); f.verification.printed = { raw: '__RAW243__' };
+  fs.writeFileSync('artifacts/verification.json', JSON.stringify(f.verification).replace('"__RAW243__"', rawText));
+  await policy.prepare(f.input);
+  const written = fs.readFileSync('artifacts/verification.json', 'utf8');
+  assert.ok(written.includes(`"printed":{"raw":${rawText}}`), 'the printed tree is byte for byte what the verifier wrote');
+  assert.ok(!/e\+\d/.test(written), 'no integer was rewritten in exponent form');
+}));
