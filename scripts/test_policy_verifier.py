@@ -300,6 +300,31 @@ class OptionalSummary(unittest.TestCase):
         (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
         return self.run_pv(env={**self.env, "ENGINE_PYTHON": str(self.tree_engine(wrong)), "TREE_ARGS": str(self.tmp / "tree-args.json")})
 
+    def stopped_tree_engine(self, out):
+        """An ENGINE_PYTHON stand-in whose tree route stops: it writes `out` as its --out file and no verification."""
+        script = self.tmp / "stub_tree_stop.py"
+        script.write_text("import json, sys\n"
+                          "a = sys.argv\n"
+                          f"open(a[a.index('--out') + 1], 'w').write(json.dumps({out!r}))\n")
+        wrapper = self.tmp / "stub_tree_stop.sh"
+        wrapper.write_text(f"#!/bin/sh\nshift 2\nexec {sys.executable} {script} \"$@\"\n")
+        wrapper.chmod(0o755)
+        return wrapper
+
+    def test_a_tree_stop_names_the_check_it_carries_and_old_results_still_name_the_stage(self):
+        """A tool failure that the tree route tags `verification` must be reported under that name (the notifier and the CLI treat it as "could
+        not complete", not as a rejection), not under the stage it stopped at; a result without the tag (an older verifier) keeps naming the stage."""
+        (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
+        for out, name in (({"status": "tool-failure", "stage": "mirror", "check": "verification", "detail": "the Python mirror disagrees [deterministic: x]",
+                            "verified": False, "refused": False, "claim": None}, "verification"),
+                          ({"status": "unverified", "stage": "mirror", "detail": "old shape", "verified": False, "refused": False, "claim": None}, "mirror")):
+            env = {**self.env, "ENGINE_PYTHON": str(self.stopped_tree_engine(out))}
+            code, result = self.run_pv(files=[pv.SUBMISSION], env=env)
+            self.assertEqual(code, 1)
+            last = result["checks"][-1]
+            self.assertEqual((last["name"], last["status"]), (name, "failure"), result["checks"])
+            self.assertTrue(last["details"].startswith("the verification could not complete (not a verdict on the policy): "), last["details"])
+
     def test_a_tree_with_a_summary_passes_the_file_to_the_tree_route_and_its_record_carries_it(self):
         """Regression: the tree route never received the summary, so the record carried none, and the publisher refused every tree that had a summary.tex
         ("Summary evidence does not match") after the whole verification had run."""

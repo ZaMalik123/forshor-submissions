@@ -26,7 +26,8 @@ Stages, in order; the first failure ends the run:
   axioms    every audited declaration of the generated modules uses only the allowed axioms
 
 Statuses: `success`; `refused` (not admissible, or not admissible on this board, as written); `unverified` (a limit was
-reached or two checkers disagree: no verdict on the submission); `tool-failure`.
+reached: no verdict on the submission); `tool-failure` (a platform fault, or two checkers that disagree on the same input: the
+stop is deterministic and its detail says so; the `check` key of the result then reads `verification`).
 
 A PhaseProduct-board success whose bands the policy check accepted (`--sto-tree`, stage mirror) is publishable:
 `intake_v2 --publish-from` publishes it on both boards through `tree_route.publish`, where every claim is re-checked.
@@ -70,10 +71,19 @@ EXIT = {"success": 0, "refused": 1, "tool-failure": 2, "unverified": 3}
 DELTAS = (0.01, 3e-4, 1e-4, 1e-6)
 
 
+#: Appended to the detail of a stop that repeating the same submission cannot change (two checkers disagreeing about the same bytes).
+DETERMINISTIC_NOTE = " [deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers]"
+
+
 class Stop(Exception):
-    def __init__(self, status: str, stage: str, detail: str):
+    """`check` names the check a consumer reports (`policy_verifier._run_tree` falls back to the stage when it is None); a `tool-failure`
+    is the `verification` check, as in the band route, so that no consumer posts it as a rejection of the policy. `deterministic`
+    marks a stop no retry can change."""
+
+    def __init__(self, status: str, stage: str, detail: str, check: Optional[str] = None, deterministic: bool = False):
         super().__init__(f"{status} at {stage}: {detail}")
-        self.status, self.stage, self.detail = status, stage, detail
+        self.status, self.stage, self.detail, self.deterministic = status, stage, detail, deterministic
+        self.check = check or ("verification" if status == "tool-failure" else None)
 
 
 def canonical(value) -> bytes:
@@ -372,7 +382,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         stats = {k: document[k] for k in ("well_formed", "nodes", "depth")}
         record["mirror"] = checked
         if not checked["admissible"] or {k: checked[k] for k in stats} != stats:
-            raise Stop("unverified", "mirror", "the Python mirror disagrees with the kernel-checked submission")
+            raise Stop("tool-failure", "mirror", "the Python mirror disagrees with the kernel-checked submission", deterministic=True)
         record["shape"] = shape.summary_raw(raw)
 
         try:
@@ -396,7 +406,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         record["price"] = json.loads(json.dumps(priced))
         lean_price = next((p for p in document["prices"] if p["n"] == rules["n"]), None)
         if lean_price is None:
-            raise Stop("unverified", "price", f"ForShor printed no Lean-model price at the board width {rules['n']}")
+            raise Stop("tool-failure", "price", f"ForShor printed no Lean-model price at the board width {rules['n']}", deterministic=True)
 
         qubit_proof = None
         axioms = axiom_report(audited)
@@ -404,7 +414,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         if rules["kind"] == "pp":
             extra = priced["qubits"] - 2 * rules["n"]
             if extra < 0:
-                raise Stop("unverified", "qubits", "the price claims fewer qubits than the two operands")
+                raise Stop("tool-failure", "qubits", "the price claims fewer qubits than the two operands", deterministic=True)
             (lake.tree / QUBITS).write_text(lean_modules.qubits_source(rules["n"], extra), encoding="utf-8", newline="\n")
             proved = lake.lean(QUBITS, logs / "qubits.json")
             stages["qubits"] = proved["seconds"]
@@ -438,8 +448,8 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         # circuit through the tree, `orderFinding_correct_balanced`): one peak extra at both exponent widths.
         extras = (full_extras or tree_overlay.full_peak_extras)(raw)
         if len(set(extras.values())) != 1:
-            raise Stop("unverified", "full-qubits", f"the full board's peak extra differs between the exponent widths "
-                                                     f"({extras}); ForShor's claim states one number for both")
+            raise Stop("tool-failure", "full-qubits", f"the full board's peak extra differs between the exponent widths "
+                                                       f"({extras}); ForShor's claim states one number for both", deterministic=True)
         full_extra = next(iter(extras.values()))
         full_source = lean_modules.full_qubits_source(full_extra)
         (lake.tree / FULL_QUBITS).write_text(full_source, encoding="utf-8", newline="\n")
@@ -492,9 +502,12 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         return finish("success", "full", "kernel-checked tree submission", axioms=axioms, obligations=required,
                       claim=claim, **({"qubitsProof": qubit_proof} if qubit_proof else {}))
     except Stop as stop:
-        return finish(stop.status, stop.stage, stop.detail)
+        return finish(stop.status, stop.stage, stop.detail + (DETERMINISTIC_NOTE if stop.deterministic else ""),
+                      **({"check": stop.check} if stop.check else {}))
+    except RecursionError as error:  # noqa: BLE001  (the same bytes recurse the same way)
+        return finish("tool-failure", "toolchain", f"{type(error).__name__}: {error}" + DETERMINISTIC_NOTE, check="verification")
     except Exception as error:  # noqa: BLE001  (a tool failure, never a verdict)
-        return finish("tool-failure", "toolchain", f"{type(error).__name__}: {error}")
+        return finish("tool-failure", "toolchain", f"{type(error).__name__}: {error}", check="verification")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -523,7 +536,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         summary_text = data.decode("utf-8")      # bytes in, bytes out: no newline translation, so the hash is the file's
     result = verify(args.lean_policy.read_bytes(), forshor_tree=args.forshor_tree, workdir=args.workdir,
                     board=args.board, timeout=args.timeout, sto_tree=args.sto_tree, summary=summary_text)
-    summary = {"status": result["status"], "stage": result["phase"], "detail": result["detail"]}
+    summary = {"status": result["status"], "stage": result["phase"], "detail": result["detail"],
+               **({"check": result["check"]} if result.get("check") else {})}
     if args.verification_out and result["status"] == "success":
         args.verification_out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     if args.out:

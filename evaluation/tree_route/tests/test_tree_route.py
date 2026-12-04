@@ -556,18 +556,78 @@ def test_stages_refuse_or_withhold_at_the_stage_that_fails(tmp_path):
     split = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "e" / "w",
                           lake=FakeLake(tmp_path / "e" / "tree", document()), pricer=fake_pricer,
                           full_extras=lambda raw: {4095: 416, 4096: 417})
-    assert (split["status"], split["phase"]) == ("unverified", "full-qubits")
+    assert (split["status"], split["phase"], split["check"]) == ("tool-failure", "full-qubits", "verification")     # two checkers disagree: not a limit
+    assert verify.DETERMINISTIC_NOTE in split["detail"]
     slow = run(tmp_path / "e", timeout_at="kernel")[0]
     assert (slow["status"], slow["phase"]) == ("unverified", "kernel") and "time limit" in slow["detail"]
     axioms = run(tmp_path / "f", axioms=("propext", "sorryAx"))[0]
     assert (axioms["status"], axioms["phase"]) == ("refused", "axioms")
 
 
-def test_a_printed_document_the_mirror_disagrees_with_is_unverified(tmp_path):
+def test_a_printed_document_the_mirror_disagrees_with_is_a_deterministic_tool_failure(tmp_path):
+    """Two checkers disagreeing about the same bytes is no verdict on the policy and no retry changes it: it is labelled so (a limit stop stays
+    `unverified`)."""
     doc = document()
     doc["nodes"] = 4
     result = run(tmp_path, doc=doc)[0]
-    assert (result["status"], result["phase"]) == ("unverified", "mirror")
+    assert (result["status"], result["phase"], result["check"]) == ("tool-failure", "mirror", "verification")
+    assert result["detail"].count(verify.DETERMINISTIC_NOTE) == 1 and "Lean seconds by stage" in result["detail"]
+    assert verify.EXIT[result["status"]] == 2
+
+
+@pytest.mark.engine
+def test_the_other_deterministic_stops_say_so_too(tmp_path):
+    """Negative extra (the price claims fewer qubits than the operands) and a missing Lean-model price at the board width."""
+    def cheap(raw, rules, deltas):
+        return {**fake_pricer(raw, rules, deltas), "qubits": 2 * rules["n"] - 1}
+    negative = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "a" / "w",
+                             lake=FakeLake(tmp_path / "a" / "t", document()), pricer=cheap, full_extras=lambda raw: {4095: 416, 4096: 416})
+    assert (negative["status"], negative["phase"], negative["check"]) == ("tool-failure", "qubits", "verification")
+    assert verify.DETERMINISTIC_NOTE in negative["detail"]
+    other_width = document(n=1024)
+    noprice = run(tmp_path / "b", doc=other_width)[0]
+    assert (noprice["status"], noprice["phase"], noprice["check"]) == ("tool-failure", "price", "verification")
+    assert verify.DETERMINISTIC_NOTE in noprice["detail"]
+
+
+def test_limit_stops_and_verdicts_keep_their_status_and_carry_no_retry_note(tmp_path):
+    """Controls: a limit is still `unverified` (only a limit change helps), a kernel error is still a `refused` verdict; neither is a
+    deterministic tool failure."""
+    slow = run(tmp_path / "a", timeout_at="audit")[0]
+    assert (slow["status"], slow["phase"]) == ("unverified", "audit") and "[deterministic:" not in slow["detail"]
+    refused = run(tmp_path / "b", build_rc=1, build_out="error: wellFormed: decide failed")[0]
+    assert refused["status"] == "refused" and "check" not in refused and "[deterministic:" not in refused["detail"]
+
+
+def test_a_recursion_error_or_any_exception_is_a_tool_failure_named_verification(tmp_path, monkeypatch):
+    doc = document()
+
+    def deep(raw):
+        raise RecursionError("maximum recursion depth exceeded")
+    monkeypatch.setattr(mirror, "check_raw", deep)
+    result = run(tmp_path / "a", doc=doc)[0]
+    assert (result["status"], result["phase"], result["check"]) == ("tool-failure", "toolchain", "verification")
+    assert result["detail"].startswith("RecursionError: maximum recursion depth exceeded") and verify.DETERMINISTIC_NOTE in result["detail"]
+
+    def broken(raw):
+        raise OSError("disk full")
+    monkeypatch.setattr(mirror, "check_raw", broken)
+    result = run(tmp_path / "b", doc=doc)[0]
+    assert (result["status"], result["check"]) == ("tool-failure", "verification")
+    assert "OSError: disk full" in result["detail"] and verify.DETERMINISTIC_NOTE not in result["detail"], "a transient fault may be retried"
+
+
+def test_the_command_line_result_carries_the_check(tmp_path, monkeypatch):
+    stopped = {"status": "tool-failure", "phase": "mirror", "detail": "d", "check": "verification"}
+    monkeypatch.setattr(verify, "verify", lambda *a, **k: stopped)
+    source, out = tmp_path / "Policy.lean", tmp_path / "out.json"
+    source.write_bytes(b"x")
+    code = verify.main(["--lean-policy", str(source), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
+    written = json.loads(out.read_text())
+    assert code == verify.EXIT["tool-failure"] and written["check"] == "verification" and written["status"] == "tool-failure" and not written["verified"]
+    monkeypatch.setattr(verify, "verify", lambda *a, **k: {"status": "refused", "phase": "kernel", "detail": "d"})
+    verify.main(["--lean-policy", str(source), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
+    assert "check" not in json.loads(out.read_text()), "no check key unless the stop carries one: older consumers see the old shape"
 
 
 @pytest.mark.engine

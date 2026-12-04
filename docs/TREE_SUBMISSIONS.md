@@ -28,11 +28,11 @@ instead of the policy intake. Its stages, in order (the first failure ends the r
 | `kernel` | in a disposable copy of the ForShor checkout, the file becomes `Submission/TreePolicyTemplate.lean`; `lake build TreePolicySubmission forshor_tree_policy_submission` builds ForShor's repo-owned `TreePolicyCheck.lean` on top: C1–C4 per band, the thresholds, `wellFormed`, `#assert_axioms`, and the correctness and order-finding certificates at the submission | refused |
 | `document` | `lake exe forshor_tree_policy_submission 2048`: the submission as data (`raw`), its node count and depth, its Lean-model price | unverified |
 | `audit` | a generated `TreePolicyAudit.lean` (`evaluation/tree_route/lean_modules.py`): the kernel proves the printed data equals the submitted object | unverified |
-| `mirror` | `evaluation/tree_route/mirror.py` re-derives C1–C4, sortedness and well-formedness from the print in Python; it must agree with Lean | unverified |
+| `mirror` | `evaluation/tree_route/mirror.py` re-derives C1–C4, sortedness and well-formedness from the print in Python; it must agree with Lean | tool failure (deterministic) |
 | `board` | `evaluation/tree_route/board.py`: exact widths, the one-qubit negation, at most 256 bands, and every band through the boards' shared point gate (`export_v2/point_rule.py` `admit_tables`, called by `board.point_gate`), which records its `pointRule`: `dyadic-sto` (0, ∞, ± powers of two and their reciprocals) or `general-kernel` (any other point ForShor's kernel check admits, with STO's table contract less its point clause) | refused |
 | `widths` | a generated `TreePolicyWidths.lean` proves by `decide +kernel` the width of every call of the tree | unverified |
 | `mirror` (bands) | with `--sto-tree`, the policy check's harness on the bands (`verify.bands_evidence`): the evidence (`verification.stoMirror`) every submission row carries | refused |
-| `price` | `evaluation/export_v2/tree_overlay.py`, on the frozen engine's primitives (below) | tool failure |
+| `price` | `evaluation/export_v2/tree_overlay.py`, on the frozen engine's primitives (below) | tool failure (deterministic) |
 | `qubits` | PhaseProduct board: a generated `TreePolicyQubits.lean` proves the priced Q = 2n + e by `decide +kernel` from ForShor's `Shor.Tree.signedPhaseProductQubitsF` | unverified |
 | `full-qubits` | a generated `TreePolicyFullQubits.lean` proves the live peak of the plain balanced order-finding circuit through the tree (`QubitCount.TreeReferenceBalancedPeakIs`); it names the full board's Q only when the panel prices that circuit (see "Publication") | unverified |
 | `axioms` | every audited declaration of the generated modules uses only `propext`, `Classical.choice`, `Quot.sound` | refused |
@@ -41,6 +41,22 @@ The ForShor checkout must carry the tree route: ForShor's `lean_lib TreePolicySu
 `lean_exe forshor_tree_policy_submission`, so the operational pin in `evaluation/policy-trees.json` must be a ForShor
 commit that has them. A checkout without them ends the route at `setup` with a tool failure, which says nothing about the
 submission.
+
+**What a stop means.** A stop that is not a verdict is reported as "could not complete", never as a rejected submission, and the
+participant is told whether a re-run can help. One table decides it: `evaluation/tree_route/verify.py` (`Stop.check`, `Stop.deterministic`)
+names the check, `scripts/ci/notify_submitters.js` (`classify`) and the CLI (`hosted_failure`) word it, and both are tested row by row
+(`scripts/test_notify_submitters.js`, `scripts/test_contributor_cli.py`).
+
+| Stop | Check name | Notifier class | Wording |
+|---|---|---|---|
+| time limit, memory limit (guard tag `timeout` / `memory`, or the limit text at any stage) | `timeout`, `memory`, or the stage | incomplete (`timed_out`, `memory`) | "Stopped: time/memory limit reached. This is not a verdict on your policy." |
+| `maxRecDepth` in a Lean stage, `toolchain`/`setup` failures, any other exception (a transient fault), band-route tool failure | the stage or `verification` | incomplete (`tool`) | "Verification could not complete (not a verdict on your policy)": nothing to change in the policy |
+| mirror disagrees with the kernel-checked print, no Lean-model price at the board width, price claims fewer qubits than the operands, peak extras differ between the exponent widths, `RecursionError` | `verification` (tool failure, `[deterministic: ...]` note) | incomplete (`deterministic`) | "Verification stopped (deterministic)": re-running unchanged gives the same stop, do not retry; see the detail, report to the maintainers |
+| audit binding, a kernel that did not confirm the widths or qubits, a missing axiom obligation (`unverified` at their stage, not relabelled) | the stage | incomplete (`deterministic`) | same wording: these may need a change by the author, so they never say "nothing to change" |
+| refused stops (`source`, `kernel` proof errors, `board`/points, `axioms`, `mirror` (bands)) | the stage | rejected | "Proof check failed" / "Submission not accepted" |
+
+A deterministic stop is framed as "do not retry" so that an author does not spend admission slots (the hourly and daily caps) on
+identical re-runs.
 
 **Design selectors.** A tree is one implementation of ForShor's PhaseProduct interface (`PhaseProductLowerer`), so it
 takes every selector a policy does (`submittedDesign`, `submittedFullRunDesign`, `submittedPrimitive`,

@@ -233,7 +233,7 @@ def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[
             return None
         return {"digest": record["digest"], "mode": "PhaseProduct tree", "bands": len(record["printed"]["raw"]["bands"]), "tree": True,
                 "publishable": bool(record.get("publishable"))}
-    checks.append(check(str(got.get("stage") or "verification"), False,
+    checks.append(check(str(got.get("check") or got.get("stage") or "verification"), False,
                         ("" if got.get("refused") else "the verification could not complete (not a verdict on the policy): ") + str(got.get("detail") or "")[:900]))
     return None
 
