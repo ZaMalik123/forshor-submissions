@@ -36,17 +36,22 @@ runs:
         mkdir -p "$RUNNER_TEMP/policy-toolchain"
         export POLICY_TOOLCHAIN_DIR="$RUNNER_TEMP/policy-toolchain"
         setsid nohup bash verifier/scripts/ci/prefetch_toolchain.sh verifier policy-forshor > "$POLICY_TOOLCHAIN_DIR/log" 2>&1 < /dev/null &
+    # `restore-keys` (a consumer-only fallback to the newest generation) is set for PR jobs, never for the warm job that saves: every
+    # saved generation is built from a clean tree and generations never chain. The cache `path:` values below must not change: GitHub
+    # hashes them into the cache version, so a changed path silently empties both caches.
     - id: forshor
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: policy-forshor/.lake
         key: policy-forshor-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.config.outputs.forshor_hash }}
+        restore-keys: ${{ inputs.save-cache != 'true' && format('policy-forshor-v2-{0}-{1}-', runner.os, runner.arch) || '' }}
     - id: sto
       if: inputs.build-sto != 'false'
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: verifier/.lake
         key: policy-sto-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.config.outputs.sto_hash }}
+        restore-keys: ${{ inputs.save-cache != 'true' && format('policy-sto-v2-{0}-{1}-', runner.os, runner.arch) || '' }}
     - name: Build the trusted checkers
       shell: bash
       env:

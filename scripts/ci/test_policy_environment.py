@@ -9,7 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from policy_environment import (await_toolchain, build, configuration, run_with_disk_budget, run_with_retry,
+from policy_environment import (await_toolchain, build, configuration, drop_incompatible_restore, run_with_disk_budget, run_with_retry,
                                 share_matching_dependencies)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -283,3 +283,79 @@ class ToolchainMarkerTests(unittest.TestCase):
             build(ROOT, Path(directory), Path(directory) / 'bootstrap.json')
         self.assertEqual(order[0], 'toolchain')
         self.assertEqual(order.count('toolchain'), 1)
+
+
+def _git(directory, *args):
+    return subprocess.run(['git', '-C', str(directory), '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+class FallbackRestoreTests(unittest.TestCase):
+    def _tree(self, directory, pinned_rev_of):
+        """A tree whose `.lake/packages/mathlib` is a real git repository, and whose manifest pins `pinned_rev_of(head_commit)`."""
+        root = Path(directory)
+        package = root / '.lake/packages/mathlib'
+        package.mkdir(parents=True)
+        _git(package, 'init', '-q')
+        (package / 'f').write_text('x')
+        _git(package, 'add', '.')
+        _git(package, 'commit', '-qm', 'x')
+        head = _git(package, 'rev-parse', 'HEAD')
+        (root / 'lake-manifest.json').write_text(json.dumps({'packages': [
+            {'name': 'mathlib', 'type': 'git', 'rev': pinned_rev_of(head)}, {'name': 'local', 'type': 'path', 'dir': '../x'}]}))
+        return root
+
+    def test_fallback_restore_with_changed_dependency_rev_is_discarded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._tree(directory, lambda head: 'b' * 40)
+            self.assertTrue(drop_incompatible_restore(root, exact_hit=False))
+            self.assertFalse((root / '.lake').exists())
+            self.assertTrue((root / 'lake-manifest.json').exists())
+
+    def test_fallback_restore_with_the_same_dependency_rev_is_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._tree(directory, lambda head: head)
+            self.assertFalse(drop_incompatible_restore(root, exact_hit=False))
+            self.assertTrue((root / '.lake/packages/mathlib').is_dir())
+
+    def test_an_exact_hit_is_not_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self._tree(directory, lambda head: 'b' * 40)
+            self.assertFalse(drop_incompatible_restore(root, exact_hit=True))
+            self.assertTrue((root / '.lake').exists())
+
+    def test_a_dangling_package_link_or_a_non_repository_is_discarded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.lake/packages').mkdir(parents=True)
+            (root / '.lake/packages/mathlib').symlink_to('../../../gone')
+            (root / 'lake-manifest.json').write_text(json.dumps({'packages': [{'name': 'mathlib', 'type': 'git', 'rev': 'a' * 40}]}))
+            self.assertTrue(drop_incompatible_restore(root, exact_hit=False))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.lake/packages/mathlib').mkdir(parents=True)
+            (root / 'lake-manifest.json').write_text(json.dumps({'packages': [{'name': 'mathlib', 'type': 'git', 'rev': 'a' * 40}]}))
+            self.assertTrue(drop_incompatible_restore(root, exact_hit=False))
+
+    def test_nothing_restored_or_no_manifest_is_a_no_op(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertFalse(drop_incompatible_restore(root, exact_hit=False))
+            (root / '.lake').mkdir()
+            self.assertFalse(drop_incompatible_restore(root, exact_hit=False))
+            self.assertTrue((root / '.lake').exists())
+
+    def test_build_discards_before_sharing_dependencies_and_before_the_fetch(self):
+        order = []
+        config = configuration(ROOT)
+        with tempfile.TemporaryDirectory() as directory, \
+             patch('policy_environment.subprocess.check_output', return_value=config['forshor']['ref']), \
+             patch('policy_environment.verify_mathlib_cache'), patch('policy_environment.time.sleep'), \
+             patch('policy_environment.drop_incompatible_restore', side_effect=lambda r, e: order.append(('drop', e))), \
+             patch('policy_environment.share_matching_dependencies', side_effect=lambda *a: order.append('share')), \
+             patch('policy_environment.run_with_disk_budget', side_effect=lambda *a, **k: order.append('lake')), \
+             patch.dict('os.environ', {'POLICY_FORSHOR_CACHE_HIT': 'true'}):
+            build(ROOT, Path(directory), Path(directory) / 'bootstrap.json')
+        self.assertEqual(order[0], ('drop', True))
+        self.assertLess(order.index(('drop', False)), order.index('share'))
+        self.assertLess(order.index('share'), len(order) - 1)

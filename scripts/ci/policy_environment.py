@@ -91,6 +91,38 @@ def await_toolchain(trees, directory=None, wait=None):
     return "foreground"
 
 
+def drop_incompatible_restore(root, exact_hit):
+    """A cache restored through a `restore-keys` prefix (not the exact key) may come from another dependency set. If any Git
+    package it holds is not at the revision this tree's manifest pins, or a package link dangles, discard the whole `.lake` (a cold
+    build, as before the fallback existed). An exact hit needs no check: the key already covers the manifest."""
+    lake = root / ".lake"
+    manifest = root / "lake-manifest.json"
+    if exact_hit or not lake.is_dir() or not manifest.is_file():
+        return False
+    reason = None
+    for package in json.loads(manifest.read_text()).get("packages", []):
+        name = package.get("name", "")
+        if package.get("type") != "git" or not package.get("rev") or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            continue
+        directory = lake / "packages" / name
+        if directory.is_symlink() and not directory.exists():
+            reason = f"{name} is a dangling link"
+        elif directory.is_dir():
+            try:
+                head = subprocess.check_output(["git", "-C", str(directory), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+            except (subprocess.CalledProcessError, OSError):
+                head = None
+            if head != package["rev"]:
+                reason = f"{name} is at {str(head)[:12]}, the manifest pins {package['rev'][:12]}"
+        if reason:
+            break
+    if reason is None:
+        return False
+    print(f"Discarding the restored {root.name}/.lake: {reason}", flush=True)
+    shutil.rmtree(lake)
+    return True
+
+
 def configuration(root):
     config = json.loads((root / "evaluation/policy-trees.json").read_text())
     if config["forshor"]["repo"] != "https://github.com/VerifiedQC/ForShor" or not re.fullmatch(r"[a-f0-9]{40}", config["forshor"]["ref"]):
@@ -174,6 +206,7 @@ def build(root, forshor, log, build_sto=True):
         await_toolchain([root, forshor])
         for name, path, targets in trees:
             exact, matched = _cache_state(name)
+            drop_incompatible_restore(path, exact)
             if name == "STO":
                 share_matching_dependencies(root, forshor)
             # The Mathlib cache tool does not traverse a downstream project's

@@ -34,7 +34,34 @@ def action_step(id_or_name):
     return found[0]
 
 
+def evaluate(expression, save_cache, os_name="Linux", arch="X64"):
+    """Evaluate the `${{ a != 'true' && format(...) || '' }}` form the restore-keys use."""
+    inner = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", expression).group(1)
+    python = inner.replace("&&", " and ").replace("||", " or ")
+    python = python.replace("inputs.save-cache", repr(save_cache)).replace("runner.os", repr(os_name)).replace("runner.arch", repr(arch))
+    return eval(python, {"__builtins__": {}}, {"format": lambda template, *args: template.format(*args)})
+
+
 class RestoreKeyTests(unittest.TestCase):
+    def test_restore_keys_are_consumer_only_and_prefix_matches_key(self):
+        for step_id, prefix in (("forshor", "policy-forshor-v2-"), ("sto", "policy-sto-v2-")):
+            step = action_step(step_id)
+            key = re.search(r"(?m)^        key: (.+)$", step).group(1)
+            expression = re.search(r"(?m)^        restore-keys: (.+)$", step).group(1)
+            self.assertIn("inputs.save-cache != 'true'", expression)
+            # The warm job (save-cache 'true') never falls back; consumers fall back to the same OS and architecture only.
+            self.assertEqual(evaluate(expression, "true"), "")
+            for consumer in ("false", ""):
+                fallback = evaluate(expression, consumer)
+                self.assertEqual(fallback, f"{prefix}Linux-X64-")
+                self.assertTrue(key.replace("${{ runner.os }}", "Linux").replace("${{ runner.arch }}", "X64").startswith(fallback))
+            self.assertNotIn("python", expression)
+
+    def test_only_the_warm_workflows_save_and_only_they_pass_save_cache(self):
+        self.assertRegex(WARM, r"policy-lean-environment\n\s+with:\n(?:\s+#.*\n)*\s+save-cache: 'true'")
+        consumer = SUBMISSION.split("name: Prepare policy Lean checkers")[1].split("      # Restore the build cache")[0]
+        self.assertNotIn("save-cache", consumer)
+
     def test_cache_paths_and_save_conditions_are_unchanged(self):
         paths = re.findall(r"(?m)^        path: (.+)$", ACTION)
         self.assertEqual(paths, ["policy-forshor", "policy-forshor/.lake", "verifier/.lake", "policy-forshor/.lake", "verifier/.lake"])
