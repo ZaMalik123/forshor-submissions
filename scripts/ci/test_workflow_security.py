@@ -82,8 +82,19 @@ class PullRequestCode(unittest.TestCase):
         text = code(WORKFLOWS["table-generation-submission.yml"])
         self.assertRegex(text, r"(?m)^permissions:\n  contents: read\n")
         for name, workflow in WORKFLOWS.items():
-            if name not in ("publish-results.yml", "notify-submitters.yml"):
+            if name not in ("publish-results.yml", "notify-submitters.yml", "restart-submission.yml"):
                 self.assertIsNone(re.search(r"(?:contents|checks|pull-requests|actions):\s*write", code(workflow)), name)
+
+    def test_the_restart_workflow_is_manual_main_only_and_may_write_only_actions(self):
+        text = code(WORKFLOWS["restart-submission.yml"])
+        self.assertRegex(text, r"(?m)^on:\n  workflow_dispatch:\n")
+        self.assertNotRegex(text, r"(?m)^  (?:pull_request|pull_request_target|workflow_run|push|issue_comment)\b")
+        self.assertIn("if: github.ref == 'refs/heads/main'", text)
+        self.assertEqual(re.findall(r"(\w[\w-]*):\s*write", text), ["actions"])
+        first = steps(text)[0]
+        self.assertIn("actions/checkout@", first)
+        self.assertRegex(first, r"ref:\s*main\b")
+        self.assertNotRegex(text, r"github\.event\.pull_request|head_ref|\./(?:submission|artifacts)/")
 
 
 if __name__ == "__main__":
