@@ -21,6 +21,7 @@
   {"source": "evaluation/export_v2/expected_t.py", "dest": "export_v2/expected_t.py"},
   {"source": "evaluation/export_v2/synthesis_table.py", "dest": "export_v2/synthesis_table.py"},
   {"source": "evaluation/export_v2/sliced_add_overlay.py", "dest": "export_v2/sliced_add_overlay.py"},
+  {"source": "evaluation/export_v2/unit_points.py", "dest": "export_v2/unit_points.py"},
   {"source": "evaluation/export_v2/data/synthesis/pin.json", "dest": "export_v2/data/synthesis/pin.json"},
   {"source": "evaluation/export_v2/data/synthesis/table-v1.json", "dest": "export_v2/data/synthesis/table-v1.json"},
   {"source": "scripts/ci/policy_source.py", "dest": "scripts/ci/policy_source.py"}
