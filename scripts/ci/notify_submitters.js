@@ -142,6 +142,11 @@ const CAUSES = {
   publication: 'Your policy passed verification, but publishing the result did not finish.',
 };
 
+// A re-run keeps the platform rules the run started with (its workflow file and verifier checkout), so after a limit or a tool stop it cannot pick up a fix or a
+// raised limit, and restart-submission.yml refuses a run whose base predates a change to a verification input. Only the transient causes still say a re-run helps.
+const RERUN_HELPS = new Set(['cancelled', 'startup', 'no_result']);
+const STALE_RERUN = 'A re-run reuses the rules the run started with, so it helps only after a runner or network fault. If the platform has changed on `main` since, '
+  + 'close and reopen this pull request, or push a new commit, to verify against the current `main`.';
 const markerOf = (headSha, outcome) => `<!-- forshor-notify:${headSha}:${outcome} -->`;
 const statusMarkerOf = headSha => `<!-- forshor-status:${headSha} -->`;
 
@@ -193,14 +198,14 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
       + `${hello}verification for commit \`${sha7(headSha)}\` reached the memory limit. **This is not a verdict on your policy.**\n\n`
       + "We're working towards supporting submissions that need more memory.\n"
       + `${fenced}\nYou do not need to rewrite your policy solely because of this message. `
-      + `A maintainer can retry verification when more capacity is available.\n\n[Verification run](${runUrl})\n`;
+      + `A maintainer can retry verification when more capacity is available. ${STALE_RERUN}\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'quota') {
     return `${marker}\n### Not started: submission limit reached\n\n`
       + `${hello}commit \`${sha7(headSha)}\` was not checked: this GitHub account is at a submission limit (verifications running at once, or admitted attempts per hour or day). `
       + 'Nothing was compiled, and **this is not a verdict on your policy.**\n\n'
       + `The run's error message names the limit and, for an hourly or daily cap, when to retry. If it is the one-at-a-time limit, wait for your earlier verification to finish. `
-      + `Then push a new commit to this pull request, or ask a maintainer to re-run [this run](${runUrl}).\n`;
+      + `Then push a new commit to this pull request, close and reopen it, or ask a maintainer to re-run [this run](${runUrl}) (a re-run is refused once \`main\`'s verification rules have changed since it started).\n`;
   }
   if (cause === 'refused') {
     const label = cleanName(stage);
@@ -241,7 +246,9 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
   }
   return `${marker}\n### ${cause === 'timed_out' ? 'Stopped: time limit reached' : 'Verification could not complete'}\n\n`
     + `${hello}the automated check for commit \`${sha7(headSha)}\` did not finish. **This is not a verdict on your policy.** ${CAUSES[cause] || CAUSES.no_result}\n${fenced}\n`
-    + `You do not need to change anything: the run can be re-run from [its page](${runUrl}) by a maintainer. `
+    + (RERUN_HELPS.has(cause)
+      ? `You do not need to change anything: the run can be re-run from [its page](${runUrl}) by a maintainer. `
+      : `You do not need to change anything in your policy. ${STALE_RERUN} [Verification run](${runUrl}). `)
     + `If you hear nothing within an hour, open an [issue](https://github.com/${REPOSITORY}/issues). Published results are unchanged.\n`;
 }
 

@@ -24,6 +24,15 @@ class VerificationIdentityTests(unittest.TestCase):
         self.assertFalse(valid_receipt({**receipt, 'runId': '../elsewhere'}, expected))
         self.assertFalse(valid_receipt({**receipt, 'runAttempt': 0}, expected))
 
+    def test_inputs_flag_prints_exactly_the_fingerprinted_paths(self):
+        # I-15: the restart workflow compares these paths between a run's base and main; one list, not a copy.
+        import sys
+        from verification_identity import INPUTS
+        script = Path(__file__).with_name('verification_identity.py')
+        done = subprocess.run([sys.executable, '-I', str(script), '--inputs'], capture_output=True, text=True)
+        self.assertEqual((done.returncode, json.loads(done.stdout)), (0, INPUTS))
+        self.assertNotEqual(subprocess.run([sys.executable, '-I', str(script)], capture_output=True, text=True).returncode, 0, '--head is still required otherwise')
+
     def test_ci_only_edits_do_not_invalidate_math_but_scoring_changes_do(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

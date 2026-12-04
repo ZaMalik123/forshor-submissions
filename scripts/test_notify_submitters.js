@@ -114,6 +114,23 @@ test('could not complete: says it is not a verdict, blames nothing, shows tool d
   assert.doesNotMatch(plain, /```/); assert.match(plain, /cancelled/);
 });
 
+// ---- I-15: a re-run reuses the rules the run started with, so only the transient causes promise one.
+test('I-15: limit, tool, memory and quota stops no longer promise that a re-run helps; they point to close/reopen or a push', () => {
+  for (const cause of ['timed_out', 'tool', 'limits', 'memory', 'quota']) {
+    const b = notify.buildComment({ outcome: 'incomplete', cause, login: 'contributor', headSha: HEAD, runUrl: RUN_URL, reason: 'x' });
+    assert.doesNotMatch(b, /can be re-run from \[its page\]|ask a maintainer to re-run \[this run\]\([^)]*\)\.\n/, cause);
+    assert.match(b, /close and reopen/, cause); assert.ok(b.includes(`(${RUN_URL})`), `${cause} still links the run`);
+  }
+  const b = notify.buildComment({ outcome: 'incomplete', cause: 'tool', login: 'contributor', headSha: HEAD, runUrl: RUN_URL, reason: 'x' });
+  assert.match(b, /A re-run reuses the rules the run started with/); assert.match(b, /If you hear nothing within an hour, open an \[issue\]/);
+});
+test('I-15 control: the transient causes (cancelled, startup, no result) still say the run can be re-run by a maintainer', () => {
+  for (const cause of ['cancelled', 'startup', 'no_result']) {
+    const b = notify.buildComment({ outcome: 'incomplete', cause, login: 'contributor', headSha: HEAD, runUrl: RUN_URL });
+    assert.match(b, /the run can be re-run from \[its page\]\(.*\) by a maintainer/, cause); assert.doesNotMatch(b, /close and reopen/, cause);
+  }
+});
+
 test('hostile reason text and hostile login cannot ping anyone else or inject markdown', () => {
   const hostile = '@everyone @org/team #123 <script>x</script> ```\n### injected\n[a](http://evil.example)\n' + 'y'.repeat(4000);
   for (const outcome of ['rejected', 'incomplete']) {

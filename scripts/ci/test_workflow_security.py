@@ -47,6 +47,14 @@ class PullRequestCode(unittest.TestCase):
                 if "actions/checkout@" in step:
                     self.assertRegex(step, r"persist-credentials:\s*false", f"{name}: a checkout keeps the token on disk:\n{step}")
 
+    def test_the_restart_workflow_refuses_a_stale_base_from_main_s_own_input_list(self):
+        # I-15: the refusal compares the run's base with main on the publisher's own list of verification inputs, and has an explicit override.
+        text = code(WORKFLOWS["restart-submission.yml"])
+        self.assertIn("scripts/ci/verification_identity.py", text.split("sparse-checkout:")[1].split("- name:")[0])
+        self.assertRegex(text, r"(?m)^      allow_stale_base:\n(?:        .*\n)*?        default: false\n        type: boolean")
+        self.assertIn("'--inputs'", text)
+        self.assertIn("allowStale: process.env.ALLOW_STALE_BASE === 'true'", text)
+
     def test_the_verifier_is_the_base_commit_and_pr_code_is_only_compiled_by_it(self):
         text = code(WORKFLOWS["table-generation-submission.yml"])
         verifier = [s for s in steps(text) if "path: verifier" in s]

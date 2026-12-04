@@ -4,7 +4,11 @@ run-name: restart:${{ inputs.run_id }}${{ inputs.dry_run && ' (dry run)' || '' }
 # repository token, so no maintainer account is the triggering actor of a
 # participant's run. The original actor and the PR author are unchanged.
 # A re-run reuses that run's frozen workflow file and base commit; only the
-# trusted scripts loaded from main (admission, publication) are current.
+# trusted scripts loaded from main (admission, publication) are current. So a run
+# whose base predates a change to a verification input is refused here: it could only
+# repeat the old rules, and the publisher would refuse its result as stale. The author
+# closes and reopens the PR or pushes. A change to the workflow file alone does not
+# alter the identity: the re-run is allowed (with a warning that it keeps the old limits).
 on:
   workflow_dispatch:
     inputs:
@@ -16,6 +20,11 @@ on:
         description: Check and report only; re-run nothing
         required: true
         default: true
+        type: boolean
+      allow_stale_base:
+        description: Re-run even though main's verification inputs changed since the run's base (for example after a pure runner fault)
+        required: true
+        default: false
         type: boolean
 permissions:
   contents: read
@@ -39,13 +48,19 @@ jobs:
           sparse-checkout: |
             scripts/ci/restart_submission.js
             scripts/ci/submission_admission.js
+            scripts/ci/verification_identity.py
       - name: Restart the verification
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           RUN_ID: ${{ inputs.run_id }}
           DRY_RUN: ${{ inputs.dry_run }}
+          ALLOW_STALE_BASE: ${{ inputs.allow_stale_base }}
         with:
           script: |
+            const { execFileSync } = require('node:child_process');
+            // One list of verification inputs: the one the publisher fingerprints (main's copy, sparse-checked-out above).
+            const inputs = JSON.parse(execFileSync('python3', ['scripts/ci/verification_identity.py', '--inputs'], { encoding: 'utf8' }));
             await require('./scripts/ci/restart_submission.js').restart({
               github, context, core, runId: process.env.RUN_ID, dryRun: process.env.DRY_RUN !== 'false',
+              inputs, allowStale: process.env.ALLOW_STALE_BASE === 'true',
             });

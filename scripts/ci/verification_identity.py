@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 
@@ -75,6 +76,9 @@ def reuse(root: Path, head: str, out: Path) -> bool:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--inputs"]:          # the restart workflow compares a run's base with main on exactly these paths: one list, not a copy
+        print(json.dumps(INPUTS))
+        raise SystemExit(0)
     parser = argparse.ArgumentParser()
     parser.add_argument("--head", required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
