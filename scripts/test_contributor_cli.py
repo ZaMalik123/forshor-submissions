@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -334,7 +335,7 @@ class WorkingFiles(unittest.TestCase):
             return {'login': 'test', 'id': 1} if args == ('api', 'user') else [pr]
         args = argparse.Namespace(watch=False, json=False, timeout=1, title='test')
         with patch.object(cli, 'authenticate'), patch.object(cli, 'repository', return_value=self.root), \
-                patch.object(cli, 'refresh_base', return_value=self.base), \
+                patch.object(cli, 'refresh_base', return_value=self.base), patch.object(cli, 'lane_loads', return_value=[0, 0, 0, 0]), \
                 patch.object(cli, 'submission_repository', return_value=cli.REPO), patch.object(cli, 'pull_requests', return_value=[pr]), \
                 patch.object(cli, 'gh_json', side_effect=github), patch.object(cli, 'run', side_effect=run), \
                 patch.object(cli, 'api', side_effect=details), patch.object(cli, 'network_git') as push, \
@@ -391,7 +392,7 @@ class WorkingFiles(unittest.TestCase):
                     'base': {'ref': 'main', 'repo': {'full_name': cli.REPO}}}
         args = argparse.Namespace(watch=False, json=False, timeout=1, title='Test public submission')
         with patch.object(cli, 'authenticate'), patch.object(cli, 'repository', return_value=self.root), \
-                patch.object(cli, 'refresh_base', return_value=self.base), \
+                patch.object(cli, 'refresh_base', return_value=self.base), patch.object(cli, 'lane_loads', return_value=[0, 0, 0, 0]), \
                 patch.object(cli, 'submission_repository', return_value=source_repo), \
                 patch.object(cli, 'pull_requests', return_value=[]), patch.object(cli, 'api', side_effect=pr), \
                 patch.object(cli, 'network_git', side_effect=push), patch.object(cli, 'watch'), \
@@ -404,6 +405,58 @@ class WorkingFiles(unittest.TestCase):
         self.assertEqual(git(upstream, 'for-each-ref', '--format=%(refname)'), 'refs/heads/main')
         self.assertEqual(git(upstream, 'rev-parse', 'main'), self.base)
         self.assertEqual(calls[0][calls[0].index('--head') + 1], f'participant:{state["branch"]}')
+
+
+class LaneChoice(unittest.TestCase):
+    """I-13: a new submission branch takes the least-loaded of the four hosted queue lanes; scheduling never fails a submit."""
+    BRANCH = re.compile(r'^submission/q[0-3]/\d{8}-\d{6}-[0-9a-f]{8}$')
+
+    @staticmethod
+    def runs(*items):
+        return {'workflow_runs': [{'status': status, 'head_branch': branch} for status, branch in items]}
+
+    def branch(self, nibble='0', **patches):
+        with patch.object(cli.uuid, 'uuid4', return_value=SimpleNamespace(hex='0123456789abcde' + nibble)), \
+                patch.object(cli, 'api', **patches) as api:
+            return cli.submission_branch(), api
+
+    def test_the_least_loaded_lane_is_chosen(self):
+        busy = self.runs(*[('in_progress', 'submission/q3/a')] * 3, ('queued', 'submission/q1/b'), ('queued', 'submission/q2/c'), ('queued', 'submission/q2/d'))
+        for nibble in '0123456789abcdef':   # lanes 3, 1, 2 hold 3, 1, 2 runs and q0 none: every random draw lands on q0
+            branch, api = self.branch(nibble, return_value=busy)
+            self.assertTrue(branch.startswith('submission/q0/'), (nibble, branch))
+        api.assert_called_once_with('actions/workflows/table-generation-submission.yml/runs?event=pull_request&per_page=100')
+
+    def test_only_unfinished_runs_count_and_an_unmatched_branch_is_lane_zero_like_the_workflow(self):
+        runs = self.runs(('completed', 'submission/q0/done'), ('completed', 'submission/q0/done2'), ('in_progress', 'someone/hand-named'), ('queued', 'submission/q1/x'),
+                         ('queued', 'submission/q2/y'), ('queued', 'submission/q4/not-a-lane'), ('waiting', 'submission/q3x/also-not'))
+        with patch.object(cli, 'api', return_value=runs):
+            self.assertEqual(cli.lane_loads(), [3, 1, 1, 0])        # q0: the hand-named, q4 and q3x branches fall to the workflow's default group
+            self.assertTrue(self.branch('0', return_value=runs)[0].startswith('submission/q3/'))   # q3 is the only empty lane
+
+    def test_ties_are_broken_by_the_random_identifier_among_the_quietest_lanes_only(self):
+        runs = self.runs(('queued', 'submission/q0/a'), ('queued', 'submission/q3/b'))
+        lanes = {self.branch(nibble, return_value=runs)[0][12] for nibble in '0123456789abcdef'}
+        self.assertEqual(lanes, {'1', '2'})
+
+    def test_with_no_queue_anywhere_the_choice_is_the_old_random_lane(self):
+        for nibble in '0123456789abcdef':
+            for runs in (self.runs(), self.runs(('completed', 'submission/q2/x'))):
+                self.assertEqual(self.branch(nibble, return_value=runs)[0][12], str(int(nibble, 16) % 4))
+
+    def test_any_failure_to_read_the_queue_falls_back_to_the_random_lane(self):
+        for failure in ({'side_effect': cli.UserError('gh failed')}, {'side_effect': OSError('no network')}, {'side_effect': ValueError('bad json')},
+                        {'return_value': {}}, {'return_value': []}, {'return_value': {'workflow_runs': [{'head_branch': 'submission/q1/x'}]}}, {'return_value': {'workflow_runs': None}}):
+            with self.subTest(failure=failure):
+                branch, _ = self.branch('7', **failure)
+                self.assertTrue(branch.startswith('submission/q3/'), branch)     # 0x7 % 4 == 3, today's choice
+
+    def test_the_branch_name_keeps_the_shape_the_workflow_routes_on(self):
+        for nibble in '0123456789abcdef':
+            self.assertRegex(self.branch(nibble, return_value=self.runs())[0], self.BRANCH)
+        workflow = (Path(__file__).parents[1] / cli.VERIFIER).read_text()
+        for lane in '123':
+            self.assertIn(f"startsWith(github.head_ref, 'submission/q{lane}/')", workflow)
 
 
 class ForkRouting(unittest.TestCase):

@@ -140,11 +140,31 @@ def pull_requests(branch, head_repository):
             if (pr.get('head', {}).get('repo') or {}).get('full_name', '').lower() == head_repository.lower()]
 
 
+def lane_loads():
+    """Unfinished hosted verifications per queue lane, from the public runs API. Mirrors the workflow's group rule: q1..q3 by branch prefix, anything else is q0."""
+    runs = api(f'actions/workflows/{VERIFIER.rsplit("/", 1)[-1]}/runs?event=pull_request&per_page=100')['workflow_runs']
+    load = [0] * 4
+    for item in runs:
+        if item['status'] != 'completed':
+            lane = re.match(r'submission/q([123])/', item.get('head_branch') or '')
+            load[int(lane[1]) if lane else 0] += 1
+    return load
+
+
 def submission_branch():
     identifier = uuid.uuid4().hex
     # Four fixed GitHub concurrency groups, with one active verification each.
     # Routing is only scheduling; it grants no acceptance or publishing rights.
+    # Prefer the lane with the fewest unfinished runs (ties by the random identifier,
+    # so with no queue anywhere this is exactly the random choice); any failure to
+    # read the queue falls back to the random lane: never fail a submit over scheduling.
     lane = int(identifier[-1], 16) % 4
+    try:
+        load = lane_loads()
+        quiet = [i for i in range(4) if load[i] == min(load)]
+        lane = quiet[int(identifier[-1], 16) % len(quiet)]
+    except Exception:  # noqa: BLE001
+        pass
     return f'submission/q{lane}/' + time.strftime('%Y%m%d-%H%M%S') + '-' + identifier[:8]
 
 
