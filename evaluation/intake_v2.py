@@ -1426,7 +1426,16 @@ def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_reado
     if tree.exists():
         shutil.rmtree(tree)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-    from tree_copy import copy_lean_tree
+    from tree_copy import copy_lean_tree, core_exe_for, misrouted
+    original = (targets, exe)
+    if kind == "pp":
+        # The PhaseProduct executable carries the HRS hybrid in its import closure; its `_core` twin prints the same document for
+        # every source that cannot select the hybrid comparator and is about half the build. The twin is used only when the checkout
+        # declares it and the source never names the hybrid; otherwise this is the executable it has always been.
+        base = exe[0]
+        chosen = core_exe_for(forshor_tree, template, base)
+        if chosen != base:
+            targets, exe = [chosen if t == base else t for t in targets], [chosen, *exe[1:]]
     copy_lean_tree(forshor_tree, tree)
     if (qualify_readout or qualify_primitive) and (tree / ".git").is_file():
         (tree / ".git").unlink()
@@ -1449,6 +1458,15 @@ def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_reado
         raise Refused("forshor", BUILD_FAILED + lean_build_errors(text))
     printed = _guarded_lake(["lake", "exe", *exe], tree, timeout, lock_fd, None, "ForShor's circuit extraction and checks",
                             f"ForShor's circuit extraction and checks reached their {timeout:g}s time limit")
+    if (targets, exe) != original and misrouted(printed.returncode, printed.stderr):
+        # The `_core` executable refused a hybrid submission the routing did not recognise: build and run the original.
+        targets, exe = original
+        built = _guarded_lake(["lake", "build", *targets], tree, timeout, lock_fd, log, "ForShor's Lean build",
+                              f"ForShor's Lean build reached its {timeout:g}s time limit")
+        if built.returncode != 0:
+            raise Refused("forshor", BUILD_FAILED + lean_build_errors(log.read_text()))
+        printed = _guarded_lake(["lake", "exe", *exe], tree, timeout, lock_fd, None, "ForShor's circuit extraction and checks",
+                                f"ForShor's circuit extraction and checks reached their {timeout:g}s time limit")
     if printed.returncode != 0:
         raise Refused("forshor", "ForShor's check refused the policy: " + (printed.stderr or printed.stdout)[-500:])
     if target.read_bytes() != source:

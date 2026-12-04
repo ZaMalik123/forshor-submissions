@@ -63,6 +63,8 @@ WIDTHS = SUBMISSION_DIR / "TreePolicyWidths.lean"
 FULL_QUBITS = SUBMISSION_DIR / "TreePolicyFullQubits.lean"
 TARGETS = ("TreePolicySubmission", "forshor_tree_policy_submission")
 EXE = "forshor_tree_policy_submission"
+#: The same executable without the HRS hybrid in its import closure (ForShor's `lean_exe forshor_tree_policy_submission_core`).
+CORE_EXE = EXE + "_core"
 #: Lean's own `-M` (its allocator's ceiling; the message below). Unchanged. The guard (`tree_route.guard`) adds NO memory cap by default:
 #: an optional cap on the whole process group's resident plus swapped pages is switched on with `POLICY_GUARD_CAP_MB` (see `Lake`).
 MEMORY_MB = 16384
@@ -104,10 +106,13 @@ def digest_of(raw: dict) -> str:
 class Lake:
     """`lake` in a prepared ForShor checkout. A test replaces it with a fake that answers the same three calls."""
 
-    def __init__(self, tree: Path, timeout: float, cap_mb: Optional[int] = None):
+    def __init__(self, tree: Path, timeout: float, cap_mb: Optional[int] = None, core: bool = False):
         # cap_mb: the group's memory cap in MiB; None (the default) reads POLICY_GUARD_CAP_MB, and unset there means NO cap
         self.tree, self.deadline = Path(tree), time.monotonic() + timeout
         self.cap_mb = guard.cap_mb_from_env() if cap_mb is None else cap_mb
+        # `core`: the executable without the HRS hybrid in its import closure (`scripts/tree_copy.py:core_exe_for` decides).
+        self.targets = ("TreePolicySubmission", CORE_EXE) if core else TARGETS
+        self.exe_name = CORE_EXE if core else EXE
 
     def remaining(self) -> float:
         return max(5.0, self.deadline - time.monotonic())
@@ -119,10 +124,22 @@ class Lake:
         return record
 
     def build(self, log: Path) -> Dict[str, Any]:
-        return self._run(["lake", "build", *TARGETS], log)
+        return self._run(["lake", "build", *self.targets], log)
 
     def exe(self, args: List[str], log: Path) -> Dict[str, Any]:
-        return self._run(["lake", "exe", EXE, *args], log)
+        record = self._run(["lake", "exe", self.exe_name, *args], log)
+        if self.exe_name != EXE:
+            sys.path.insert(0, str(REPO / "scripts"))
+            from tree_copy import misrouted
+            if misrouted(record["returncode"], record["stderr"]):
+                # The `_core` executable refused a hybrid tree the routing did not recognise: build and run the original.
+                built = self._run(["lake", "build", EXE], log)
+                if built["returncode"] == 0:
+                    self.targets, self.exe_name = TARGETS, EXE
+                    record = self._run(["lake", "exe", EXE, *args], log)
+                else:
+                    record = built
+        return record
 
     def lean(self, module: Path, log: Path) -> Dict[str, Any]:
         return self._run(["lake", "env", "lean", "-M", str(MEMORY_MB), "--json", str(module)], log)
@@ -401,7 +418,10 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         if lake is None:
             if not forshor_tree or not Path(forshor_tree).is_dir():
                 raise Stop("tool-failure", "setup", "--forshor-tree must name a built ForShor checkout with the tree route")
-            lake = Lake(_prepare(Path(forshor_tree), workdir, source_bytes), timeout)
+            sys.path.insert(0, str(REPO / "scripts"))
+            from tree_copy import core_exe_for
+            core = core_exe_for(forshor_tree, source, EXE) != EXE
+            lake = Lake(_prepare(Path(forshor_tree), workdir, source_bytes), timeout, core=core)
         logs = workdir / "logs"
         logs.mkdir(exist_ok=True)
         if sto_tree is not None and mirror_fn is None:        # the pin a tree's palette is admitted at: an environment error, known before any Lean runs
