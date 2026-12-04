@@ -33,6 +33,12 @@ plus, optionally, one option on the policy:
 |---|---|
 | `negation` | how a negation is built and priced: `.oneQubit` (the default, 1 clean qubit, about `10 w` to `12 w` Toffolis (`10 w - 18` for odd `w`, `12 w - 28` for even) for a `w`-bit register) or `.scratch` (`w + 1` clean qubits, `2 w - 3` Toffolis) |
 
+and, outside the `policy` record, one line that is not an option of the policy at all but of how the board prices it:
+
+| | what it chooses |
+|---|---|
+| `slicedAdd` | `def slicedAdd : Bool := true` at the end of the file (a PhaseProduct policy only): every shifted add of a table is priced as one adder of width `w2 - sh` instead of the legacy price. Delete the line to price shifted adds the legacy way |
+
 Then run
 
 ```bash
@@ -55,6 +61,14 @@ readout and, beside it, a per-family QFT design for the full order-finding run
 (see "Choose a QFT design"); the standalone synthesis primitives are checked
 locally only and do not publish. See `SUBMISSION_FORMAT.md` section 2, "The
 design options, and which of them can be submitted".
+
+`slicedAdd` is not one of those selectors: it is an inert declaration, which Lean elaborates and
+ForShor ignores (it changes no circuit, no printed document and no proof). The submission checks and
+the hosted pricing read it from your file, in this one form only (`SUBMISSION_FORMAT.md` section 2,
+"The bit-sliced adder"). It is not priced beside the HRS-PP-hybrid comparator, an approximate-QFT
+driver, a synthesis primitive, a synthesis method or a catalytic phase-product step, which
+the submission checks refuse by name; it is a PhaseProduct option, so a PhaseTripleProduct file
+(`namespace PTPPolicySubmission`) and a tree file (`namespace TreePolicySubmission`) do not take it.
 
 ## What `sorted` is, and why it is the only new obligation
 
@@ -219,5 +233,11 @@ def policy : ShorPolicySubmission where
   /- **Edit me, or delete the line.** `.oneQubit` is the default: 1 clean qubit per negation, about
      `10 w` to `12 w` Toffolis. `.scratch`: `w + 1` clean qubits, `2 w - 3` Toffolis. -/
   negation := .oneQubit
+
+/-! =========================================================
+    The adder style: delete the next line to price shifted adds the legacy way
+========================================================= -/
+
+def slicedAdd : Bool := true
 
 end PolicySubmission

@@ -240,8 +240,25 @@ end PTPPolicySubmission
     return "".join(out)
 
 
-def template_text(P: tt.Policy, lib: str = DEFAULT_LIB, negation: "str | None" = None) -> str:
-    """`negation`: None or `"oneQubit"` (the default; no line is written) or `"scratch"` (`negation := .scratch`)."""
+#: The bit-sliced adder declaration `template_text(..., sliced_add=True)` writes (a PhaseProduct policy only): an inert top-level
+#: `def` that Lean elaborates and ForShor ignores, recognised lexically by `scripts/ci/policy_source.py` (the one shipped form
+#: `SLICED_ADD_FORM`) and read by hosted intake, which then prices every shifted add as one adder of width `w2 - sh`.
+#: Delete the two lines to price shifted adds the legacy way; nothing else in the file changes.
+SLICED_ADD_FORM = "def slicedAdd : Bool := true"
+SLICED_ADD_BLOCK = f"""
+/-! ===== the adder style: delete this declaration to price shifted adds the legacy way ===== -/
+
+{SLICED_ADD_FORM}
+"""
+
+
+def template_text(P: tt.Policy, lib: str = DEFAULT_LIB, negation: "str | None" = None, *, sliced_add: bool = False) -> str:
+    """`negation`: None or `"oneQubit"` (the default; no line is written) or `"scratch"` (`negation := .scratch`).
+
+    `sliced_add`: False (the default, and what every caller but `starter.py template` passes: hosted intake builds the
+    verifier's Lean text with this function, so the default text must never move) writes the file exactly as it always was;
+    True appends the one bit-sliced adder declaration (`SLICED_ADD_FORM`) to a PhaseProduct policy's file. A
+    PhaseTripleProduct policy has no such option (`R:sliced-ptp`), so its file is the same either way."""
     negation = None if negation is None else negation_of({"negation": negation})
     if P.mode == tt.TRIPLE:
         return ptp_template_text(P, lib, negation)
@@ -274,7 +291,7 @@ def template_text(P: tt.Policy, lib: str = DEFAULT_LIB, negation: "str | None" =
 def policy : ShorPolicySubmission where
   bands := [{pairs}]
   sorted := by decide
-{neg_line}
+{neg_line}{SLICED_ADD_BLOCK if sliced_add else ""}
 end PolicySubmission
 """)
     return "".join(out)

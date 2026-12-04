@@ -33,7 +33,8 @@ def build_request(policy_json: Dict[str, Any], *, model: Dict[str, Any], store: 
                   accepted_ids: List[str], evaluation_key: str, base_generation: str, number: int,
                   forshor: Optional[Dict[str, Any]] = None, primitive_from: Optional[str] = None,
                   log: Callable[[str], None] = lambda s: None, full_run: Optional[Dict[str, Any]] = None,
-                  compiled: Optional[Dict[str, Any]] = None, provider=None) -> Dict[str, Any]:
+                  compiled: Optional[Dict[str, Any]] = None, provider=None,
+                  sliced: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The coherent request. `full_run` is a coherent export's compiled exponent-only selection, bound and gated by
     the intake (`intake_v2.check_coherent_full_run_export`); its design is priced at `mapping.DESIGN_DELTA` by
     `qft_overlay` on the coherent run, exactly as `_build_request` prices any design. None (every other caller) builds the
@@ -46,7 +47,8 @@ def build_request(policy_json: Dict[str, Any], *, model: Dict[str, Any], store: 
                           archive_commit=archive_commit, accepted_ids=accepted_ids, evaluation_key=evaluation_key,
                           base_generation=base_generation, number=number, forshor=forshor,
                           primitive_from=primitive_from, log=log, **({"full_run": full_run} if full_run is not None else {}),
-                          **({"aqft": aqft} if aqft is not None else {}), **({"provider": provider} if provider is not None else {}))
+                          **({"aqft": aqft} if aqft is not None else {}), **({"provider": provider} if provider is not None else {}),
+                          **({"sliced": sliced} if sliced is not None else {}))
 
 
 def build_measured_request(policy_json: Dict[str, Any], *, compiled, verifier_pin, lean_source, model,
@@ -316,6 +318,82 @@ def check_archive_aqft(request: Dict[str, Any]) -> None:
             raise ValueError("the hybrid's approximate CT does not carry the driver's cuts")
 
 
+#: The one value of the archive's `adder` axis (`archive_policy.ADDER_SLICED`); the legacy price is the absence of the key.
+SLICED_ADDER = "sliced"
+#: The declaration the sliced-adder annotation names (`policy_source.SLICED_ADD_NAME`), and the argument `pricing.price_views`
+#: and `pricing.full_hooks` take as `sliced=`: `{"declaration": "slicedAdd", "sourceSha256": <sha256 of the verified source>}`.
+SLICED_DECLARATION = "slicedAdd"
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def check_sliced_request(sliced: Any, *, policy, pair, hybrid, primitive, full_primitive, aqft, aqft_hybrid, fallback,
+                         provider) -> None:
+    """A bit-sliced adder is priced on a PhaseProduct band policy on the coherent run, the semiclassical readout, the QFT
+    design and the composed design; beside anything else it is refused by name (`R:sliced-*`), never priced as something
+    it is not. The intake refuses the same pairs from the source and the compiled export, earlier; this is the request's
+    own guard. Raises `ValueError`."""
+    if not (isinstance(sliced, dict) and set(sliced) == {"declaration", "sourceSha256"}
+            and sliced["declaration"] == SLICED_DECLARATION and isinstance(sliced["sourceSha256"], str)
+            and _SHA256_HEX.fullmatch(sliced["sourceSha256"])):
+        raise ValueError(f"R:sliced-form: the sliced-adder declaration is {{\"declaration\": \"{SLICED_DECLARATION}\", "
+                         f"\"sourceSha256\": <64 hex>}}, not {sliced!r}")
+    if provider is not None:
+        raise ValueError("R:sliced-tree: the bit-sliced adder is a PhaseProduct band-policy option, not a tree's")
+    if policy.mode != pair:
+        raise ValueError("R:sliced-ptp: the bit-sliced adder is a PhaseProduct option, not a PhaseTripleProduct policy's")
+    for key, present, what in (("hybrid", hybrid is not None, "the HRS-PP-hybrid comparator"),
+                               ("primitive", bool(primitive), "a standalone synthesis primitive"),
+                               ("full-primitive", full_primitive is not None, "the full-board primitive"),
+                               ("aqft", aqft is not None or aqft_hybrid is not None, "an approximate-QFT driver"),
+                               ("synthesis", bool(fallback), "a synthesis method")):
+        if present:
+            raise ValueError(f"R:sliced-{key}: a sliced adder is not priced beside {what}")
+
+
+def sliced_blocks(priced: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The `slicedAdd` annotations of a request's priced panels, in order: `panel.fullRun.slicedAdd` on a full-board panel
+    and `panel.slicedAdd` on a single-product board's, as the pricer places them (`pricing.price_views`)."""
+    out = []
+    for p in priced:
+        panel = p.get("panel") or {}
+        block = (panel.get("fullRun") or {}).get("slicedAdd") if p.get("board") == "full" else panel.get("slicedAdd")
+        if block is not None:
+            out.append(block)
+    return out
+
+
+def archive_adder_of(priced: List[Dict[str, Any]]) -> Optional[str]:
+    """The archive index key of a request's adder style (`archive.adder`), derived from the priced panels so it cannot name
+    a style no panel was priced with: None when no panel carries the annotation (the legacy price, no key), `SLICED_ADDER`
+    when every panel does, all naming one declaration and one source. Raises `ValueError`."""
+    blocks = sliced_blocks(priced)
+    if not blocks:
+        return None
+    if len(blocks) != len(priced):
+        raise ValueError("R:sliced-panels: the bit-sliced adder is priced on every panel of the request or on none")
+    if any(not isinstance(b, dict) or b.get("declaration") != SLICED_DECLARATION
+           or not isinstance(b.get("sourceSha256"), str) or not _SHA256_HEX.fullmatch(b["sourceSha256"]) for b in blocks):
+        raise ValueError(f"R:sliced-form: a panel's sliced-adder annotation does not name `{SLICED_DECLARATION}` and a source sha256")
+    if len({b["sourceSha256"] for b in blocks}) != 1:
+        raise ValueError("R:sliced-source: the panels' sliced-adder annotations name different sources")
+    return SLICED_ADDER
+
+
+def check_archive_adder(request: Dict[str, Any]) -> None:
+    """A whole request's `archive.adder` against its priced panels: present exactly when every panel carries the sliced-adder
+    annotation, and equal to `SLICED_ADDER`; a request without the annotation carries no key. Raises `ValueError`."""
+    key = request.get("archive", {}).get("adder")
+    derived = archive_adder_of(request.get("priced", []))
+    if derived is None:
+        if key is not None:
+            raise ValueError("the archive records an adder style that no priced panel carries")
+        return
+    if key is None:
+        raise ValueError("a sliced-adder row needs its archive index key (archive.adder)")
+    if key != derived:
+        raise ValueError("the archive index key is not the adder style the panels were priced with")
+
+
 def build_primitive_request(policy_json: Dict[str, Any], *, compiled, verifier_pin, lean_source, preparation=None,
                             model, **request_args) -> Dict[str, Any]:
     """Local standalone-primitive qualification only: this entry point grants no publication authority, and the
@@ -443,7 +521,7 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
                    archive_commit, accepted_ids, evaluation_key, base_generation, number, forshor=None,
                    readout=None, full_run=None, primitive_from=None, primitive=None, preparation=None,
                    primitive_evidence=None, hybrid=None, full_primitive=None, fallback=None,
-                   pp_preparation=None, aqft=None, aqft_hybrid=None, provider=None,
+                   pp_preparation=None, aqft=None, aqft_hybrid=None, provider=None, sliced=None,
                    log=lambda s: None):
     # First, before any evidence lookup or any pricing: a compiled selection this pipeline cannot convert is
     # reported, never priced as the default, and no part of a request is built for it. A selection that DOES
@@ -463,6 +541,10 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
     design = full_run_design.design_of(full_run)
     eng = engine.load()
     policy = eng.tables.Policy.from_json(policy_json)
+    if sliced is not None:
+        check_sliced_request(sliced, policy=policy, pair=eng.tables.PAIR, hybrid=hybrid, primitive=primitive,
+                             full_primitive=full_primitive, aqft=aqft, aqft_hybrid=aqft_hybrid, fallback=fallback,
+                             provider=provider)
     if primitive_from is not None and (not isinstance(primitive_from, str) or not re.fullmatch(r"[0-9a-f]{40}", primitive_from)
                                         or primitive_from == head_sha or primitive_from not in accepted_ids):
         raise ValueError("a full-only variant needs a different accepted primitive entry")
@@ -546,7 +628,11 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
                                        else {}),
                                     **({"primitive": pp_primitive, "preparation": pp_preparation[delta]}
                                        if pp_primitive is not None else {}),
-                                       **({"aqft": aqft} if aqft is not None else {}))
+                                       **({"aqft": aqft} if aqft is not None else {}),
+                                    # The bit-sliced adder is priced on every board and delta the request prices, composed
+                                    # with whichever of the readout and the design the same call carries. Without one no
+                                    # keyword is passed, as for every option above.
+                                    **({"sliced": sliced} if sliced is not None else {}))
         if readout and "readoutQft" in views.get("full", {}).get("full", {}):
             from .readout_pins import current_pair, is_recorded
             rules = views["full"]["full"]["readoutQft"]["componentRules"]
@@ -580,6 +666,11 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
     aqft_key = archive_aqft_of(priced, aqft_hybrid)
     if (aqft_key is None) != (aqft is None and aqft_hybrid is None):
         raise ValueError("the aqft driver was not priced on the full board")
+    adder = archive_adder_of(priced)
+    if (adder is None) != (sliced is None):
+        raise ValueError("R:sliced-unpriced: the bit-sliced adder was not priced on every panel of the request")
+    if sliced is not None and any(b["sourceSha256"] != sliced["sourceSha256"] for b in sliced_blocks(priced)):
+        raise ValueError("R:sliced-source: a panel's sliced-adder annotation names another source than the declaration")
     request = {
         "schema": "forshor.publish/v2", "evaluationKey": evaluation_key, "baseGeneration": base_generation,
         "evaluation": {"repository": SUBMISSIONS_REPO, "headSha": head_sha, "archiveCommit": archive_commit, "runId": run_id,
@@ -587,7 +678,8 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
         "archive": {"policyId": head_sha, "runId": run_id, "pullRequestNumber": str(pull_number), "acceptedIds": accepted_ids,
                     **({"comparator": comparator} if comparator is not None else {}),
                     **({"primitive": full_selection} if full_selection is not None else {}),
-                    **({"aqft": aqft_key} if aqft_key is not None else {})},
+                    **({"aqft": aqft_key} if aqft_key is not None else {}),
+                    **({"adder": adder} if adder is not None else {})},
         "model": model,
         "submission": {"id": head_sha, "pullRequestUrl": pr_url, "submittedAt": submitted_at,
                        "contributors": [{"githubLogin": github_login, "role": "submitter", "evidenceUrl": pr_url}],
@@ -599,4 +691,6 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
         check_archive_comparator(request)
     if aqft_key is not None:
         check_archive_aqft(request)
+    if adder is not None:
+        check_archive_adder(request)
     return request

@@ -136,6 +136,8 @@ The submission file, `TableGeneration/Submission/Policy.lean` (PP; bands take 1 
 python starter.py template my_pp_policy.json --out Policy.lean --forshor /path/to/ForShor
 ```
 
+A PhaseProduct file written by `starter.py template` ends with the bit-sliced adder declaration `def slicedAdd : Bool := true` (a new submission's default: every shifted add is priced as one adder of width `w2 - sh`; the line is inert to Lean and ForShor and is read by the submission checks and hosted intake). Delete the line to price shifted adds the legacy way. It is a PhaseProduct, band-policy option, refused by name (`R:sliced-*`) in a PhaseTripleProduct or tree file and beside the HRS-PP-hybrid comparator, an approximate-QFT driver, a synthesis primitive or method or a catalytic phase-product step; `SUBMISSION_FORMAT.md` section 2, "The bit-sliced adder". A PhaseTripleProduct file has no such line.
+
 ForShor's Lean library is `ForShor`; `--forshor` checks the library name in your checkout. For a manual verifier build, use the operational pin in the submissions repository's `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout.
 
 A ForShor build's printed document, priced on the board's IR. It must say `agrees`:

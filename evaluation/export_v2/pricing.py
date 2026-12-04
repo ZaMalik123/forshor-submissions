@@ -41,7 +41,8 @@ def price_views(policy: Any, title: str, delta_key: str, boards: Iterable[str], 
                 preparation: Optional[Any] = None, hybrid: Optional[Any] = None,
                 full_primitive: Optional[Dict[str, Any]] = None,
                 fallback: Optional[Dict[str, str]] = None,
-                aqft: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
+                aqft: Optional[Dict[str, Any]] = None,
+                sliced: Optional[Dict[str, str]] = None) -> Dict[str, Dict[str, Any]]:
     """Views for a `tcost` Policy at one delta: 'pp' or 'ptp' is the single-product view; 'full' adds the whole run's pricing.
     The policy is priced at the exact widths the boards use.
 
@@ -93,6 +94,10 @@ def price_views(policy: Any, title: str, delta_key: str, boards: Iterable[str], 
         policy = policy.policy
     P = policy.with_widths("exact") if pp is None else None
     boards = list(boards)
+    if sliced is not None:
+        from . import sliced_add_overlay
+        sliced_add_overlay.check_request(sliced, boards=boards, tree=pp is not None, hybrid=hybrid, aqft=aqft,
+                                         primitive=primitive, full_primitive=full_primitive, fallback=fallback, design=design)
     if hybrid is not None:
         # A precondition on the caller, as the design's below: a hybrid's full-board row exists at HYBRID_DELTA only
         # (`request._build_request` leaves the full board out of the other three deltas).
@@ -145,9 +150,13 @@ def price_views(policy: Any, title: str, delta_key: str, boards: Iterable[str], 
                 raise ValueError("only a PhaseProduct policy is priced on the full order-finding board")
             full = price_full(P, N, delta, detail=True)
             view = eng.policy_view.view(P, N, delta, f"{title}, full order finding, n = {N}")
+            if sliced is not None:
+                # the panel's own single-product numbers are priced under the option too (the board path)
+                sliced_add_overlay.adjust_view(P, view, sliced)
             view["full"] = {k: full.get(k) for k in FULL_KEYS}
             full_hooks(P, full, view["full"], delta_key, measured=measured, design=design, hybrid=hybrid,
-                       full_primitive=full_primitive, fallback=fallback, aqft=aqft)
+                       full_primitive=full_primitive, fallback=fallback, aqft=aqft,
+                       **({"sliced": sliced} if sliced is not None else {}))
             view["usage"], view["tables_used"] = full.get("usage"), full.get("tables_used")
             view["tables"] = _all_tables(eng, P)
             _fix_bands_used(view)
@@ -157,6 +166,8 @@ def price_views(policy: Any, title: str, delta_key: str, boards: Iterable[str], 
             if P.mode != want:
                 raise ValueError(f"a {P.mode} policy does not belong on the {board} board")
             view = eng.policy_view.view(P, N, delta, title)
+            if sliced is not None:
+                sliced_add_overlay.adjust_view(P, view, sliced)
             if primitive:
                 # The standalone primitive's hook. The same shape as the two full-board hooks
                 # above: the engine prices the default exactly as it always did, and the overlay is applied
@@ -174,12 +185,29 @@ def price_views(policy: Any, title: str, delta_key: str, boards: Iterable[str], 
 def full_hooks(P: Any, full: Dict[str, Any], view_full: Dict[str, Any], delta_key: str, *, measured: bool = False,
                design: Optional[Dict[str, Any]] = None, hybrid: Optional[Any] = None,
                full_primitive: Optional[Dict[str, Any]] = None, fallback: Optional[Dict[str, str]] = None,
-               aqft: Optional[Dict[str, Any]] = None) -> None:
+               aqft: Optional[Dict[str, Any]] = None, sliced: Optional[Dict[str, str]] = None) -> None:
     """The full board's overlay hooks on the frozen coherent result `full` of `P` (a policy or a PhaseProduct provider,
     `pp_provider`), written into `view_full`: the readout, the approximate-QFT driver, the QFT design, the composed pair,
     the hybrid comparator, the full-board primitive and the expected price. `price_views` calls it for a band policy; a
     tree submission's full board calls it with its provider (`tree_route.publish`), so both are priced by the same
-    hooks."""
+    hooks.
+
+    `sliced` (`sliced_add_overlay`; None: nothing changes, byte for byte) prices every shifted `addScaled` as one adder of
+    width `w2 - sh`: the coherent result `full` (and `view_full`, from its keys) is corrected IN PLACE first, and `P` is
+    wrapped (`SlicedProvider`) so the readout and the QFT design see the same sliced currency; both before the hooks below.
+    Combinations the option does not compose with are refused by name (`R:sliced-...`)."""
+    if sliced is not None:
+        from . import sliced_add_overlay
+        sliced_add_overlay.check_request(sliced, tree=getattr(P, "route", "policy") == "tree", hybrid=hybrid, aqft=aqft,
+                                         full_primitive=full_primitive, fallback=fallback, design=design)
+        if "slicedAdd" not in full:
+            adjusted, _ann = sliced_add_overlay.adjust_full(P, full, sliced)
+            full.update(adjusted)
+            for key in view_full:
+                if key in adjusted:
+                    view_full[key] = adjusted[key]
+        view_full["slicedAdd"] = full["slicedAdd"]
+        P = sliced_add_overlay.wrap(P, sliced)
     if measured:
         from .readout_overlay import project
         view_full["readout"] = project(P, full)

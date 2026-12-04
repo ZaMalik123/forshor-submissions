@@ -18,7 +18,9 @@
         is refused by name, with no price. `--source` also checks the export against your Policy.lean.
     python starter.py template POLICY.json [--out Policy.lean] [--forshor FORSHOR_DIR | --lib ForShor]
         a PP site policy written as the submission file, TableGeneration/Submission/Policy.lean (ForShor's PolicyTemplate format). The imports name
-        ForShor's Lean library, `ForShor`. `--forshor` checks it against your ForShor checkout.
+        ForShor's Lean library, `ForShor`. `--forshor` checks it against your ForShor checkout. A PhaseProduct file ends with the
+        bit-sliced adder declaration `def slicedAdd : Bool := true` (a new submission's default: every shifted add is priced as one
+        adder of width `w2 - sh`); delete it to price shifted adds the legacy way. A PhaseTripleProduct file has no such line.
     python starter.py lean-input POLICY.json [--out policy.lean-input.json]
         the input document of the policy check (PP) / the PhaseTripleProduct harness (PTP) Lean checkers.
     python starter.py examples [--check]
@@ -472,12 +474,16 @@ def lean_input(path: Path) -> Dict[str, Any]:
                       for b in P.to_json()["bands"]]}
 
 
-def template(path: Path, lib: Optional[str] = None, forshor: Optional[Path] = None) -> str:
+def template(path: Path, lib: Optional[str] = None, forshor: Optional[Path] = None, sliced_add: bool = False) -> str:
+    """The submission file for a policy. `sliced_add` (opt-in; only the `template` command passes True) appends the
+    bit-sliced adder declaration to a PhaseProduct file, so a NEW submission defaults to pricing every shifted add as one
+    adder of width `w2 - sh`; delete the declaration to price them the legacy way. A programmatic call without it is
+    unchanged."""
     import policy_to_template as ptt
     policy = submission_policy(path)
     try:
         name = ptt.library_of(forshor) if forshor else (lib or ptt.DEFAULT_LIB)
-        return ptt.template_text(policy, name)
+        return ptt.template_text(policy, name, sliced_add=sliced_add)
     except ptt.TemplateError as e:
         raise StarterError(f"cannot write a ForShor policy: {e}")
 
@@ -744,7 +750,7 @@ def main(argv=None) -> int:
                 _emit(r, a.json)
             return 0 if r.get("conversion_agrees", True) else 1
         elif a.cmd == "template":
-            _emit(template(a.policy, a.lib, a.forshor), a.out)
+            _emit(template(a.policy, a.lib, a.forshor, sliced_add=True), a.out)
         elif a.cmd == "lean-input":
             _emit(lean_input(a.policy), a.out)
         elif a.cmd == "examples":

@@ -36,6 +36,11 @@ Reading a tree:
 `wellFormed` is the one obligation a tree adds: every node names a band that
 exists and gives it one child per checkpoint.
 
+A tree takes no `slicedAdd` declaration: the bit-sliced adder
+(`def slicedAdd : Bool := true`, see `templates/Policy.lean`) is a
+PhaseProduct band-policy option, and the submission checks refuse it in a tree file by name
+(`R:sliced-tree`).
+
 ## The tree shipped here
 
 Band 0 (`k = 3`, five checkpoints) at the root regardless of width. Its five

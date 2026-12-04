@@ -594,6 +594,69 @@ def aqft_folded(printed: Any) -> Any:
     return printed
 
 
+#: The bit-sliced adder (`scripts/ci/policy_source.SLICED_ADD_NAME`): an INERT, lexically recognised declaration in
+#: `Policy.lean` that Lean elaborates and ForShor ignores, so no compiled export carries it and the source is its only
+#: evidence. It is read from the VERIFIED source (`v["leanSource"]`) at verification and again at publication, and bound
+#: by the source's sha256 (`localSlicedAddQualification`, then the panels' `slicedAdd` annotation). Omitted, every
+#: request, key, archive record and price is exactly what it was before the option existed.
+SLICED_KEY = "localSlicedAddQualification"
+SLICED_PUBLICATION_REFUSAL = "this bit-sliced adder result is not published"
+SLICED_RECEIPT_MISMATCH = ("the receipt's localSlicedAddQualification is not the declaration the intake re-derives from the "
+                           "verified Lean source (it must be present exactly when the file declares `def slicedAdd : Bool := true`, "
+                           "and name that file's sha256)")
+
+
+def sliced_declared(source: str) -> bool:
+    """Whether the submitted source declares the bit-sliced adder in its one shipped form, by the CI source gate's own
+    recogniser (`policy_source.check_sliced_selector`), with no refused option beside it. False when the name is not
+    mentioned. Raises `Refused` with the gate's message (`R:sliced-*`) otherwise."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import check_sliced_selector, strip_lean_comments
+    try:
+        return check_sliced_selector(strip_lean_comments(source))
+    except ValueError as error:
+        raise Refused("format", str(error)) from error
+
+
+def sliced_binding(source: str) -> Optional[Dict[str, Any]]:
+    """`{"declaration": "slicedAdd", "sourceSha256": <sha256 of the source>}` when `source` declares the bit-sliced adder,
+    else None. This dict is the receipt's `localSlicedAddQualification` and the `sliced=` argument of
+    `pricing.price_views`; the source's own hash, so the declaration is bound to exactly the file that was verified."""
+    if not sliced_declared(source):
+        return None
+    return {"declaration": "slicedAdd", "sourceSha256": hashlib.sha256(source.encode("utf-8")).hexdigest()}
+
+
+def check_sliced_beside(printed: Any) -> None:
+    """What a compiled export may not carry beside a bit-sliced adder, by the same `R:sliced-*` ids the source gate uses: the
+    hybrid's keys, a driver, a primitive, a synthesis method on any site and a catalytic phase-product step. Defence in
+    depth after the lexical gate (a declaration that passed it cannot compile to one of these unless the two disagree).
+    Raises `Refused`."""
+    if not isinstance(printed, dict):
+        return
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import SLICED_BESIDE
+
+    def refuse(key):
+        raise Refused("format", f"R:sliced-{key}: a sliced adder is not priced beside {SLICED_BESIDE[key]}; the compiled "
+                                "export carries one")
+    if any(k in printed for k in HYBRID_EXPORT_KEYS):
+        refuse("hybrid")
+    if AQFT_KEY in printed:
+        refuse("aqft")
+    if PRIMITIVE_KEY in printed:
+        refuse("full-primitive" if printed.get(PRIMITIVE_KEY, {}).get("scope") == "pp" else "primitive")
+    if FULL_RUN_KEY in printed:
+        from export_v2 import full_run_design
+        selection = full_run_design.selection_of(printed)
+        body = selection.get("design") if isinstance(selection, dict) else None
+        steps = body.get("phase_product") if isinstance(body, dict) else None
+        if isinstance(steps, dict) and any(isinstance(v, dict) and v.get("backend") == "catalytic" for v in steps.values()):
+            refuse("phase-step")
+        if fallback_rotations(printed)[1]:
+            refuse("synthesis")
+
+
 def comparator_declared(source: str) -> bool:
     """Whether the submitted source selects the HRS-PP-hybrid comparator in its
     shipped form, by the CI source gate's own recogniser (`policy_source.check_comparator_selector`), on every route.
@@ -1323,6 +1386,15 @@ def policy_from_lean(eng, lean_text: str, forshor_tree: Optional[Path], workdir:
         # design is not reported as a readout problem.
         raise Refused("format", f"{FULL_RUN_PRICED_WITH_READOUT}, and this check was run without the readout")
     kind = lean_kind(lean_text)
+    # The bit-sliced adder is read from the source alone (Lean ignores it), refused by name on any board but PhaseProduct, on
+    # the standalone primitive route and beside every option it is not priced with (the source gate's `R:sliced-*`). A source
+    # that does not mention it takes none of these lines' branches, so every other submission is checked exactly as before.
+    sliced = sliced_declared(lean_text)
+    if sliced and kind != "pp":
+        raise Refused("format", "R:sliced-ptp: the bit-sliced adder is a PhaseProduct band-policy option")
+    if sliced and qualify_primitive:
+        raise Refused("format", "R:sliced-primitive: a sliced adder is not priced beside a synthesis primitive, and the primitive "
+                                "qualification is local only")
     hybrid = comparator_declared(lean_text)
     if hybrid and not qualify_readout:
         raise Refused("format", f"{COMPARATOR_SOURCE_REFUSAL}: {COMPARATOR_NEEDS_SUBMITTED_READOUT}")
@@ -1343,6 +1415,8 @@ def policy_from_lean(eng, lean_text: str, forshor_tree: Optional[Path], workdir:
     doc = forshor_build(forshor_tree, lean_text, workdir, timeout, kind=kind,
                         **({"qualify_readout": True} if qualify_readout else {}),
                         **({"qualify_primitive": True} if qualify_primitive else {}))
+    if sliced:
+        check_sliced_beside(doc)
     if qualify_readout:
         gate_readout_selections(lean_text, doc)
     else:
@@ -1654,6 +1728,8 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
                                               "evidence": primitive}
     if lean_policy is not None:                                 # what the archive stores; the publish job compares it with the file at the PR's head commit
         out.update(leanSource=lean_policy, leanSha256=hashlib.sha256(lean_policy.encode()).hexdigest())
+        if (sliced := sliced_binding(lean_policy)) is not None:   # the bit-sliced adder: the declaration, bound to the file it was read from
+            out[SLICED_KEY] = sliced
     if summary is not None:                                     # data only: nothing above read it, so it cannot have changed the digest or the verdict
         raw = summary.encode("utf-8")
         out.update(summarySource=summary, summarySha256=summary_tex.sha256(raw), summaryBytes=len(raw))
@@ -1823,6 +1899,21 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
         if not isinstance(qualification, dict) or qualification.get("comparator") != COMPARATOR_LABEL \
                 or not isinstance(qualification.get("evidence"), dict):
             raise Refused("format", f"{COMPARATOR_PUBLICATION_REFUSAL}: {COMPARATOR_RECEIPT_UNQUALIFIED}")
+    # The bit-sliced adder is re-read here from the verified source, never taken from the receipt: the receipt must carry
+    # the declaration exactly when the file declares it, naming that file's sha256 (a receipt that disagrees is not what
+    # the verifier job produced). It is priced on the pp and full boards of a PhaseProduct band policy, beside the coherent
+    # run, the semiclassical readout, the QFT design and the composed design; beside anything else it is refused by name.
+    sliced = sliced_binding(v["leanSource"]) if isinstance(v.get("leanSource"), str) else None
+    if (SLICED_KEY in v) != (sliced is not None) or (sliced is not None and v[SLICED_KEY] != sliced):
+        raise Refused("format", f"{SLICED_PUBLICATION_REFUSAL}: {SLICED_RECEIPT_MISMATCH}")
+    if sliced is not None:
+        for key, present, what in (("tree", provider is not None, "a tree"), ("hybrid", hybrid, "the HRS-PP-hybrid comparator"),
+                                   ("aqft", aqft is not None, "an approximate-QFT driver"),
+                                   ("full-primitive", full_primitive is not None, "the full-board primitive"),
+                                   ("synthesis", synthesis_key is not None, "a synthesis method")):
+            if present:
+                raise Refused("format", f"R:sliced-{key}: a sliced adder is not priced beside {what}")
+        check_sliced_beside(printed)
     # The ordinary export gates rule on the document without the hybrid's keys and its design (both bound below by
     # `bind_comparator`; the design is the hybrid's, never converted as a reference design), as on the verifier route;
     # every other document is gated exactly as before.
@@ -1913,6 +2004,8 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
     if digest != v.get("digest"):
         raise Refused("format", "the verification's policy does not match its digest")
     board = "ptp" if policy_json["mode"] == eng.tables.TRIPLE else "pp"
+    if sliced is not None and board != "pp":
+        raise Refused("format", "R:sliced-ptp: the bit-sliced adder is a PhaseProduct band-policy option")
     # Never let a prior pass in the workdir vouch for a different verification.
     store = EvidenceStore(envelope=v.get("envelope"))
     mirror, why = store.stomirror(policy_json, model, board)
@@ -2013,6 +2106,7 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
             # readout-only pipeline, bit for bit.
             from export_v2.readout_pins import is_recorded
             return request.build_measured_request(policy_json, compiled=compiled, verifier_pin=VERIFIER_PIN, **via,
+                                                  **({"sliced": sliced} if sliced is not None else {}),
                                                   stored_evidence=readout if is_recorded(readout) else None,
                                                   lean_source=v["leanSource"].encode("utf-8"), model=model, store=store,
                                                   head_sha=head_sha, pull_number=pull, github_login=login, run_id=run_id,
@@ -2041,7 +2135,8 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
                                      evaluation_key=evaluation_key, base_generation="", forshor=forshor, primitive_from=primitive_from, log=log,
                                      # Only a coherent exponent design passes a selection, so every other call is unchanged
                                      **({"full_run": selection} if coherent_design else {}),
-                                     **({"compiled": printed} if aqft is not None else {}))
+                                     **({"compiled": printed} if aqft is not None else {}),
+                                     **({"sliced": sliced} if sliced is not None else {}))
 
     priced_by = price
 
@@ -2102,6 +2197,7 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
                                  **({"synthesis": synthesis_key} if synthesis_key is not None else {}),
                                  **({"full_primitive": primitive_overlay_name(full_primitive)} if full_primitive is not None else {}),
                                  **({"aqft": aqft} if aqft is not None else {}),
+                                 **({"adder": "sliced"} if sliced is not None else {}),
                                  **({"route": "tree"} if provider is not None else {}))
         # The archive entry says which boards this submission occupies: your own earlier copy priced the other way keeps
         # the boards both results price alike, so this one is a variant of it and enters the full board alone. The
@@ -2281,7 +2377,7 @@ def _run_args(a, ap, verification_path):
     archive_write = None
     if a.archive and a.publish_from is not None:
         def archive_write(v, *, readout="coherent", primitive=None, design=None, comparator=None, synthesis=None,
-                          full_primitive=None, aqft=None, route=None):
+                          full_primitive=None, aqft=None, route=None, adder=None):
             # The result kind is the CALLER's: `publish_verification` is the only thing that has checked the compiled
             # document, so it says which result is being archived and this closure only carries it through. The
             # defaults are `archive_policy`'s own (`KIND_DEFAULT`), so a caller that names no axis still writes the
@@ -2301,6 +2397,7 @@ def _run_args(a, ap, verification_path):
                                       **({"synthesis": synthesis} if synthesis is not None else {}),
                                       **({"full_primitive": full_primitive} if full_primitive is not None else {}),
                                       **({"aqft": aqft} if aqft is not None else {}),
+                                      **({"adder": adder} if adder is not None else {}),
                                       **({"route": route} if route is not None else {}))
     try:
         if a.publish_from is not None:

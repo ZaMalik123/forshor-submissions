@@ -144,8 +144,30 @@ def reference_circuit_priced(full: Raw) -> bool:
     return not any(key in full for key in DESIGN_BLOCKS)
 
 
+#: The blocks the bit-sliced adder option (`sliced_add_overlay`, `fullRun.slicedAdd`) composes with nothing of. Each prices table
+#: arithmetic from a census or a schedule of its own, which the option does not slice; `pricing.price_views` refuses them
+#: beside the option, and a panel that carries both was not built by this pipeline, so its ranked price is refused too.
+SLICED_REFUSED_BLOCKS = (("hybrid", "R:sliced-hybrid"), ("aqft", "R:sliced-aqft"), ("primitive", "R:sliced-full-primitive"),
+                         ("expected", "R:sliced-synthesis"), ("synthesis", "R:sliced-synthesis"))
+
+
+def check_sliced_blocks(full: Raw) -> None:
+    """Refuse, by name, a full-run block set that carries the bit-sliced adder annotation beside a block it does not compose with."""
+    if "slicedAdd" not in full:
+        return
+    for key, name in SLICED_REFUSED_BLOCKS:
+        if key in full:
+            raise ValueError(f"{name}: the bit-sliced adder is not priced beside the `{key}` block; no route of this pipeline "
+                             "composes them")
+
+
 def full_run_of(view: Raw, lean_peak: Any = False) -> Raw:
     f = view["full"]
+    if "slicedAdd" in f:
+        check_sliced_blocks(f)
+        if lean_peak:
+            raise ValueError("R:sliced-lean-peak: a full-board Q is labelled as Lean-evaluated only for the circuit Lean's proof "
+                             "states, and a bit-sliced adder circuit is a different one")
     if lean_peak and not reference_circuit_priced(f):
         raise ValueError("a full-board Q is labelled as Lean-evaluated only for the plain balanced reference circuit, and this "
                          "panel prices a design (" + ", ".join(k for k in DESIGN_BLOCKS if k in f) + ")")
@@ -169,6 +191,10 @@ def full_run_of(view: Raw, lean_peak: Any = False) -> Raw:
         # a bound hybrid, so every other panel is byte-identical. Never beside `qft` or `readoutQft`; a measured hybrid
         # sits beside the `readout` block it starts from (`ranked_price_of`).
         **({"hybrid": f["hybrid"]} if "hybrid" in f else {}),
+        # The bit-sliced adder option's evidence (`sliced_add_overlay.annotation`): present only when `price_views` was given
+        # the declaration, so every other panel is byte-identical. The ranked block's own T is already sliced; this block
+        # is the declaration, the rule and what it saved, never a price of its own (`ranked_price_of` does not read it).
+        **({"slicedAdd": f["slicedAdd"]} if "slicedAdd" in f else {}),
         # catalyticB2 on the full board (`full_board_primitive.panel_block`), present only when `price_views` was
         # given `full_primitive`; the ranked price when present (`ranked_price_of`).
         **({"primitive": _full_primitive_block(f["primitive"])} if "primitive" in f else {}),
@@ -233,6 +259,12 @@ def panel_of(view: Raw, *, epoch: str, row_id: str, board: str, delta: str, veri
     if lean_peak and "primitive" in view:
         raise ValueError("a panel's Q is labelled as Lean-evaluated only for the plain circuit its proof states, and this panel "
                          "prices a standalone primitive: the primitive's own Q is the ranked one")
+    if "slicedAdd" in view:
+        if board == "ptp":
+            raise ValueError("R:sliced-ptp: the bit-sliced adder is declared on PhaseProduct submissions: the PhaseTripleProduct "
+                             "board is not priced under it")
+        if "primitive" in view:
+            raise ValueError("R:sliced-primitive: the bit-sliced adder is not priced beside a standalone primitive")
     if lean_peak and board == "ptp":
         qubits_label, qubits_rule = PTP_LEAN_LABEL, ptp_lean_rule(qubits_rule, row_id)
     sc, gl = view.get("scan_cross_check"), view.get("grid_leaf_cross_check")
@@ -286,6 +318,9 @@ def panel_of(view: Raw, *, epoch: str, row_id: str, board: str, delta: str, veri
         # null. It carries `tKind` / `rankedTKind` and exactly one of `tDeterministic` / `tExpectedAdaptive`: B3's price
         # is an unconditional EXPECTATION and nothing may read it as a worst case (see `standalone_price_of`).
         **({"primitive": view["primitive"]} if "primitive" in view else {}),
+        # The bit-sliced adder option's evidence for the single-product numbers above (`sliced_add_overlay.adjust_view`):
+        # present only when `price_views` was given the declaration, absent on every panel ever published.
+        **({"slicedAdd": view["slicedAdd"]} if "slicedAdd" in view else {}),
     }
 
 
@@ -342,6 +377,7 @@ def ranked_price_of(full: Raw) -> Raw:
     terms, and it replaces T and qubits outright. It is checked against that base here (the site re-derives every
     term from its law and the panel's census), and `row_of` marks the row's T `tKind: "expected"` exactly when it is
     ranked."""
+    check_sliced_blocks(full)
     if "aqft" in full and ("primitive" in full or "expected" in full):
         raise ValueError("an aqft driver price is never on one panel with a full-board primitive or an expected price (a "
                          "synthesis method): no route of this pipeline composes them")
