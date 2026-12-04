@@ -1,0 +1,11 @@
+{
+ "case": "hybrid-driver-mixed",
+ "forshor": "d9206b55e535ac260dee084791609151d471ce6d",
+ "dirty": false,
+ "sourceSha256": "f517d7dbc6583f733bd4230dfe66f77ee184688cf24f573715514c6321ef4dea",
+ "seconds": {
+  "build": 43.0,
+  "exe": 59.0
+ },
+ "stderrTail": "ntegration/ProviderStep3Flag.lean:948:0: 'Hybrid.policyCT_flagForShor' depends on axioms: [propext, Classical.choice, Quot.sound]\ninfo: hybrid/integration/ProviderStep3Flag.lean:949:0: 'Hybrid.policyRowsFlag_2347' depends on axioms: [propext]\ninfo: hybrid/integration/ProviderStep3Flag.lean:950:0: 'Hybrid.balancedRowsFlag_2347' depends on axioms: [propext]\ninfo: hybrid/integration/ProviderStep3Flag.lean:951:0: 'Hybrid.balancedRowsFlag_2153' depends on axioms: [propext]\ninfo: hybrid/integration/ProviderStep3Flag.lean:952:0: 'Hybrid.hybridRowsFlag_length' depends on axioms: [propext, Quot.sound]\n"
+}
