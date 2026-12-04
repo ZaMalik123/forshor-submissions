@@ -3222,6 +3222,21 @@
     "created_at": "2026-12-04T17:47:01+00:00"
    },
    "route": "tree"
+  },
+  {
+   "policy_id": "6069fe4a93cb11b10d6b133af1d58c8203782082",
+   "digest": "b106354c7b53a1f241dfd009d14eb547a83f40450b2404f39138f868892fcb32",
+   "mode": "PhaseTripleProduct",
+   "board": "ptp",
+   "sha256": "62c210775d4abe2166d5ece0f346be85e2430311db68f6cca2c5b0f83813fbbf",
+   "path": "results/policy-submissions/6069fe4a93cb11b10d6b133af1d58c8203782082",
+   "source": {
+    "repository": "zapatacomputing/forshor-submissions",
+    "pr_number": 261,
+    "github_login": "gghoryafi",
+    "run_id": "47417355693",
+    "created_at": "2026-12-04T20:24:25Z"
+   }
   }
  ]
 }
