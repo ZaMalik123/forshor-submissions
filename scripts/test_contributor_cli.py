@@ -763,6 +763,47 @@ class VerificationFeedback(unittest.TestCase):
                     self.assertIn('not a verdict', message)
                     self.assertNotIn('fix it', message)
 
+    def test_the_verifiers_could_not_complete_sentence_is_never_a_proof_failure(self):
+        """I-14: the tree route names a check after its stage (full-qubits, widths, kernel...); the sentence, not the name, says it is not a verdict."""
+        prefix = 'the verification could not complete (not a verdict on the policy): '
+        recursion = 'the kernel did not confirm the widths the price uses: line 22: maximum recursion depth has been reached'
+        det = ' [deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers]'
+        # The single stop table (APPLY_PLAN 3a), the CLI half; scripts/test_notify_submitters.js asserts the same rows for the notifier.
+        # (stop, check name, details, wording that must appear, wording that must not)
+        table = (
+            ('time limit', 'full-qubits', prefix + "time limit reached while proving the full board's qubit count", 'Stopped: time limit reached', 'deterministic'),
+            ('memory limit', 'kernel', prefix + 'memory limit (16384 MB) reached while checking the submission', 'Stopped: memory limit reached', 'deterministic'),
+            ('maxRecDepth', 'widths', prefix + recursion, 'Verification could not complete (not a verdict on your policy): ' + recursion, 'deterministic'),
+            ('toolchain', 'toolchain', prefix + 'OSError: No space left on device', 'Verification could not complete (not a verdict on your policy)', 'deterministic'),
+            ('setup', 'setup', prefix + '--forshor-tree must name a built ForShor checkout with the tree route', 'Verification could not complete (not a verdict on your policy)', 'deterministic'),
+            ('transient exception', 'verification', prefix + 'OSError: disk full', 'Verification could not complete (not a verdict on your policy)', 'deterministic'),
+            ('band route tool failure', 'verification', 'the verification could not complete (a tool failed, not a verdict on the policy): x', 'Verification could not complete', 'deterministic'),
+            ('mirror disagrees', 'verification', prefix + 'the Python mirror disagrees with the kernel-checked submission' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('no price', 'verification', prefix + 'ForShor printed no Lean-model price at the board width 2048' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('negative extra', 'verification', prefix + 'the price claims fewer qubits than the two operands' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('peak extras differ', 'verification', prefix + "the full board's peak extra differs between the exponent widths ({4095: 416, 4096: 417})" + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('RecursionError', 'verification', prefix + 'RecursionError: maximum recursion depth exceeded' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('audit binding', 'audit', prefix + 'the kernel did not bind the printed document to the submission', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('mirror (old name)', 'mirror', prefix + 'the Python mirror disagrees with the kernel-checked submission', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('widths kernel error', 'widths', prefix + 'the kernel did not confirm the widths the price uses: error: type mismatch', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('qubits kernel error', 'qubits', prefix + 'the kernel did not confirm the qubit count: error: decide failed', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+        )
+        for stop, stage, detail, expected, forbidden in table:
+            with self.subTest(stop=stop):
+                result = {'status': 'failure', 'checks': [{'name': stage, 'status': 'failure', 'details': detail}]}
+                message = cli.hosted_failure(self.verification, result)
+                self.assertIn(expected, message)
+                self.assertNotIn(forbidden, message)
+                self.assertNotIn('Proof check failed', message)
+                self.assertNotIn('fix it', message)
+                if forbidden == 'not a verdict on your policy':       # a deterministic stop never says "nothing to change"; it says not to retry unchanged
+                    self.assertIn('do not retry unchanged', message)
+                    self.assertNotIn('nothing to change', message)
+        # Controls: a plain widths verdict, and a policy-authored copy of the sentence in the middle of a refusal, are still proof failures.
+        for detail in ('a declared width is below the exact width', 'error: ' + prefix + 'time limit reached'):
+            result = {'status': 'failure', 'checks': [{'name': 'widths', 'status': 'failure', 'details': detail}]}
+            self.assertIn('Proof check failed (widths)', cli.hosted_failure(self.verification, result))
+
     def test_feedback_requires_the_exact_repository_commit_pr_run_and_attempt(self):
         result = {'status': 'failure', 'checks': [{'name': 'memory', 'status': 'failure'}], 'metadata': self.metadata}
 

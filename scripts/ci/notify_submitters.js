@@ -37,6 +37,11 @@ const QUOTA_STEP = 'Check submission quota before setup';
 const NOT_A_VERDICT = new Set(['trees', 'verification', 'verifier exception']);
 // Mirror/intake stages that are a limit or an infrastructure fault, not a mathematical rejection.
 const LIMIT_STAGES = new Set(['timeout', 'harness', 'killed', 'epoch', 'publisher']);
+// How policy_verifier.py words a stop that is not a verdict (the tree route's `unverified`/`tool-failure` stops, the band route's tool failure). Any check whose
+// details start this way is an incomplete verification, whatever stage names it (the tree route names the check after the stage: full-qubits, widths, kernel...).
+// verify.py appends this to a stop that repeating the same submission cannot change (DETERMINISTIC_NOTE); such a stop is never "nothing to change".
+const DETERMINISTIC_MARK = /\[deterministic: /;
+const NOT_A_VERDICT_TEXT = /^the verification could not complete \((?:a tool failed, )?not a verdict on the policy\):\s*/;
 const PROOF_STAGES = new Set(['forshor', 'check', 'threshold', 'widths', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies']);
 
 // What each check or stage means, in plain words. Anything not listed is shown by its own (sanitised) name.
@@ -110,9 +115,20 @@ function classify({ conclusion, result }) {
     return { outcome: 'incomplete', cause: 'memory', stage, reason: details };
   if (stage === 'timeout' || /killed: timeout [\d.]+ s/.test(details))
     return { outcome: 'incomplete', cause: 'timed_out', stage, reason: details };
-  if (NOT_A_VERDICT.has(stage)) return { outcome: 'incomplete', cause: 'tool', stage, reason: details };
+  if (NOT_A_VERDICT.has(stage)) return { outcome: 'incomplete', cause: DETERMINISTIC_MARK.test(details) ? 'deterministic' : 'tool', stage, reason: details };
   if (stage === 'changed files' && !CHANGED_FILES_VERDICTS.some(prefix => details.startsWith(prefix))) return { outcome: 'incomplete', cause: 'tool', stage, reason: details };
   if (LIMIT_STAGES.has(stage)) return { outcome: 'incomplete', cause: 'limits', stage, reason: details };
+  const unfinished = NOT_A_VERDICT_TEXT.exec(details);
+  if (unfinished) {
+    const rest = details.slice(unfinished[0].length);
+    // One table (APPLY_PLAN section 3a): limits (memory, time) and tool/setup/recursion-depth stops are "not a verdict, nothing to change in your policy";
+    // every other stop the verifier cannot complete (the deterministic mirror/price/qubits/peak-extras stops, audit binding, a kernel that did not confirm)
+    // is `deterministic`: re-running unchanged gives the same stop and it MAY need a change by the author, so it never says "nothing to change".
+    const cause = /^memory limit \(/.test(rest) ? 'memory' : /^time limit reached/.test(rest) ? 'timed_out'
+      : DETERMINISTIC_MARK.test(rest) ? 'deterministic'
+        : /maximum recursion depth has been reached/.test(rest) || /a tool failed/.test(unfinished[0]) || ['toolchain', 'setup'].includes(stage) ? 'tool' : 'deterministic';
+    return { outcome: 'incomplete', cause, stage, reason: details };
+  }
   return { outcome: 'rejected', stage, reason: details };
 }
 
@@ -201,6 +217,15 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
       + 'so the result cannot be published as it stands. **This is not a verdict on your policy.**\n\n'
       + 'A re-run will not help: it reuses the same starting point. To verify against the current `main`, close and reopen this pull request, or push a new commit. '
       + `Nothing in your policy needs to change. Published results are unchanged.\n\n[Publication run](${runUrl})\n`;
+  }
+  if (cause === 'deterministic') {
+    // The verifier's generic "not a verdict" lead-in is dropped: for these stops it may be the author's own problem (a kernel that did not confirm).
+    const stop = neutralize(String(reason || '').replace(NOT_A_VERDICT_TEXT, ''));
+    return `${marker}\n### Verification stopped (deterministic)\n\n`
+      + `${hello}the automated check for commit \`${sha7(headSha)}\` stopped and cannot finish on this submission as it stands.\n${stop ? `\n\`\`\`text\n${stop}\n\`\`\`\n` : ''}\n`
+      + 'The stop is deterministic: running the same commit again gives the same result, so a re-run changes nothing and uses one of your admission slots. '
+      + 'Whether your policy needs a change depends on the detail above (it may); if the detail does not say what to change, report it to the maintainers rather than retrying. '
+      + `Push a new commit only after you changed something, or open an [issue](https://github.com/${REPOSITORY}/issues). Published results are unchanged.\n\n[Verification run](${runUrl})\n`;
   }
   if (outcome === 'rejected') {
     const label = cleanName(stage);
@@ -365,4 +390,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = { mention, neutralize, cleanName, classify, buildComment, markerOf, statusMarkerOf, progressOf, upsert, inspect, post, compose, attemptUrl, REPORTED };
+module.exports = { mention, neutralize, cleanName, classify, NOT_A_VERDICT_TEXT, buildComment, markerOf, statusMarkerOf, progressOf, upsert, inspect, post, compose, attemptUrl, REPORTED };

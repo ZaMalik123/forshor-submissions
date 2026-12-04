@@ -518,3 +518,90 @@ test('inspect/post: a failure after the quota step passed is unchanged (artifact
   await notify.post(w);
   assert.match(w.comments.comments[0].body, /### Verification could not complete/);
 }));
+
+// ---- I-14: the verifier's own "could not complete" sentence marks an incomplete verification, whatever stage names the check.
+// Strings are the tree route's real check details (runs 47268616650, 47258729728, 47256474283 of #243/#239); the memory text is verify.py `_limit` wording.
+const NOT_A_VERDICT = 'the verification could not complete (not a verdict on the policy): ';
+const unfinished = (stage, rest) => ({ conclusion: 'failure', result: result(failed(stage, NOT_A_VERDICT + rest)) });
+const TIME_LIMIT = "time limit reached while proving the full board's qubit count";
+const TIME_LIMIT_STAGES = `${TIME_LIMIT} (Lean seconds by stage: kernel 44, document 6, audit 2.8, qubits 10.5, widths 7; 2400 s elapsed of the 2400 s budget)`;
+const MAX_REC_DEPTH = 'the kernel did not confirm the widths the price uses: line 22: maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit';
+
+test('I-14: a tree-route limit stop is incomplete with its cause, whatever the stage is called', () => {
+  for (const stage of ['full-qubits', 'widths', 'kernel', 'document', 'audit', 'qubits']) {
+    for (const rest of [TIME_LIMIT, TIME_LIMIT_STAGES])
+      assert.deepEqual(notify.classify(unfinished(stage, rest)), { outcome: 'incomplete', cause: 'timed_out', stage, reason: NOT_A_VERDICT + rest });
+    assert.equal(notify.classify(unfinished(stage, 'memory limit (16384 MB) reached while checking the submission')).cause, 'memory');
+  }
+});
+
+// ---- The single stop table (APPLY_PLAN 3a): stop -> check name -> notifier class. verify.py (I-24) and the notifier (I-14) must agree; each row is asserted here
+// and in scripts/test_contributor_cli.py (the CLI wording).
+const DET = ' [deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers]';
+const STOP_TABLE = [
+  // [stop, check name, rest of the details, outcome, cause]
+  ['time limit', 'full-qubits', TIME_LIMIT, 'incomplete', 'timed_out'],
+  ['time limit (stage seconds)', 'kernel', TIME_LIMIT_STAGES, 'incomplete', 'timed_out'],
+  ['memory limit', 'kernel', 'memory limit (16384 MB) reached while checking the submission', 'incomplete', 'memory'],
+  ['maxRecDepth', 'widths', MAX_REC_DEPTH, 'incomplete', 'tool'],
+  ['toolchain (old name)', 'toolchain', 'OSError: No space left on device', 'incomplete', 'tool'],
+  ['setup', 'setup', '--forshor-tree must name a built ForShor checkout with the tree route', 'incomplete', 'tool'],
+  ['transient exception', 'verification', 'OSError: disk full', 'incomplete', 'tool'],
+  ['mirror disagrees', 'verification', 'the Python mirror disagrees with the kernel-checked submission' + DET, 'incomplete', 'deterministic'],
+  ['no price at the board width', 'verification', 'ForShor printed no Lean-model price at the board width 2048' + DET, 'incomplete', 'deterministic'],
+  ['negative extra qubits', 'verification', 'the price claims fewer qubits than the two operands' + DET, 'incomplete', 'deterministic'],
+  ['peak extras differ', 'verification', "the full board's peak extra differs between the exponent widths ({4095: 416, 4096: 417}); ForShor's claim states one number for both" + DET, 'incomplete', 'deterministic'],
+  ['RecursionError', 'verification', 'RecursionError: maximum recursion depth exceeded' + DET, 'incomplete', 'deterministic'],
+  ['mirror disagrees (old name)', 'mirror', 'the Python mirror disagrees with the kernel-checked submission', 'incomplete', 'deterministic'],
+  ['audit binding', 'audit', 'the kernel did not bind the printed document to the submission', 'incomplete', 'deterministic'],
+  ['kernel did not confirm the widths', 'widths', 'the kernel did not confirm the widths the price uses: error: type mismatch', 'incomplete', 'deterministic'],
+  ['kernel did not confirm the qubits', 'qubits', 'the kernel did not confirm the qubit count: error: decide failed', 'incomplete', 'deterministic'],
+  ['axiom obligation missing', 'axioms', 'an obligation is missing from the axiom report', 'incomplete', 'deterministic'],
+];
+
+test('I-14/I-24: every row of the stop table is classified as the table says', () => {
+  for (const [stop, stage, rest, outcome, cause] of STOP_TABLE)
+    assert.deepEqual(notify.classify(unfinished(stage, rest)), { outcome, cause, stage, reason: NOT_A_VERDICT + rest }, stop);
+  const bandText = 'the verification could not complete (a tool failed, not a verdict on the policy): x';
+  for (const stage of ['verification', 'forshor'])
+    assert.equal(notify.classify({ conclusion: 'failure', result: result(failed(stage, bandText)) }).cause, 'tool', stage);
+});
+
+test('I-14/I-24: a deterministic stop never says "nothing to change"; limits and tool stops keep "not a verdict on your policy"', () => {
+  for (const [stop, stage, rest, , cause] of STOP_TABLE) {
+    const b = body(notify.classify(unfinished(stage, rest)));
+    if (cause === 'deterministic') {
+      assert.match(b, /### Verification stopped \(deterministic\)/, stop);
+      assert.match(b, /running the same commit again gives the same result/, stop);
+      assert.match(b, /report it to the maintainers/, stop);
+      assert.match(b, /admission slot/, stop);
+      assert.doesNotMatch(b.replace(/```text[\s\S]*?```/, ''), /nothing to change|do not need to change|not a verdict|Fix the problem|Submission not accepted/i, stop);
+      assert.ok(!/^the verification could not complete/m.test(b), stop);                   // the generic lead-in is not shown for these stops
+    } else {
+      assert.match(b, /This is not a verdict on your policy/, stop);
+      assert.doesNotMatch(b, /Fix the problem|Submission not accepted/, stop);
+    }
+  }
+});
+
+test('I-14 control: refused tree stops (no sentence) and ordinary verdicts stay rejections, and the sentence is anchored', () => {
+  for (const [stage, details] of [['board', 'a tree palette is outside the board envelope'], ['widths', 'a declared width is below the exact width'],
+    ['kernel', 'error: type mismatch'], ['axioms', "'x' depends on axioms: [sorryAx]"], ['full-qubits', TIME_LIMIT]])
+    assert.equal(notify.classify({ conclusion: 'failure', result: result(failed(stage, details)) }).outcome, 'rejected', stage);
+  assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('forshor', 'error: ' + NOT_A_VERDICT + TIME_LIMIT)) }).outcome, 'rejected', 'a policy-authored message in the middle of a refusal');
+});
+
+test('I-14: the comment for a time-limit stop named full-qubits says "Stopped: time limit reached", not "Submission not accepted"', () => {
+  const b = body(notify.classify(unfinished('full-qubits', TIME_LIMIT_STAGES)));
+  assert.match(b, /### Stopped: time limit reached/); assert.match(b, /This is not a verdict on your policy/);
+  assert.doesNotMatch(b, /Submission not accepted|Proof check failed|Fix the problem/);
+  const w = body(notify.classify(unfinished('widths', MAX_REC_DEPTH)));
+  assert.match(w, /### Verification could not complete/); assert.doesNotMatch(w, /Proof check failed|Fix the problem/);
+});
+
+test('I-14: every "not a verdict on the policy" wording the verifier can produce is recognised (policy_verifier.py is the contract)', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'policy_verifier.py'), 'utf8');
+  const literals = [...source.matchAll(/"([^"\n]*not a verdict on the policy\)[^"\n]*)"/g)].map(m => m[1]);
+  assert.ok(literals.length >= 2, 'the verifier words it in the tree route and the band route');
+  for (const text of literals) assert.match(text + 'x', notify.NOT_A_VERDICT_TEXT, text);
+});
