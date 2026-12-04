@@ -35,7 +35,7 @@ async function restart({ github, context, core, runId, dryRun = false }) {
   const pr = prs[0];
 
   const siblings = await github.paginate(github.rest.actions.listWorkflowRuns, { ...repo, workflow_id: run.workflow_id,
-    head_sha: run.head_sha, event: 'pull_request', per_page: 100 }, (r) => r.data.workflow_runs);
+    head_sha: run.head_sha, event: 'pull_request', per_page: 100 });
   const newer = siblings.filter((r) => r.id > run.id && r.head_branch === run.head_branch);
   if (newer.length) throw new Error(`Run ${id} is not the latest verification of this head; newer: ${newer.map((r) => r.html_url).join(', ')}`);
 
