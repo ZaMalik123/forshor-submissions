@@ -706,7 +706,7 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
                 rules["readout"] = readout["ruleSha256"]
                 # It also keeps the design rule labels it was published under (`readout_pins.as_recorded_design`).
                 from .readout_pins import as_recorded_design
-                views = as_recorded_design(views)
+                views = as_recorded_design(views, readout["verifierPin"])
         for board in on:
             log(f"priced {board} {delta}")
             detail = mapping.panel_path(epoch, head_sha, board, delta)

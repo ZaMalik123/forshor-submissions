@@ -285,6 +285,26 @@ def test_a_general_record_without_a_matching_kernel_proof_is_refused(tmp_path, p
     assert got is None and phrase in why, why
 
 
+def test_a_kernel_record_at_a_recorded_earlier_pin_is_kept_and_any_other_pin_is_not(tmp_path, pinned):
+    # A published row keeps the kernel proof it was published with after the pin moves (`readout_pins` records the
+    # earlier pins): fails if a record at a recorded pin is refused as "not the pinned verifier", or if the pins
+    # recorded for the readout stop at it (an unrecorded revision is still refused, by both record checks).
+    from export_v2 import readout_pins
+    env = evidence.general_envelope(SCALED_ADD, make_tree(tmp_path), tmp_path / "out", kernel_of(SCALED_ADD))
+    recorded = sorted(pin for pin, _ in readout_pins.RECORDED_READOUT_PAIRS)
+    assert "ca934108f733b51cd5c5098cb131074c346cf6ca" in recorded
+    for pin in recorded:
+        old = copy.deepcopy(env)
+        old["record"]["kernel"]["forshorCommit"] = pin
+        got, why = evidence.stomirror_from_envelope(old, SCALED_ADD, MODEL, "pp")
+        assert why is None and got["kernel"]["forshorCommit"] == pin, why
+    other = copy.deepcopy(env)
+    other["record"]["kernel"]["forshorCommit"] = "5252151" + "0" * 33
+    assert "not the pinned verifier" in evidence.stomirror_from_envelope(other, SCALED_ADD, MODEL, "pp")[1]
+    assert pr._kernel_pin_ok("4" * 40, "1" * 40) is False
+    assert pr._kernel_pin_ok(recorded[0], "1" * 40) is True and pr._kernel_pin_ok("1" * 40, "1" * 40) is True
+
+
 def test_a_disagreement_between_the_kernel_and_the_cross_check_is_a_tool_failure(tmp_path, pinned):
     # Fails if a cross-check that disagrees with the kernel becomes a pass or a verdict: it is `Unverified`.
     kernel = kernel_of(SCALED_ADD)

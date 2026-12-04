@@ -137,14 +137,15 @@ def policy(archived):
 def test_the_two_pairs():
     # Fails if the current pin or readout rule moves without this literal, or the recorded pair is edited.
     assert readout_pins.current_pair() == NEW
-    assert set(readout_pins.RECORDED_READOUT_PAIRS) == {OLD}
+    assert OLD in readout_pins.RECORDED_READOUT_PAIRS     # the exact set, with the ca93410 pair, is in test_readout_pins_ca.py
 
 
 def test_the_ledger_is_the_snapshot():
     # Fails if an object is dropped from (or a block is added to) the ledger without moving the snapshot it was read
-    # from: 21 measured receipts at 86b6457, 20 distinct evidence objects (8 at 9904f4a + 12 after it).
-    assert readout_pins.RECORDED_SNAPSHOT == "86b6457a6274ba67531492d9780055baab93140c"
-    assert len(readout_pins.RECORDED_READOUT_EVIDENCE) == 20
+    # from: 43 measured receipts at 1eb9222, 42 distinct evidence objects (8 at 9904f4a + 12 after it under the first
+    # pair, 22 under the later recorded pair).
+    assert readout_pins.RECORDED_SNAPSHOT == "1eb922262215c91bcf42e57bcf0c6613cea3bad0"
+    assert len(readout_pins.RECORDED_READOUT_EVIDENCE) == 42
     assert R2_LEDGER_9904F4A < readout_pins.RECORDED_READOUT_EVIDENCE
 
 
@@ -317,3 +318,4 @@ def test_a_later_receipt_prices_byte_identically_to_the_pre_e10_publisher(later)
     assert {readout_pins.pair_of(p["verification"]["readout"]) for p in panels} == {OLD}
     rules = {p["fullRun"]["readoutQft"]["componentRules"]["readout"] for p in panels if (p.get("fullRun") or {}).get("readoutQft")}
     assert rules == ({OLD[1]} if full_run else set())
+

@@ -1,4 +1,4 @@
-"""The readout verifier pin, and the one earlier pin whose recorded evidence stays valid.
+"""The readout verifier pin, and the earlier pins whose recorded evidence stays valid.
 
 `readout_overlay.VERIFIER_PIN` is the checkout a NEW measured verification compiles in, and `rule_fingerprint()` (the
 sha256 of `readout_overlay.py`) is the `ruleSha256` that evidence carries. Moving the pin moves both, and every measured
@@ -36,10 +36,15 @@ RECORDED_READOUT_PAIRS: Dict[Tuple[str, str], str] = {
     ("3a2b878c7e6194e182e10ad9bc06dec90e027a06",
      "892db5df3fba435e93509499862f804dc95d65faaa21aace116775f735f70903"):
         "the operational pin before the comparator integration (ForShor 3a2b878); the measured receipts archived on submission-results",
+    ("ca934108f733b51cd5c5098cb131074c346cf6ca",
+     "ea5949aadea3fde89a0904f412396a14f1192ebc3d3da1e145588a590564ec38"):
+        "the operational pin before the PhaseProduct leaf (ForShor ca93410); the measured receipts archived on submission-results",
 }
+#: The first recorded pin: the only one whose receipts were published with design rule labels older than the current ones.
+FIRST_RECORDED_PIN = "3a2b878c7e6194e182e10ad9bc06dec90e027a06"
 #: The `submission-results` commit the ledger below was read from (every measured receipt archived up to and including
 #: it). A receipt archived under a recorded pair after this snapshot is refused (`RECORDED_ONLY`) until it is appended.
-RECORDED_SNAPSHOT = "86b6457a6274ba67531492d9780055baab93140c"
+RECORDED_SNAPSHOT = "1eb922262215c91bcf42e57bcf0c6613cea3bad0"
 #: sha256 of `canonical_json` of every measured readout evidence object archived under a recorded pair
 #: (`origin/submission-results`, `results/policy-submissions/<head>/verification.json`). Append-only, one block per
 #: snapshot read.
@@ -66,6 +71,29 @@ RECORDED_READOUT_EVIDENCE = frozenset({
     "600e1a2441582c0208c7b08d139baf5a153af35f145e5190e504a1e0844a96f9",  # f9addc6ff541
     "47ff02100be515174f1180ec3621a7c6321c3edc3f8711d270c63e5db12d5af9",  # b008b4bbaad0
     "1913b245fcbb4665c1a2dab79d5995cb7a4882e2a6224d5e7135d92da6dcf6c1",  # 0e578e269f75
+    # 1eb9222: the receipts archived under the ca93410 pair (verifierPin ca93410, ruleSha256 ea5949aa): 22 objects
+    "05fe938b19b3af8f33fc1132c01257a536c8de8ecd3987e199ea78aceb9bdc1f",  # 820fad6d926e
+    "0f54b5bdbf88c43f030d389283b27115313a19b3e8e056fa07a3be053c2460a7",  # 25b65f77e14b
+    "123191df791ce727e51722fbeefbbafa7fdb584f48d2d514737c8f34a341544e",  # bb7209477dcc
+    "1b8b1b86d65806ef71a426a3ff67199dbc49e03d97df97ebc38f1763dd8ac389",  # 3a6dbfc30c04
+    "3867e4bc846f954609cdfa08a7c20da660538d4cbe1f9033d2a9a356fae13c9a",  # 333f22039cb0
+    "3f3527ed635579a97c07ab3643c7c85140ed14a100c7a7ea55496ea1583227d3",  # b0e25da72356
+    "5455f9596e990a7a5404d53e13343e3a7109d72fc3b53e7e9fe857155666d7d1",  # 32c5b0ff1610
+    "58e4cf6a3f8869e004969f3c69aae4e4cb2ad83ec6191154d3d4d2119ce54316",  # 70db0e1331d6
+    "660cff2bc1f569b52862c26246a77a7a0dabac477af07a594d027a93f53063ca",  # 0c66da0ff1b4
+    "73e52492648f828b747fedad651df2dff024977420e19cf6f3d5a09b55600ffc",  # f14e9b392bf8
+    "77cfb29a1ea657edaef8d6cbe9f75e85da0819deac1c221d55a9160c528a9301",  # 2f4202db8069
+    "7900c33d82b43578c57e871e673a75922b91c48b48f4ea2ab21c60135494dc50",  # a9585a93fbe7
+    "83d3957a9e01a675f97b0fdaa3a82b5e44dce6f59f4c9bab03b1d9e501bf5ad7",  # bc17694908da
+    "854b05660f5abd98e00757451ba8f9a86198c590f2ef7fe0523bfce0aa58eca4",  # d3f7998f3fa2
+    "9eeae8003a06d78366a0da0941ae4a33864533a8a3d852cc82aeb6f3fdbc9cf2",  # 26a0299e434d
+    "a1615956546169311559b3438f259d4c6eb888a68d5b64a6136be7a4ff8f3534",  # 7584483bdb7d
+    "bbe6137a1d8664b9c22aa7fae16a0320602d915f1b0287381e0a2fe9472696ae",  # 720b3c4f49ab
+    "be70bde9d3eea4e0dfa3847f1b063ba72e7156a4e0c87ee232ad1a8f0f221742",  # dac385b71c86
+    "d0b93075af25996d933cdbb60e21497b2cac8f70f2d0a4c10b9eab2e015471fa",  # 62552e72dec9
+    "d879829117bb2003a0a2812518c6a005f42a5d4fc8e8f70879c8565cc8b692bf",  # fed00ee0367c
+    "e6c7e37a68d636c55afd3133661f82a9aef4c5d84e07dbd3b067ef0f00de67c8",  # 6e02e89ea580
+    "f8279b2d4ae107dd80080dc52844a1c92ded745aa3bccc2c638452448562e379",  # e1ed3aeb15d8
 })
 #: The refusal for evidence that binds neither the current verifier nor a recorded one (the standing message).
 NOT_BOUND = "the qualified readout evidence does not bind this source and this verifier"
@@ -94,19 +122,25 @@ RECORDED_DESIGN_RULES: Dict[str, Tuple[str, str]] = {
     "qft": ("qft-design-axis-v4", "bd0a5b1fbccf408f16a388389ae7928d6201de69a6d46d40eed38af2dd29f465"),
     "composed": ("readout-qft-compose-v3", "1ade694346e2954fdecc22bc552d7886f14a97644f14750b368759a17e71f879"),
 }
+#: Which recorded pins those labels belong to. A pin that is not here was published with the design rules the current files
+#: carry (the files did not change after it), so its receipts keep the current labels and `as_recorded_design` is the identity.
+RECORDED_DESIGN_RULES_PINS = frozenset({FIRST_RECORDED_PIN})
 #: Why a stored receipt's view cannot be given its recorded design labels.
 NOT_RECORDED_DESIGN = ("a stored receipt recorded under an earlier verifier pin cannot carry a catalytic phase-product step: "
                        "no publisher before the step priced one")
 
 
-def as_recorded_design(views: Any) -> Any:
-    """`views` (a stored receipt's priced views) with the design rule labels it was published under.
+def as_recorded_design(views: Any, pin: str = FIRST_RECORDED_PIN) -> Any:
+    """`views` (a stored receipt's priced views) with the design rule labels it was published under, for a receipt recorded
+    under `pin`: the identity for a pin published with the current design rules (`RECORDED_DESIGN_RULES_PINS`).
 
     Exactly four values are mapped back: the current QFT design and composed readout rule ids and their rule-file sha256
     (`RECORDED_DESIGN_RULES`). Everything else, every number included, is untouched; the views are priced by the current
     rules, which price a design without phase-product steps exactly as the recorded ones did. A view that carries
     phase-product steps is refused (`NOT_RECORDED_DESIGN`) rather than relabelled."""
     from . import qft_overlay, readout_qft_overlay
+    if pin not in RECORDED_DESIGN_RULES_PINS:
+        return views
     back = {qft_overlay.RULE: RECORDED_DESIGN_RULES["qft"][0],
             qft_overlay.rule_fingerprint(): RECORDED_DESIGN_RULES["qft"][1],
             readout_qft_overlay.RULE: RECORDED_DESIGN_RULES["composed"][0],
