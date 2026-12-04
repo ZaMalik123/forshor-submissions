@@ -176,10 +176,12 @@ def summary(result: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[str, str]], lock_fd: int) -> Optional[Dict[str, Any]]:
+def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[str, str]], lock_fd: int,
+              summary_data: Optional[bytes] = None) -> Optional[Dict[str, Any]]:
     """The tree route: `evaluation/tree_route/verify.py` on the submitted file, in the ForShor checkout FORSHOR_TREE (which must carry the tree route's
     lake targets), with the policy check of its bands on STO_TREE. Appends its check and returns the policy summary on success; the record is
-    published by `intake_v2 --publish-from` like a band policy's."""
+    published by `intake_v2 --publish-from` like a band policy's. The optional summary.tex (`summary_data`, already checked by `summary_check`) goes to the tree route by
+    path and its record must carry exactly that file: the publisher refuses a head commit with a summary whose record carries none."""
     forshor = env.get("FORSHOR_TREE")
     if not forshor or not Path(forshor).is_dir():
         checks.append(check("trees", False, "FORSHOR_TREE must name a built ForShor checkout (the trusted environment is not prepared)"))
@@ -188,6 +190,8 @@ def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[
     cmd = [env.get("ENGINE_PYTHON") or sys.executable, "-m", "tree_route.verify", "--lean-policy", str(repo / SUBMISSION), "--forshor-tree", forshor,
            "--workdir", str(out_dir / "work"), "--verification-out", str(receipt_path), "--out", str(result_path),
            "--sto-tree", env.get("STO_TREE") or str(repo)]
+    if summary_data is not None:
+        cmd += ["--summary", str(repo / SUMMARY)]
     if env.get("POLICY_STAGE_TIMEOUT"):
         cmd += ["--timeout", env["POLICY_STAGE_TIMEOUT"]]
     try:
@@ -201,6 +205,10 @@ def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[
         q = f"Q {claim.get('qubits')} ({'kernel-checked live peak' if claim.get('qubitsProved') else 'evaluated'})"
         checks.append(check("tree", True, f"ForShor's tree check, the audit binding, the Python mirror and the board rules: accepted; {q}"))
         record = json.loads(receipt_path.read_text())
+        if summary_data is not None and record.get("summarySha256") != summary_tex.sha256(summary_data):
+            checks.pop()
+            checks.append(check("tree", False, "the verification does not carry the summary that was checked"))
+            return None
         return {"digest": record["digest"], "mode": "PhaseProduct tree", "bands": len(record["printed"]["raw"]["bands"]), "tree": True,
                 "publishable": bool(record.get("publishable"))}
     checks.append(check(str(got.get("stage") or "verification"), False,
@@ -240,7 +248,7 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
             checks.append(found)
     tree = all(c["status"] == "success" for c in checks) and not preflight and is_tree_file((repo / SUBMISSION).read_text(errors="replace"))
     if tree:
-        policy = _run_tree(repo, out_dir, env, checks, lock_fd)
+        policy = _run_tree(repo, out_dir, env, checks, lock_fd, summary_data)
     elif all(c["status"] == "success" for c in checks) and not preflight:
         forshor = env.get("FORSHOR_TREE")
         sto = env.get("STO_TREE") or str(repo)

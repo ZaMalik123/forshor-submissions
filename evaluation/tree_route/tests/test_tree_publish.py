@@ -130,6 +130,26 @@ def request_of(v, model, monkeypatch):
 
 @pytest.mark.slow
 @pytest.mark.engine
+def test_a_tree_record_that_carries_a_summary_publishes_and_one_with_a_broken_summary_is_refused(tmp_path, monkeypatch):
+    """The summary rides in the tree's record like a band policy's (`verify.verify(summary=...)`); the same consistency rule as the band route's
+    (`intake_v2.publish_verification`) holds it: all three keys, the text within the rules, the hash and byte count equal to it."""
+    import intake_v2
+    raw = fixture("ref_mixed")["raw"]
+    v, model = record_for(tmp_path, raw)
+    text = "A summary for the tree.\n"
+    v.update(summarySource=text, summarySha256=hashlib.sha256(text.encode()).hexdigest(), summaryBytes=len(text.encode()))
+    req, _ = published(v, model, monkeypatch)
+    assert req["priced"], "a tree that carries its summary is published"
+    broken = dict(v, summarySha256="0" * 64)
+    with pytest.raises(intake_v2.Refused, match="summary"):
+        published(broken, model, monkeypatch)
+    partial = {k: x for k, x in v.items() if k != "summaryBytes"}
+    with pytest.raises(intake_v2.Refused, match="summary"):
+        published(partial, model, monkeypatch)
+
+
+@pytest.mark.slow
+@pytest.mark.engine
 def test_a_tree_record_is_publishable_and_its_request_ranks_its_numbers(tmp_path, monkeypatch):
     raw = fixture("ref_mixed")["raw"]
     v, model = record_for(tmp_path, raw)
