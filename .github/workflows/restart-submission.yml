@@ -1,0 +1,51 @@
+name: Restart submission
+run-name: restart:${{ inputs.run_id }}${{ inputs.dry_run && ' (dry run)' || '' }}
+# Re-runs one failed or cancelled "Policy submission" verification with the
+# repository token, so no maintainer account is the triggering actor of a
+# participant's run. The original actor and the PR author are unchanged.
+# A re-run reuses that run's frozen workflow file and base commit; only the
+# trusted scripts loaded from main (admission, publication) are current.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Failed or cancelled Policy submission run to re-run
+        required: true
+        type: string
+      dry_run:
+        description: Check and report only; re-run nothing
+        required: true
+        default: true
+        type: boolean
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+concurrency:
+  group: restart-submission-${{ inputs.run_id }}
+  cancel-in-progress: false
+jobs:
+  restart:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out trusted restart controls only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/restart_submission.js
+            scripts/ci/submission_admission.js
+      - name: Restart the verification
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        with:
+          script: |
+            await require('./scripts/ci/restart_submission.js').restart({
+              github, context, core, runId: process.env.RUN_ID, dryRun: process.env.DRY_RUN !== 'false',
+            });
