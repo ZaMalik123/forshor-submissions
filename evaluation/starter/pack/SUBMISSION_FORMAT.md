@@ -468,6 +468,45 @@ in a file whose multiplier is not the reference one; a step without the semiclas
 `.hrsPPHybrid` (the HRS streamed comparator builds its own phase products), beside a rotation-fallback backend, or beside a
 non-default `submittedPrimitive`; an allowance too small for any width, or whose cheapest width is on the edge of the range.
 
+#### The bit-sliced adder
+
+A PhaseProduct policy may declare, as the last declaration of `namespace PolicySubmission`, one line:
+
+```lean
+def slicedAdd : Bool := true
+```
+
+It asks for every shifted add of every table (`addScaled dst src neg sh`) to be priced as one adder of width `w2 - sh`
+instead of the legacy price (the adder at the child width, with the shift as a separate CNOT charge on the single-product boards). It is
+**inert** to Lean and to ForShor: Lean elaborates the declaration and ForShor reads no declaration of that name, so it changes no
+circuit, no printed document and no proof, and `lake exe forshor_policy_submission` prints no key for it. The submission checks
+and hosted intake read it from your `Policy.lean`, in this one form, and bind the file's sha256 to the price; the published panels
+say so, and the archive records the adder style as its own axis. **`starter.py template` writes this line into a new PhaseProduct file;
+delete it to price shifted adds the legacy way.** A file without the line is priced exactly as before the option existed.
+
+The form is exact: one public `def` at column 0 directly inside `namespace PolicySubmission`, typed `Bool`, valued `true`, on its own
+line, nothing continuing it, no attribute or modifier line before it, declared once and mentioned nowhere else. Any other mention of
+the name (another value or type, a second declaration, a use in a term, `private`) is refused with `slicedAdd is not accepted as
+written` and the line. It composes with the coherent run, the semiclassical readout, a QFT design and the composed readout-and-design
+price. It is a PhaseProduct, band-policy option, and is refused by name beside every option it is not priced with:
+
+| Declared with | Refused as |
+|---|---|
+| `namespace PTPPolicySubmission` (PhaseTripleProduct) | `R:sliced-ptp` |
+| `namespace TreePolicySubmission` (a tree) | `R:sliced-tree` |
+| the HRS-PP-hybrid comparator | `R:sliced-hybrid` |
+| an approximate-QFT driver (`submittedAqftDriver`) | `R:sliced-aqft` |
+| a standalone synthesis primitive (`submittedPrimitive`) | `R:sliced-primitive` |
+| the full-board primitive (`submittedPrimitive := .catalyticB2`) | `R:sliced-full-primitive` |
+| a synthesis method (`fallback`, `mixedFallback`, `direct`) anywhere | `R:sliced-synthesis` |
+| a catalytic phase-product step | `R:sliced-phase-step` |
+| the line twice | `R:sliced-twice` |
+| any form other than the one above | `R:sliced-form` |
+
+You may hold both a legacy row and a sliced row of one policy and readout: the second price is not a repeat of the first. A table policy
+JSON cannot carry the option (`slicedAdd` and `sliced_add` are refused as design keys, like every other).
+This pack's `starter.py price` prices the legacy adders; the sliced price is the one hosted intake publishes.
+
 #### Local only; does not publish
 
 Each of these is a **real, typed choice that the verifier attests** when you run it yourself. None of them has a hosted
@@ -502,7 +541,7 @@ The table policy JSON of section 1 is not a design-selection format, and the pac
 a policy or band object carrying any of
 
 `readout`, `submittedDesign`, `submitted_design`, `submitted_readout`, `qft`, `modmul`, `submittedPrimitive`,
-`submitted_primitive`, `submittedFullRunDesign`, `submitted_full_run`, `phase_product`, `synthesis`, `synthesis_backend`
+`submitted_primitive`, `submittedFullRunDesign`, `submitted_full_run`, `slicedAdd`, `sliced_add`, `phase_product`, `synthesis`, `synthesis_backend`
 
 is refused **whatever its value**, with the keys it found named:
 

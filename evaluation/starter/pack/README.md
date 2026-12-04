@@ -55,6 +55,8 @@ python starter.py examples --check     # prices every example and compares with 
 * **Full order finding:** the same PP policy. **What you submit is one Lean file, `TableGeneration/Submission/Policy.lean`**
   (a pull request may change that file and, optionally, a LaTeX summary of your policy in `TableGeneration/Submission/summary.tex`, and nothing else; see `SKILL.md`, "Optional LaTeX Summary", and the template `examples/summary.tex`). Write it by hand from `templates/Policy.lean` (ForShor's shipped template, from
    `21e129a`, with this challenge's submission limits), or generate it with `python starter.py template my_pp_policy.json --out Policy.lean`.
+   A PhaseProduct file written by `starter.py template` ends with `def slicedAdd : Bool := true`, the bit-sliced adder (every shifted add is priced
+   as one adder of width `w2 - sh`; an inert line Lean and ForShor ignore; delete it for the legacy price; `SUBMISSION_FORMAT.md` section 2).
    A PhaseTripleProduct policy is submitted the same way; `python starter.py template my_ptp_policy.json --out Policy.lean`
    writes a `PTPPolicy` (`templates/ptp.Policy.lean`; the namespace says which board). Either kind takes up to 256 bands with `2 ≤ k ≤ 8`.
    ForShor's policies also carry an optional `negation` (`oneQubit` or `scratch`); the boards price

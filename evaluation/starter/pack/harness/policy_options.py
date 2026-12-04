@@ -7,6 +7,8 @@ DESIGN_KEYS = {"readout", "submittedDesign", "submitted_design", "submitted_read
                "submittedHybridApproxCT", "submitted_hybrid_approx_ct",
                "submittedScaledCatalyticRoute", "submitted_scaled_catalytic_route",
                "submittedHybridStep3", "submitted_hybrid_step3",
+               # The bit-sliced adder is a lexical declaration in Policy.lean (`def slicedAdd : Bool := true`), never a table key.
+               "slicedAdd", "sliced_add",
                "phase_product", "synthesis", "synthesis_backend", "rotation_backend"}
 
 

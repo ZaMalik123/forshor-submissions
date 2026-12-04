@@ -138,6 +138,39 @@ AQFT_SHIPPED_ONLY = ('the approximate-QFT driver is accepted only as one public 
                      'of its declaration setting only `work`, `dataCarry`, `scratch` to `.exact`, `.classic m`, '
                      '`.directCT t` or `.arithmeticCT t` with a numeral, nothing continuing it, no attribute or modifier '
                      'line before it, declared exactly once')
+# The bit-sliced adder declaration, under the same discipline as the explicit defaults and the driver: one public `def`
+# at column 0 directly inside `namespace PolicySubmission` (a PhaseProduct policy only; a PhaseTripleProduct policy and a
+# tree are refused by name), typed `Bool`, valued `true`, on its own line, nothing continuing it, no attribute or modifier
+# line before it, declared exactly once. It is INERT: Lean elaborates it and ForShor reads no declaration of that name, so
+# it changes no circuit, no printed document and no proof; only this gate and the hosted intake (`intake_v2.sliced_binding`)
+# read it, from the verified source, and the evidence binds the source's sha256. It is not in `_DEFAULT_FORMS` because it
+# is not a default: omission is the legacy price and this declaration selects the other.
+SLICED_ADD_NAME = 'slicedAdd'
+SLICED_SELECTOR = re.compile(r"(?<![\w'])slicedAdd(?![\w'])")
+_SLICED_FORMS = {SLICED_ADD_NAME: (r':[ \t]*Bool[ \t]*:=[ \t]*true', ('PolicySubmission',))}
+_SLICED_DECL = {name: re.compile(rf'def[ \t]+{name}[ \t]*{form}[ \t]*(?:\n|\Z)') for name, (form, _) in _SLICED_FORMS.items()}
+#: The leading sentence of every sliced-adder source refusal; the cause follows it after a colon.
+SLICED_REFUSAL = 'slicedAdd is not accepted as written'
+SHIPPED_SLICED_FORM = 'def slicedAdd : Bool := true'
+SLICED_SHIPPED_ONLY = (f'the bit-sliced adder is declared only as `{SHIPPED_SLICED_FORM}`, one public `def` at column 0 directly '
+                       'inside `namespace PolicySubmission`, the value on the line of its declaration, nothing continuing it, '
+                       'no attribute or modifier line before it, declared exactly once and mentioned nowhere else '
+                       '(R:sliced-form)')
+SLICED_BOARD_ONLY = {
+    'ptp': ('the bit-sliced adder is a PhaseProduct option: it is declared inside `namespace PolicySubmission`, and a '
+            'PhaseTripleProduct policy (`namespace PTPPolicySubmission`) does not take it (R:sliced-ptp)'),
+    'tree': ('the bit-sliced adder is a PhaseProduct band-policy option: it is declared inside `namespace PolicySubmission`, and a '
+             'tree (`namespace TreePolicySubmission`) does not take it (R:sliced-tree)'),
+}
+#: What a sliced adder is not priced beside, by name (the `R:` id is the stable part, as `R:aqft-*` is).
+SLICED_BESIDE = {
+    'hybrid': 'the HRS-PP-hybrid comparator (`submittedComparator := .hrsPPHybrid`)',
+    'aqft': 'an approximate-QFT driver (`submittedAqftDriver`)',
+    'primitive': 'a standalone synthesis primitive (`submittedPrimitive`)',
+    'full-primitive': 'the full-board primitive (`submittedPrimitive := .catalyticB2`)',
+    'synthesis': 'a synthesis method (`fallback`, `mixedFallback`, `direct`) on a QFT family, a site or a phase-product step',
+    'phase-step': 'a catalytic phase-product step (`stepN := some (.catalytic ..)`)',
+}
 _COMMAND_START = re.compile(r'(?:end|def|abbrev|theorem|lemma|example|namespace|open|section|variable|universe|structure|inductive)\b')
 _MODIFIER_LINE = re.compile(r'(?:@\[|private\b|protected\b|noncomputable\b|unsafe\b|partial\b|nonrec\b|scoped\b|local\b)')
 _NAMESPACE = re.compile(r'namespace[ \t]+([A-Za-z_][\w.]*)[ \t]*$')
@@ -172,7 +205,7 @@ def default_selectors(text, *, forms=_DEFAULT_FORMS, declarations=_DEFAULT_DECL)
             scopes.pop()
             prefixes.pop()
         namespace = prefixes[-1]
-        found = re.match(r'def[ \t]+(submitted\w+)', line)       # column 0 only
+        found = re.match(r"def[ \t]+(submitted\w+|slicedAdd(?![\w']))", line)       # column 0 only
         if not found or found[1] not in declarations or found[1] in consumed or namespace not in forms[found[1]][1]:
             continue
         rest = '\n'.join(lines[i:i + 2]) + '\n'
@@ -768,6 +801,62 @@ def declared_aqft(source):
     return check_aqft_selector(strip_lean_comments(source))
 
 
+def _sliced_beside(text, number):
+    """Raise the named refusal for the first option a sliced adder is not priced beside, in comment-stripped `text`
+    that declares it in its shipped form. The sliced saving enters below every overlay and only the coherent run, the
+    semiclassical readout, the QFT design and the composed design re-derive from it; the rest are refused rather than
+    priced as something they are not."""
+    def refuse(key):
+        raise ValueError(f'{SLICED_REFUSAL}: line {number}, a sliced adder is not priced beside {SLICED_BESIDE[key]} '
+                         f'(R:sliced-{key}); remove one of them')
+    if hybrid_declared(text):
+        refuse('hybrid')
+    if check_aqft_selector(text):
+        refuse('aqft')
+    residual = without_default_selectors(text)
+    if full_board_b2_declared(text):
+        refuse('full-primitive')
+    if _SELECTOR_TOKEN['submittedPrimitive'].search(residual):
+        refuse('primitive')
+    if check_full_run_selector(text):
+        value = _declared_value(residual.split('\n'), residual.count('\n', 0, FULL_RUN_SELECTOR.search(residual).start()))
+        if _synthesis_method(_HYBRID_FALLBACK_FAMILIES, value):
+            refuse('synthesis')
+        if _CATALYTIC_STEP.search(value):
+            refuse('phase-step')
+
+
+def check_sliced_selector(text):
+    """The bit-sliced adder gate, for comment-stripped source. True when the source declares it in its one shipped form
+    (`SHIPPED_SLICED_FORM`) and no refused option beside it; False when it does not mention the name at all. Raises
+    `ValueError` with `SLICED_REFUSAL`, the line and an `R:sliced-*` id otherwise: any other mention of the name (a second
+    declaration, another value or type, a modifier, a use in a term) is refused exactly as `selector_cause` refuses the
+    others, a declaration on a PhaseTripleProduct or tree board by `R:sliced-ptp` or `R:sliced-tree`, and a combination with an option the
+    sliced price does not compose with by that option's id (`SLICED_BESIDE`). Recognition is lexical only; Lean elaborates
+    the declaration and ignores it."""
+    if not SLICED_SELECTOR.search(text):
+        return False
+    rest, consumed = default_selectors(text, forms=_SLICED_FORMS, declarations=_SLICED_DECL)
+    if (found := SLICED_SELECTOR.search(rest)):
+        number = rest.count('\n', 0, found.start()) + 1
+        declared = [n for n, line in enumerate(text.split('\n'), 1) if re.match(rf"def[ \t]+{SLICED_ADD_NAME}(?![\w'])", line)]
+        if SLICED_ADD_NAME in consumed and len(declared) > 1:
+            raise ValueError(f'{SLICED_REFUSAL}: line {declared[1]}, `{SLICED_ADD_NAME}` is declared twice, at lines {declared[0]} '
+                             f'and {declared[1]}; declare it exactly once (R:sliced-twice)')
+        for board, namespace in (('tree', 'TreePolicySubmission'), ('ptp', 'PTPPolicySubmission')):
+            if re.search(rf'^[ \t]*namespace[ \t]+{namespace}[ \t]*$', text, re.M):
+                raise ValueError(f'{SLICED_REFUSAL}: line {number}, {SLICED_BOARD_ONLY[board]}')
+        raise ValueError(f'{SLICED_REFUSAL}: line {number}, {SLICED_SHIPPED_ONLY}')
+    number = next(n for n, line in enumerate(text.split('\n'), 1) if re.match(rf"def[ \t]+{SLICED_ADD_NAME}(?![\w'])", line))
+    _sliced_beside(text, number)
+    return True
+
+
+def declared_sliced_add(source):
+    """Whether `source` declares the bit-sliced adder (True), does not mention it (False), or is refused (ValueError)."""
+    return check_sliced_selector(strip_lean_comments(source))
+
+
 def declared_comparator(source):
     """Whether `source` selects the HRS-PP-hybrid comparator (True), none (False), or is refused (ValueError)."""
     return check_comparator_selector(strip_lean_comments(source))
@@ -878,6 +967,7 @@ def validate(source, *, qualify_full_run=False):
     if found:
         line = text.count('\n', 0, found.start()) + 1
         raise ValueError(f'Policy.lean line {line}: {found[0]} is outside the policy source rules')
+    check_sliced_selector(text)            # a tree and a PhaseTripleProduct policy mention the name only to be refused by it
     if _TREE_NAMESPACE_LINE.search(text):
         if qualify_full_run:
             raise ValueError(f'{TREE_REFUSAL}: a tree submission has no full-run qualification')
