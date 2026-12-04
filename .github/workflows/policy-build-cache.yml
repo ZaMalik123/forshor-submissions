@@ -38,6 +38,20 @@ jobs:
         with:
           source: verifier
           save-cache: 'true'
+      # The ForShor build closure is the long pole of a cold generation. One thread was the safe default; use the runner's cores, at most
+      # 4 and at most one thread per 4 GiB of memory (a Lean process can hold 2-7 GiB). Set the repository variable
+      # POLICY_BOOTSTRAP_THREADS (1-8) to override, for example to 1 to restore the earlier behaviour.
+      - name: Choose the bootstrap thread count
+        env:
+          THREADS_OVERRIDE: ${{ vars.POLICY_BOOTSTRAP_THREADS }}
+        run: |
+          threads=$(nproc)
+          mem_gib=$(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo)
+          if [ "$threads" -gt 4 ]; then threads=4; fi
+          if [ "$threads" -gt $(( mem_gib / 4 )) ]; then threads=$(( mem_gib / 4 )); fi
+          if [ "$threads" -lt 1 ]; then threads=1; fi
+          echo "POLICY_BOOTSTRAP_THREADS=${THREADS_OVERRIDE:-$threads}" >> "$GITHUB_ENV"
+          echo "Bootstrap threads: ${THREADS_OVERRIDE:-$threads} (nproc $(nproc), ${mem_gib} GiB)"
       - uses: ./verifier/.github/actions/policy-lean-environment
         with:
           save-cache: 'true'
