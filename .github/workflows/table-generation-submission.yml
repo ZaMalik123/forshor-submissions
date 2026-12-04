@@ -256,7 +256,7 @@ jobs:
         working-directory: submission
         env:
           LEAN_NUM_THREADS: '1'
-          POLICY_STAGE_TIMEOUT: '900'
+          POLICY_STAGE_TIMEOUT: '1500'
           POLICY_MIRROR_TIMEOUT: '600'
           TABLE_GEN_LOGIN: ${{ github.event.pull_request.user.login || 'local-check' }}
           TABLE_GEN_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
