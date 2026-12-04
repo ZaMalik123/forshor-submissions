@@ -448,7 +448,10 @@ def test_the_widths_module_raises_the_recursion_limit_for_its_one_rewrite():
     new, old = lean_modules.widths_source(2048, code), lean_modules.widths_source(2048, code, legacy=True)
     depth = lean_modules.WIDTHS_REC_DEPTH
     assert new.count("maxRecDepth") == 1 and "maxRecDepth" not in old
-    assert f"{depth}theorem widths :" in new and new.replace(depth, "") == old
+    assert f"{depth}/-- **The widths**" in new and new.replace(depth, "") == old
+    # `set_option ... in` goes BEFORE the docstring: after it Lean stops at "unexpected token 'set_option'; expected 'lemma'"
+    # (found by the first real-Lean run of the tree route after the change). Each docstring is followed by its declaration.
+    assert "-/\nset_option" not in new and "-/\n" + depth not in new
     assert new.index("theorem widthsAt") < new.index(depth) < new.index("theorem widths :")
     assert depth.strip() == "set_option maxRecDepth 100000 in"
     assert lean_modules.widths_source(2048, code) == new            # the default is the new text
