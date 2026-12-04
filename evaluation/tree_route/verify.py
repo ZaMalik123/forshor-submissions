@@ -140,6 +140,10 @@ def _messages(stdout: str) -> List[dict]:
     return out
 
 
+#: The per-stage measurements `Lake` returns from the guard and the record keeps under `telemetry` (integers: MiB and a count).
+PEAK_KEYS = ("peakRssMiB", "peakSwapMiB", "peakTotalMiB", "peakProcesses")
+
+
 def _limit(record: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     """`(kind, sentence)` when the command stopped on a resource limit, `kind` being `timeout` or `memory` (the check names the
     notifier and the CLI already treat as not-a-verdict), else None."""
@@ -359,15 +363,24 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "publishable": False}
     stages: Dict[str, float] = {}
+    peaks: Dict[str, Dict[str, int]] = {}       # what each Lean stage used (the guard's samples): data for the runner and cap decisions, never a gate
+
+    def took(stage: str, ran: Dict[str, Any]) -> None:
+        stages[stage] = ran["seconds"]
+        peaks[stage] = {k: ran[k] for k in PEAK_KEYS if k in ran}
 
     def finish(status: str, stage: str, detail: str, **extra) -> Dict[str, Any]:
         if status != "success" and stages:
             # Every Lean stage draws on ONE budget (`timeout`, POLICY_STAGE_TIMEOUT in CI), so a submitter whose run stopped on a
             # limit needs to see where the seconds went.
             spent = ", ".join(f"{name} {seconds:g}" for name, seconds in stages.items())
-            detail = f"{detail} (Lean seconds by stage: {spent}; {round(time.monotonic() - started)} s elapsed of the {timeout:g} s budget)"
+            used = ", ".join(f"{name} {p['peakTotalMiB']}" for name, p in peaks.items() if "peakTotalMiB" in p)
+            detail = (f"{detail} (Lean seconds by stage: {spent}; "
+                      + (f"peak memory MiB by stage (resident + swapped): {used}; " if used else "")
+                      + f"{round(time.monotonic() - started)} s elapsed of the {timeout:g} s budget)")
         out = {**record, "status": status, "phase": stage, "detail": detail, **extra,
-               "stages": stages, "seconds": round(time.monotonic() - started, 1)}
+               "stages": stages, "telemetry": {"capMiB": getattr(lake, "cap_mb", None), "leanMemoryMiB": MEMORY_MB, "stages": peaks},   # capMiB null: no guard cap
+               "seconds": round(time.monotonic() - started, 1)}
         return out
 
     try:
@@ -398,7 +411,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
                                                 f"{VERIFIER_PIN[:9]}, and this check ran at {str(commit)[:9]}")
 
         built = lake.build(logs / "kernel.json")
-        stages["kernel"] = built["seconds"]
+        took("kernel", built)
         if (limit := _limit(built)):
             raise _limit_stop(limit, "kernel", "while checking the submission")
         if built["returncode"] != 0:
@@ -406,7 +419,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
             raise Stop("refused", "axioms" if "axiom" in detail else "kernel", detail)
 
         printed = lake.exe([str(rules["n"])], logs / "document.json")
-        stages["document"] = printed["seconds"]
+        took("document", printed)
         if (limit := _limit(printed)):
             raise _limit_stop(limit, "document", "while printing the submission")
         document = _document(printed)
@@ -415,7 +428,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
 
         (lake.tree / AUDIT).write_text(lean_modules.audit_source(raw), encoding="utf-8", newline="\n")
         audited = lake.lean(AUDIT, logs / "audit.json")
-        stages["audit"] = audited["seconds"]
+        took("audit", audited)
         if (limit := _limit(audited)):
             raise _limit_stop(limit, "audit", "in the audit module")
         if audited["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(audited["stdout"])):
@@ -490,7 +503,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
                 raise Stop("tool-failure", "qubits", "the price claims fewer qubits than the two operands", deterministic=True)
             (lake.tree / QUBITS).write_text(lean_modules.qubits_source(rules["n"], extra), encoding="utf-8", newline="\n")
             proved = lake.lean(QUBITS, logs / "qubits.json")
-            stages["qubits"] = proved["seconds"]
+            took("qubits", proved)
             if (limit := _limit(proved)):
                 raise _limit_stop(limit, "qubits", "while proving the qubit count")
             if proved["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(proved["stdout"])):
@@ -505,7 +518,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         widths_source = lean_modules.widths_source(rules["n"], code)
         (lake.tree / WIDTHS).write_text(widths_source, encoding="utf-8", newline="\n")
         widths = lake.lean(WIDTHS, logs / "widths.json")
-        stages["widths"] = widths["seconds"]
+        took("widths", widths)
         if (limit := _limit(widths)):
             raise _limit_stop(limit, "widths", "while checking the tree's widths")
         if widths["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(widths["stdout"])):
@@ -527,7 +540,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         full_source = lean_modules.full_qubits_source(full_extra)
         (lake.tree / FULL_QUBITS).write_text(full_source, encoding="utf-8", newline="\n")
         full = lake.lean(FULL_QUBITS, logs / "full_qubits.json")
-        stages["full-qubits"] = full["seconds"]
+        took("full-qubits", full)
         if (limit := _limit(full)):
             raise _limit_stop(limit, "full-qubits", "while proving the full board's qubit count")
         if full["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(full["stdout"])):

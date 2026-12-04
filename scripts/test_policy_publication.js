@@ -95,6 +95,21 @@ test('a tree record that was archived with its handle is reused like a policy\'s
   assert.equal(JSON.parse(fs.readFileSync('artifacts/verification.json')).login, 'contributor');
 }));
 
+// The tree route's per-stage measurements (`telemetry`: peak memory and process counts, caps) are data in the record, never a key anything reads or hashes.
+const TELEMETRY = { capMiB: null, leanMemoryMiB: 16384, stages: { kernel: { peakRssMiB: 3900, peakSwapMiB: 0, peakTotalMiB: 3900, peakProcesses: 3 },
+  'full-qubits': { peakRssMiB: 7400, peakSwapMiB: 12, peakTotalMiB: 7412, peakProcesses: 2 } } };
+for (const archived of [false, true]) test(`a tree record with per-stage telemetry ${archived ? 'recovered from the archive' : 'from the artifact'} is prepared and written back unchanged`, () => fixture(async f => {
+  asTreeRecord(f.verification); f.verification.login = 'contributor'; f.verification.telemetry = TELEMETRY; f.verification.stages = { kernel: 44.1, 'full-qubits': 1 };
+  f.write();
+  if (archived) f.input.recovered = { verification: f.verification, receipt: { ...f.input.identity, runId: '123', runAttempt: 2, pullRequest: 12 }, base: 'results/policy-submissions/x' };
+  await policy.prepare(f.input);
+  const v = JSON.parse(fs.readFileSync('artifacts/verification.json'));
+  assert.deepEqual(v.telemetry, TELEMETRY);
+  assert.deepEqual(v.stages, { kernel: 44.1, 'full-qubits': 1 });
+  assert.equal(v.digest, f.verification.digest);
+  assert.equal(JSON.parse(fs.readFileSync('evaluation-metadata.json')).policyDigest, f.verification.digest);
+}));
+
 for (const reused of [false, true]) test(`a ${reused ? 'reused receipt' : 'source-bound artifact'} cannot publish build-time execution commands`, () => fixture(async f => {
   const source = TEXT + '#eval IO.println "canary"\n';
   f.verification.leanSource = source;

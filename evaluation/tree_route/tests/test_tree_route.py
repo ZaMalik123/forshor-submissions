@@ -444,17 +444,20 @@ class FakeLake:
     """Answers `build`, `exe` and `lean` as a ForShor checkout would, from a scripted document."""
 
     def __init__(self, tree: Path, doc: dict, *, build_rc=0, build_out="", audit_ok=True, qubits_ok=True,
-                 axioms=("propext", "Classical.choice", "Quot.sound"), timeout_at=None):
-        self.tree, self.doc, self.build_rc, self.build_out = tree, doc, build_rc, build_out
+                 axioms=("propext", "Classical.choice", "Quot.sound"), timeout_at=None, peaks=True):
+        self.tree, self.doc, self.build_rc, self.build_out, self.peaks = tree, doc, build_rc, build_out, peaks
         self.audit_ok, self.qubits_ok, self.axioms, self.timeout_at = audit_ok, qubits_ok, axioms, timeout_at
         (tree / verify.SUBMISSION_DIR).mkdir(parents=True, exist_ok=True)
         self.calls = []
 
     def _rec(self, stage, rc, out="", err=""):
         self.calls.append(stage)
+        # what `tree_route.guard.run` adds: the stage's peak memory (a scripted figure per call), as integers
+        peaks = {"peakRssMiB": 1000 * len(self.calls), "peakSwapMiB": len(self.calls), "peakTotalMiB": 1000 * len(self.calls) + len(self.calls),
+                 "peakProcesses": 3} if self.peaks else {}
         if stage == self.timeout_at:
-            return {"returncode": None, "stdout": "", "stderr": "", "seconds": 1.0}
-        return {"returncode": rc, "stdout": out, "stderr": err, "seconds": 1.0}
+            return {"returncode": None, "stdout": "", "stderr": "", "seconds": 1.0, **peaks}
+        return {"returncode": rc, "stdout": out, "stderr": err, "seconds": 1.0, **peaks}
 
     def build(self, log):
         return self._rec("kernel", self.build_rc, self.build_out)
@@ -593,6 +596,48 @@ def test_the_command_line_summary_carries_the_limit_check_only_when_there_is_one
         out = tmp_path / f"out-{check}.json"
         verify.main(["--lean-policy", str(tmp_path / "Policy.lean"), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
         assert json.loads(out.read_text()).get("check") == check
+
+
+@pytest.mark.engine
+def test_a_verification_record_carries_each_stage_s_peak_memory_and_nothing_else_changes(tmp_path):
+    """`telemetry` is data for the runner and cap decisions: the six stages' peaks, the two caps. It is in no digest and no verdict: a run with other
+    peaks, or with a lake that reports none, gives the same record in every other key."""
+    measured, _ = run(tmp_path / "a")
+    assert measured["status"] == "success", measured
+    t = measured["telemetry"]
+    assert (t["capMiB"], t["leanMemoryMiB"]) == (None, verify.MEMORY_MB) == (None, 16384)       # no guard cap by default: reported as null
+    assert list(t["stages"]) == ["kernel", "document", "audit", "qubits", "widths", "full-qubits"]
+    assert t["stages"]["kernel"] == {"peakRssMiB": 1000, "peakSwapMiB": 1, "peakTotalMiB": 1001, "peakProcesses": 3}
+    assert all(isinstance(v, int) for stage in t["stages"].values() for v in stage.values())
+    unmeasured = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "w",
+                               lake=FakeLake(tmp_path / "b" / "tree", document(), peaks=False), pricer=fake_pricer,
+                               full_extras=lambda raw: {4095: 416, 4096: 416})
+    assert unmeasured["status"] == "success" and set(unmeasured["telemetry"]["stages"]) == set(t["stages"])
+    assert all(stage == {} for stage in unmeasured["telemetry"]["stages"].values())
+
+    def without_clock_and_telemetry(record):
+        return {k: v for k, v in record.items() if k not in ("telemetry", "createdAt", "seconds")}
+    assert without_clock_and_telemetry(measured) == without_clock_and_telemetry(unmeasured)
+    assert measured["digest"] == unmeasured["digest"] == verify.digest_of(measured["printed"]["raw"])
+
+
+def test_a_stopped_run_names_peak_memory_in_its_detail(tmp_path):
+    result = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "w",
+                           lake=FakeLake(tmp_path / "t", document(), timeout_at="full-qubits"), pricer=fake_pricer,
+                           full_extras=lambda raw: {4095: 416, 4096: 416}, timeout=2400)
+    assert ("Lean seconds by stage: kernel 1, document 1, audit 1, qubits 1, widths 1, full-qubits 1; "
+            "peak memory MiB by stage (resident + swapped): kernel 1001, document 2002, audit 3003, qubits 4004, widths 5005, full-qubits 6006; ") in result["detail"]
+    assert "of the 2400 s budget" in result["detail"]
+    nothing = run(tmp_path / "n", build_rc=1, build_out="error: wellFormed: decide failed")[0]
+    assert "peak memory MiB by stage (resident + swapped): kernel 1001;" in nothing["detail"]
+    quiet = run(tmp_path / "q", build_rc=1, build_out="error: x", peaks=False)[0]                 # a lake that reports no peaks adds no sentence
+    assert "peak memory" not in quiet["detail"] and "Lean seconds by stage: kernel 1;" in quiet["detail"]
+    assert result["telemetry"]["stages"]["kernel"]["peakTotalMiB"] == 1001                           # also on a stop
+
+
+def test_a_stop_before_any_lean_has_an_empty_telemetry_and_no_memory_sentence(tmp_path):
+    result = run(tmp_path, source="namespace PolicySubmission\n")[0]
+    assert result["telemetry"]["stages"] == {} and "peak memory" not in result["detail"]
 
 
 def test_a_printed_document_the_mirror_disagrees_with_is_a_deterministic_tool_failure(tmp_path):

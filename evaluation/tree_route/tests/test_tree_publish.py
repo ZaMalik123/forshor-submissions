@@ -270,6 +270,25 @@ def test_the_kernel_record_names_the_palette_s_own_point_rule():
 
 @pytest.mark.slow
 @pytest.mark.engine
+def test_the_re_check_and_the_request_ignore_the_telemetry_key(tmp_path, monkeypatch):
+    """`telemetry` (the per-stage peaks, `verify.verify`) is data: a record with it, without it (every record verified before it existed) and with other
+    figures publishes the same request."""
+    from export_v2.evidence import EvidenceStore
+    raw = fixture("ref_mixed")["raw"]
+    v, model = record_for(tmp_path, raw)
+    assert v["telemetry"]["stages"]["kernel"]["peakTotalMiB"] == 1001                      # the scripted lake's figure
+    older = {k: x for k, x in v.items() if k != "telemetry"}
+    other = dict(v, telemetry={"capMiB": 1, "leanMemoryMiB": 1, "stages": {}, "extra": [1, 2, 3]})
+    for record in (v, older, other):
+        publish.check_record(record, model=model, store=EvidenceStore(envelope=record["envelope"]))
+    requests = [request_of(r, model, monkeypatch) for r in (v, older, other)]
+    for r in requests:
+        r["evaluation"].pop("evaluatedAt")                                                  # the wall clock of the call
+    assert requests[0] == requests[1] == requests[2]
+
+
+@pytest.mark.slow
+@pytest.mark.engine
 def test_a_record_verified_with_the_earlier_widths_text_still_publishes(tmp_path, monkeypatch):
     """The widths module gained `set_option maxRecDepth` (large trees overran the default limit). A record already verified with
     the text before that change (its source, its hash and the palette's kernel record all name that text) must still be
