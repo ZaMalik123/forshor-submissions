@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const reporting = require('./table_generation_report.js');
+const { parseExact } = require('./exact_json.js');
 const prPublication = require('./pr_publication.js');
 const policyPublication = require('./policy_publication.js');
 const REPOSITORY = 'zapatacomputing/forshor-submissions';
@@ -39,10 +40,10 @@ async function readJson(github, context, path) {
     const bytes = Buffer.from(blob.content, 'base64');
     const hash = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
     if (bytes.length !== data.size || hash !== data.sha) throw new Error('Archive blob identity mismatch');
-    return JSON.parse(bytes.toString('utf8'));
+    return parseExact(bytes.toString('utf8'));
   }
   if (data.encoding !== 'base64' || typeof data.content !== 'string') throw new Error('Expected a versioned archive file');
-  return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+  return parseExact(Buffer.from(data.content, 'base64').toString('utf8'));
 }
 
 async function acceptedReceipt(github, context, identity) {

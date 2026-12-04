@@ -360,3 +360,28 @@ test('the rebuilt archive receipt is byte-equal to the artifact the original run
   delete rebuilt.ciVerification;                                                   // receipt_origin._body
   assert.deepEqual(rebuilt, original);
 }));
+
+// A tree's printed bands carry points of 2^230 and more. The record is read here and written back for the Python publisher, which hashes
+// it: JSON.parse + JSON.stringify turned 1725436586697640946858688965569256363112777243042596638790631055949824 into 1.725436586697641e+69
+// and the publisher refused the record ("the record's printed tree does not match its digest"; ssenge, PR 243).
+const BIG = '1725436586697640946858688965569256363112777243042596638790631055949824';
+const { parseExact, stringifyExact } = require('./ci/exact_json.js');
+
+test('a large integer in a verification record is written back exactly', () => fixture(async f => {
+  asTreeRecord(f.verification); f.verification.printed = { raw: { bands: [{ points: [[false, '__BIG__'], [true, 8], [false, '__EDGE__']] }] } };
+  fs.writeFileSync('artifacts/verification.json', JSON.stringify(f.verification).replace('"__BIG__"', BIG).replace('"__EDGE__"', '9007199254740993'));
+  await policy.prepare(f.input);
+  const text = fs.readFileSync('artifacts/verification.json', 'utf8');
+  assert.ok(text.includes(`[false,${BIG}]`), 'the 70-digit point is unchanged');
+  assert.ok(text.includes('[false,9007199254740993]'), 'the first integer a double cannot hold is unchanged');
+  assert.ok(!/e\+\d/.test(text), 'no integer was rewritten in exponent form');
+}));
+
+test('parseExact reads every other value as JSON.parse does', () => {
+  const text = `{"a":[1,-2,3.5,1e3,true,null,"s",{"k":${BIG}}],"n":9007199254740991,"f":1628644042547.186}`;
+  const plain = JSON.parse(text), exact = parseExact(text);
+  assert.equal(stringifyExact(exact), JSON.stringify(plain).replace(/1\.7254365866976\d+e\+69/, BIG), 'only the large integer differs');
+  assert.ok(stringifyExact(parseExact('["a \\" 123456789012345678901 b"]')).includes('a \\" 123456789012345678901 b'), 'a number inside a string is not touched');
+  assert.deepEqual(exact.a.slice(0, 7), plain.a.slice(0, 7));
+  assert.equal(exact.n, plain.n); assert.equal(exact.f, plain.f);
+});
