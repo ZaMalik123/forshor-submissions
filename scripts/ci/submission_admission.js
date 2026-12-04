@@ -154,7 +154,7 @@ async function refusal(github, repo, run) {
   return 'The trusted admission check did not approve this attempt.';
 }
 
-async function wait({ github, context, core, attempt, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 36 }) {
+async function wait({ github, context, core, attempt, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 120 }) {
   const repo = repositoryOf(context);
   if (context.eventName !== 'pull_request' || !positive(context.runId) || !positive(attempt)) throw new Error('Expected the original PR verification attempt');
   const workflowId = (await github.rest.actions.getWorkflow({ ...repo, workflow_id: 'submission-admission.yml' })).data.id;

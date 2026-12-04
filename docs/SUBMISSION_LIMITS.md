@@ -44,7 +44,7 @@ or write tokens in either the verification or admission job.
 GitHub outages, incomplete/overloaded API history, invalid configuration or an
 unavailable decision stop work before expensive setup. History over 1,000
 admission records per account/day is refused for operator review. A single
-verification waits up to three minutes for admission; rerun later after a transient
+verification waits up to ten minutes for admission (the admission run is queued behind other submissions and was seen starting almost three minutes late); rerun later after a transient
 failure. Rerunning the metadata workflow cannot erase an earlier approval.
 
 These limits bound expensive work per account. They do not stop someone from
