@@ -99,7 +99,8 @@ def price_views(policy: Any, title: str, delta_key: str, boards: Iterable[str], 
     if sliced is not None:
         from . import sliced_add_overlay
         sliced_add_overlay.check_request(sliced, boards=boards, tree=pp is not None, hybrid=hybrid, aqft=aqft,
-                                         primitive=primitive, full_primitive=full_primitive, fallback=fallback, design=design)
+                                         primitive=primitive, full_primitive=full_primitive, fallback=fallback, design=design,
+                                         leaf=leaf)
     if hybrid is not None:
         # A precondition on the caller, as the design's below: a hybrid's full-board row exists at HYBRID_DELTA only
         # (`request._build_request` leaves the full board out of the other three deltas).
@@ -231,7 +232,7 @@ def full_hooks(P: Any, full: Dict[str, Any], view_full: Dict[str, Any], delta_ke
     if sliced is not None:
         from . import sliced_add_overlay
         sliced_add_overlay.check_request(sliced, tree=getattr(P, "route", "policy") == "tree", hybrid=hybrid, aqft=aqft,
-                                         full_primitive=full_primitive, fallback=fallback, design=design)
+                                         full_primitive=full_primitive, fallback=fallback, design=design, leaf=leaf)
         if "slicedAdd" not in full:
             adjusted, _ann = sliced_add_overlay.adjust_full(P, full, sliced)
             full.update(adjusted)

@@ -556,6 +556,7 @@ price. It is a PhaseProduct, band-policy option, and is refused by name beside e
 | the full-board primitive (`submittedPrimitive := .catalyticB2`) | `R:sliced-full-primitive` |
 | a synthesis method (`fallback`, `mixedFallback`, `direct`) anywhere | `R:sliced-synthesis` |
 | a catalytic phase-product step | `R:sliced-phase-step` |
+| a PhaseProduct leaf (`submittedPhaseLeaf`) in any form but the explicit default | `R:sliced-leaf` |
 | the line twice | `R:sliced-twice` |
 | any form other than the one above | `R:sliced-form` |
 

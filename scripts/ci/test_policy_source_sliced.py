@@ -124,6 +124,25 @@ class SlicedAddGate(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, name):
                     ps.declared_sliced_add(s)
 
+    def test_it_is_refused_beside_each_phase_product_leaf_form(self):
+        # A declared leaf is a PhaseProduct-subroutine option the sliced price does not compose with: each of its three forms
+        # is refused by one name, and the message says what to delete.
+        head = HEAD + 'import ForShor.ShorVerification.Framework.PhaseLeaf\n'
+        ceiling = '⟨25, 5, by decide, by decide, by decide⟩'
+        for value in ('.rotations .fallback', '.uniform', f'.cma {ceiling}', f'.cma {ceiling} (some 24) .mixedFallback'):
+            s = src(MEASURED + f'def submittedPhaseLeaf : Shor.PhaseLeaf := {value}\n' + SLICED, head=head)
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, rf'{ps.SLICED_REFUSAL}: line \d+, .*\(R:sliced-leaf\)'):
+                    ps.validate(s)
+                with self.assertRaisesRegex(ValueError, 'R:sliced-leaf'):
+                    ps.declared_sliced_add(s)
+
+    def test_the_explicit_default_leaf_prints_nothing_and_is_accepted_beside_it(self):
+        head = HEAD + 'import ForShor.ShorVerification.Framework.PhaseLeaf\n'
+        s = src(MEASURED + 'def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .rossSelinger\n' + SLICED, head=head)
+        ps.validate(s)
+        self.assertTrue(ps.declared_sliced_add(s))
+
     def test_without_the_declaration_those_sources_are_judged_as_before(self):
         # the same sources minus the declaration: nothing the new gate does is reachable
         for s in (src(MEASURED + design('dataRotations := some .fallback'), head=HEAD + FULL),

@@ -70,6 +70,8 @@ REFUSALS = {
                           "the expected-T terms are priced on the unsliced census",
     "R:sliced-phase-step": "the bit-sliced adder is not priced beside catalytic phase-product steps: a step replaces a phase "
                            "product and prices its shell arithmetic from the unsliced table census",
+    "R:sliced-leaf": "the bit-sliced adder is not priced beside a PhaseProduct leaf (rotations, uniform or cma): the leaf "
+                     "prices every phase-product site from the unsliced table census",
     "R:sliced-tree": "the bit-sliced adder is not priced on a tree submission: a tree's own recursion carries its own "
                      "arithmetic census",
     "R:sliced-ptp": "the bit-sliced adder is declared on PhaseProduct submissions: the PhaseTripleProduct board is not priced "
@@ -97,13 +99,15 @@ def declared(sliced: Any) -> Tuple[str, str]:
 
 
 def check_request(sliced: Any, *, boards=(), tree: bool = False, hybrid: Any = None, aqft: Any = None, primitive: Any = None,
-                  full_primitive: Any = None, fallback: Any = None, design: Any = None) -> None:
+                  full_primitive: Any = None, fallback: Any = None, design: Any = None, leaf: Any = None) -> None:
     """Refuse, by name, every combination the option does not compose with. Nothing is priced when this raises."""
     declared(sliced)
     if tree:
         _refuse("R:sliced-tree")
     if "ptp" in list(boards):
         _refuse("R:sliced-ptp")
+    if leaf is not None:
+        _refuse("R:sliced-leaf")
     if hybrid is not None:
         _refuse("R:sliced-hybrid")
     if aqft is not None:

@@ -175,6 +175,8 @@ SLICED_BESIDE = {
     'full-primitive': 'the full-board primitive (`submittedPrimitive := .catalyticB2`)',
     'synthesis': 'a synthesis method (`fallback`, `mixedFallback`, `direct`) on a QFT family, a site or a phase-product step',
     'phase-step': 'a catalytic phase-product step (`stepN := some (.catalytic ..)`)',
+    'leaf': ('a PhaseProduct leaf (`submittedPhaseLeaf` in any form but the explicit default; `starter.py template` writes the '
+             '`slicedAdd` line by default, so delete it to declare a leaf)'),
 }
 _COMMAND_START = re.compile(r'(?:end|def|abbrev|theorem|lemma|example|namespace|open|section|variable|universe|structure|inductive)\b')
 _MODIFIER_LINE = re.compile(r'(?:@\[|private\b|protected\b|noncomputable\b|unsafe\b|partial\b|nonrec\b|scoped\b|local\b)')
@@ -1048,6 +1050,8 @@ def _sliced_beside(text, number):
     def refuse(key):
         raise ValueError(f'{SLICED_REFUSAL}: line {number}, a sliced adder is not priced beside {SLICED_BESIDE[key]} '
                          f'(R:sliced-{key}); remove one of them')
+    if check_leaf_selector(text) is not None:
+        refuse('leaf')
     if hybrid_declared(text):
         refuse('hybrid')
     if check_aqft_selector(text):

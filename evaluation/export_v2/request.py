@@ -365,7 +365,7 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
 def check_sliced_request(sliced: Any, *, policy, pair, hybrid, primitive, full_primitive, aqft, aqft_hybrid, fallback,
-                         provider) -> None:
+                         provider, leaf=None) -> None:
     """A bit-sliced adder is priced on a PhaseProduct band policy on the coherent run, the semiclassical readout, the QFT
     design and the composed design; beside anything else it is refused by name (`R:sliced-*`), never priced as something
     it is not. The intake refuses the same pairs from the source and the compiled export, earlier; this is the request's
@@ -379,7 +379,8 @@ def check_sliced_request(sliced: Any, *, policy, pair, hybrid, primitive, full_p
         raise ValueError("R:sliced-tree: the bit-sliced adder is a PhaseProduct band-policy option, not a tree's")
     if policy.mode != pair:
         raise ValueError("R:sliced-ptp: the bit-sliced adder is a PhaseProduct option, not a PhaseTripleProduct policy's")
-    for key, present, what in (("hybrid", hybrid is not None, "the HRS-PP-hybrid comparator"),
+    for key, present, what in (("leaf", leaf is not None, "a PhaseProduct leaf"),
+                               ("hybrid", hybrid is not None, "the HRS-PP-hybrid comparator"),
                                ("primitive", bool(primitive), "a standalone synthesis primitive"),
                                ("full-primitive", full_primitive is not None, "the full-board primitive"),
                                ("aqft", aqft is not None or aqft_hybrid is not None, "an approximate-QFT driver"),
@@ -587,7 +588,7 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
     if sliced is not None:
         check_sliced_request(sliced, policy=policy, pair=eng.tables.PAIR, hybrid=hybrid, primitive=primitive,
                              full_primitive=full_primitive, aqft=aqft, aqft_hybrid=aqft_hybrid, fallback=fallback,
-                             provider=provider)
+                             provider=provider, leaf=leaf)
     if primitive_from is not None and (not isinstance(primitive_from, str) or not re.fullmatch(r"[0-9a-f]{40}", primitive_from)
                                         or primitive_from == head_sha or primitive_from not in accepted_ids):
         raise ValueError("a full-only variant needs a different accepted primitive entry")

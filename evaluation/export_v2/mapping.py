@@ -149,7 +149,7 @@ def reference_circuit_priced(full: Raw) -> bool:
 #: The blocks the bit-sliced adder option (`sliced_add_overlay`, `fullRun.slicedAdd`) composes with nothing of. Each prices table
 #: arithmetic from a census or a schedule of its own, which the option does not slice; `pricing.price_views` refuses them
 #: beside the option, and a panel that carries both was not built by this pipeline, so its ranked price is refused too.
-SLICED_REFUSED_BLOCKS = (("hybrid", "R:sliced-hybrid"), ("aqft", "R:sliced-aqft"), ("primitive", "R:sliced-full-primitive"),
+SLICED_REFUSED_BLOCKS = (("leaf", "R:sliced-leaf"), ("hybrid", "R:sliced-hybrid"), ("aqft", "R:sliced-aqft"), ("primitive", "R:sliced-full-primitive"),
                          ("expected", "R:sliced-synthesis"), ("synthesis", "R:sliced-synthesis"))
 
 

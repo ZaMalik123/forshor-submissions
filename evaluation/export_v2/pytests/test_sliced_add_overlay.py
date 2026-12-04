@@ -89,6 +89,7 @@ REFUSAL_CASES = [
     ("R:sliced-primitive", dict(primitive={"primitive": "catalyticB2"})),
     ("R:sliced-full-primitive", dict(full_primitive={"primitive": "catalyticB2"})),
     ("R:sliced-synthesis", dict(fallback={"global": "fallback"})),
+    ("R:sliced-leaf", dict(leaf=object())),
     ("R:sliced-tree", dict(tree=True)),
     ("R:sliced-ptp", dict(boards=["pp", "ptp"])),
 ]
@@ -120,7 +121,8 @@ def test_the_refusals_stop_the_request_before_anything_is_priced(policy, monkeyp
     for name, kwargs in (("R:sliced-hybrid", dict(hybrid=boom)), ("R:sliced-aqft", dict(aqft={"d": 1})),
                          ("R:sliced-primitive", dict(primitive={"p": 1})),
                          ("R:sliced-full-primitive", dict(full_primitive={"p": 1})),
-                         ("R:sliced-synthesis", dict(fallback={"global": "x"}))):
+                         ("R:sliced-synthesis", dict(fallback={"global": "x"})),
+                         ("R:sliced-leaf", dict(leaf=object()))):
         with pytest.raises(ValueError, match="^" + re.escape(name)):
             pricing.price_views(policy, "t", "1e-2", ["pp", "full"], sliced=DECL, pricer=pricer, **kwargs)
     with pytest.raises(ValueError, match="^R:sliced-ptp"):
@@ -548,3 +550,15 @@ def test_price_views_prices_the_pp_and_full_boards_under_the_option_and_nothing_
     # the full-run tables and usage the view carries are the sliced ones
     assert got["full"]["usage"] != plain["full"]["usage"]
     assert got["full"]["tables_used"] == plain["full"]["tables_used"]
+
+
+def test_the_request_guard_refuses_a_leaf_beside_the_option_by_name():
+    """`request.check_sliced_request` is the request's own guard; a leaf of any form is refused there as in the pricer."""
+    from export_v2 import request
+    good = {"declaration": "slicedAdd", "sourceSha256": "0" * 64}
+    kwargs = dict(policy=SimpleNamespace(mode="m"), pair="m", hybrid=None, primitive=None, full_primitive=None, aqft=None,
+                  aqft_hybrid=None, fallback=None, provider=None)
+    request.check_sliced_request(good, **kwargs)
+    request.check_sliced_request(good, leaf=None, **kwargs)
+    with pytest.raises(ValueError, match="^R:sliced-leaf"):
+        request.check_sliced_request(good, leaf=object(), **kwargs)

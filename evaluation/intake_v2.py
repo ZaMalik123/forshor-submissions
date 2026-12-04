@@ -737,6 +737,8 @@ def check_sliced_beside(printed: Any) -> None:
     def refuse(key):
         raise Refused("format", f"R:sliced-{key}: a sliced adder is not priced beside {SLICED_BESIDE[key]}; the compiled "
                                 "export carries one")
+    if LEAF_KEY in printed:
+        refuse("leaf")
     if any(k in printed for k in HYBRID_EXPORT_KEYS):
         refuse("hybrid")
     if AQFT_KEY in printed:
@@ -2089,7 +2091,8 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
     if (SLICED_KEY in v) != (sliced is not None) or (sliced is not None and v[SLICED_KEY] != sliced):
         raise Refused("format", f"{SLICED_PUBLICATION_REFUSAL}: {SLICED_RECEIPT_MISMATCH}")
     if sliced is not None:
-        for key, present, what in (("tree", provider is not None, "a tree"), ("hybrid", hybrid, "the HRS-PP-hybrid comparator"),
+        for key, present, what in (("tree", provider is not None, "a tree"), ("leaf", leaf is not None, "a PhaseProduct leaf"),
+                                   ("hybrid", hybrid, "the HRS-PP-hybrid comparator"),
                                    ("aqft", aqft is not None, "an approximate-QFT driver"),
                                    ("full-primitive", full_primitive is not None, "the full-board primitive"),
                                    ("synthesis", synthesis_key is not None, "a synthesis method")):
