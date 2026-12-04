@@ -2606,6 +2606,73 @@
     "created_at": "2026-12-04T00:24:23+00:00"
    },
    "route": "tree"
+  },
+  {
+   "policy_id": "e1ed3aeb15d8f1be7147ff0068437d4a03c84550",
+   "digest": "2c6fe2a46286d83a728799e628013ae8c972782730ec490e0376ff270d4a1c21",
+   "mode": "PhaseProduct",
+   "board": "pp",
+   "sha256": "0c3012c1392bdfd97eeed29ed66538b110dd96d1141b53b78432df3a8fbfc24f",
+   "path": "results/policy-submissions/e1ed3aeb15d8f1be7147ff0068437d4a03c84550",
+   "source": {
+    "repository": "zapatacomputing/forshor-submissions",
+    "pr_number": 235,
+    "github_login": "gghoryafi",
+    "run_id": "47244601464",
+    "created_at": "2026-12-04T02:01:27Z"
+   },
+   "readout": "semiclassical",
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "comparator": {
+    "comparator": "HRS-PP-hybrid",
+    "readout": "semiclassical",
+    "approx_ct": {
+     "wide": {
+      "cut": "truncated",
+      "t": 33
+     },
+     "carry": {
+      "cut": "truncated",
+      "t": 33
+     },
+     "accum": {
+      "cut": "truncated",
+      "t": 33
+     },
+     "low": {
+      "cut": "truncated",
+      "t": 33
+     }
+    },
+    "scaled_route": "A",
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "188050233047022327466493808e-30",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "215944194942499009191240027e-30",
+      "target": "approximate"
+     }
+    },
+    "step3": "flag_carry"
+   },
+   "synthesis": {
+    "comparator": "mixed_fallback",
+    "data": "mixed_fallback",
+    "rest": "mixed_fallback",
+    "step1": "mixed_fallback",
+    "step2": "mixed_fallback",
+    "step4": "mixed_fallback",
+    "step5": "mixed_fallback",
+    "work": "mixed_fallback"
+   },
+   "tKind": "expected"
   }
  ]
 }
