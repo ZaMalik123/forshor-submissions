@@ -257,8 +257,8 @@ theorem widthsAt : Tree.forceTables (Tree.litsOfF (ShorTreeSubmission.policy Tre
     = {literal} := by
   decide +kernel
 
-/-- **The widths**: the width the lowering hands every call of this submission's tree. -/
-{depth}theorem widths : Tree.widthCode (ShorTreeSubmission.policy TreePolicySubmission.policy)
+{depth}/-- **The widths**: the width the lowering hands every call of this submission's tree. -/
+theorem widths : Tree.widthCode (ShorTreeSubmission.policy TreePolicySubmission.policy)
     (ShorTreeSubmission.tree TreePolicySubmission.policy) {n} {n} = {literal} := by
   rw [← widthsAt]
   simp only [Tree.forceTables_eq, Tree.litsOfF_eq, Tree.widthCodeF_eq]
