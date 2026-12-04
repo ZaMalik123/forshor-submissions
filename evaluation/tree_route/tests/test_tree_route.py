@@ -438,3 +438,17 @@ def test_the_starter_pack_template_is_a_tree_with_siblings_of_different_arity():
     shipped = (EVALUATION / "starter/pack/templates/tree.Policy.lean").read_text(encoding="utf-8")
     policy_source.validate(shipped)
     assert ".node 0 5 ![.bands, .node 1 3 ![.bands, .leaf, .bands], .bands, .leaf, .node 0 5 ![" in shipped
+
+
+def test_the_widths_module_raises_the_recursion_limit_for_its_one_rewrite():
+    """A width code of a few hundred entries (a 15 x 9 x 5 tree has about 3,000) overruns Lean's default recursion limit in
+    `rw [← widthsAt]` ("maximum recursion depth has been reached", PRs 228 and 239); the limit is raised on that theorem only,
+    and the text generated before the change is still reproducible for records verified with it."""
+    code = [2, 0, 3, 2048, 2048, 700, 5] + [0, 700, 700] * 3000
+    new, old = lean_modules.widths_source(2048, code), lean_modules.widths_source(2048, code, legacy=True)
+    depth = lean_modules.WIDTHS_REC_DEPTH
+    assert new.count("maxRecDepth") == 1 and "maxRecDepth" not in old
+    assert f"{depth}theorem widths :" in new and new.replace(depth, "") == old
+    assert new.index("theorem widthsAt") < new.index(depth) < new.index("theorem widths :")
+    assert depth.strip() == "set_option maxRecDepth 100000 in"
+    assert lean_modules.widths_source(2048, code) == new            # the default is the new text

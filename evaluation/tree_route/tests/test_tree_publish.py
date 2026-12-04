@@ -246,3 +246,28 @@ def test_the_kernel_record_names_the_palette_s_own_point_rule():
     with pytest.raises(point_rule.PointRuleError, match="no board_tables"):
         point_rule.tree_kernel_block(None, pin, sha, point_rule.DYADIC)
 
+
+
+@pytest.mark.slow
+@pytest.mark.engine
+def test_a_record_verified_with_the_earlier_widths_text_still_publishes(tmp_path, monkeypatch):
+    """The widths module gained `set_option maxRecDepth` (large trees overran the default limit). A record already verified with
+    the text before that change (its source, its hash and the palette's kernel record all name that text) must still be
+    accepted, and a record whose source is neither text must still be refused."""
+    from export_v2.evidence import EvidenceStore
+    from tree_route import lean_modules
+    raw = fixture("ref_mixed")["raw"]
+    current = lean_modules.widths_source
+    with monkeypatch.context() as m:                       # the record as the verifier produced it before the change
+        m.setattr(lean_modules, "widths_source", lambda n, code, legacy=True: current(n, code, legacy=True))
+        old, model = record_for(tmp_path / "old", raw)
+    assert "maxRecDepth" not in old["widthsProof"]["source"]
+    publish.check_record(old, model=model, store=EvidenceStore(envelope=old["envelope"]))
+    new, model = record_for(tmp_path / "new", raw)
+    assert "maxRecDepth" in new["widthsProof"]["source"]
+    publish.check_record(new, model=model, store=EvidenceStore(envelope=new["envelope"]))
+    other = copy.deepcopy(old)
+    other["widthsProof"]["source"] += "\n-- tampered\n"
+    other["widthsProof"]["sha256"] = hashlib.sha256(other["widthsProof"]["source"].encode()).hexdigest()
+    with pytest.raises(publish.TreeRefused, match="widths"):
+        publish.check_record(other, model=model, store=EvidenceStore(envelope=other["envelope"]))
