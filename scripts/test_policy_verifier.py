@@ -277,6 +277,56 @@ class OptionalSummary(unittest.TestCase):
         self.assertEqual([c["name"] for c in result["checks"]], ["changed files", "summary", "policy"])
         self.assertIn("never compiled or run", result["checks"][1]["details"])
 
+    def tree_engine(self, wrong=False):
+        """An ENGINE_PYTHON stand-in for `python -m tree_route.verify`: like the real one it takes --summary, and its verification carries the hash of the file it
+        was given (`wrong`: of another file). It records its arguments."""
+        script = self.tmp / "stub_tree_engine.py"
+        script.write_text("import hashlib, json, sys\n"
+                          "a = sys.argv\n"
+                          "carried = {}\n"
+                          "if '--summary' in a:\n"
+                          "    data = open(a[a.index('--summary') + 1], 'rb').read() + (b'x' if " + repr(wrong) + " else b'')\n"
+                          "    carried = {'summarySource': data.decode(), 'summarySha256': hashlib.sha256(data).hexdigest(), 'summaryBytes': len(data)}\n"
+                          "open(a[a.index('--out') + 1], 'w').write(json.dumps({'status': 'success', 'stage': 'full', 'verified': True, 'refused': False, 'claim': {'qubits': 4213}}))\n"
+                          "open(a[a.index('--verification-out') + 1], 'w').write(json.dumps({**carried, 'digest': 'a' * 64, 'publishable': True, 'printed': {'raw': {'bands': [{}]}}}))\n"
+                          "import os\n"
+                          "open(os.environ['TREE_ARGS'], 'w').write(json.dumps(a))\n")
+        wrapper = self.tmp / "stub_tree_engine.sh"          # ENGINE_PYTHON is run as `$ENGINE_PYTHON -m tree_route.verify ...`: drop the `-m module`
+        wrapper.write_text(f"#!/bin/sh\nshift 2\nexec {sys.executable} {script} \"$@\"\n")
+        wrapper.chmod(0o755)
+        return wrapper
+
+    def run_tree(self, wrong=False):
+        (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
+        return self.run_pv(env={**self.env, "ENGINE_PYTHON": str(self.tree_engine(wrong)), "TREE_ARGS": str(self.tmp / "tree-args.json")})
+
+    def test_a_tree_with_a_summary_passes_the_file_to_the_tree_route_and_its_record_carries_it(self):
+        """Regression: the tree route never received the summary, so the record carried none, and the publisher refused every tree that had a summary.tex
+        ("Summary evidence does not match") after the whole verification had run."""
+        self.summary_path().write_bytes(HOSTILE.encode())
+        code, result = self.run_tree()
+        self.assertEqual((code, result["status"]), (0, "success"), result["checks"])
+        args = json.loads((self.tmp / "tree-args.json").read_text())
+        self.assertEqual(args[args.index("--summary") + 1], str(self.repo.resolve() / pv.SUMMARY))
+        import hashlib
+        self.assertEqual(result["summary"], {"sha256": hashlib.sha256(HOSTILE.encode()).hexdigest(), "bytes": len(HOSTILE.encode())})
+        self.assertEqual(json.loads((self.out / "verification.json").read_text())["summarySha256"], hashlib.sha256(HOSTILE.encode()).hexdigest())
+        self.assertEqual([c["name"] for c in result["checks"]], ["changed files", "summary", "tree"])
+
+    def test_a_tree_without_a_summary_runs_no_summary_option(self):
+        (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
+        code, result = self.run_pv(files=[pv.SUBMISSION], env={**self.env, "ENGINE_PYTHON": str(self.tree_engine()), "TREE_ARGS": str(self.tmp / "tree-args.json")})
+        self.assertEqual((code, result["status"]), (0, "success"), result["checks"])
+        self.assertNotIn("--summary", json.loads((self.tmp / "tree-args.json").read_text()))
+        self.assertIsNone(result["summary"])
+
+    def test_a_tree_verification_that_does_not_carry_the_checked_file_is_not_a_success(self):
+        self.summary_path().write_text("hello\n")
+        code, result = self.run_tree(wrong=True)
+        self.assertEqual(code, 1)
+        self.assertIn("does not carry the summary", result["checks"][-1]["details"])
+        self.assertIsNone(result["verification"])
+
     def test_a_summary_alone_is_not_a_submission(self):
         self.summary_path().write_text("hello\n")
         code, result = self.run_pv(files=[pv.SUMMARY])

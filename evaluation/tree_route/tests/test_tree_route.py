@@ -344,12 +344,49 @@ def fake_pricer(raw, rules, deltas):
             "priced": [{"delta": d, "T": 1.0, "qubits": 2 * rules["n"] + 117} for d in deltas]}
 
 
-def run(tmp_path, doc=None, source=None, **lake):
+def run(tmp_path, doc=None, source=None, summary=None, **lake):
     doc = doc or document()
     fake = FakeLake(tmp_path / "tree", doc, **lake)
     source = (source or starter.template(doc["raw"])).encode("utf-8")
     return verify.verify(source, forshor_tree=None, workdir=tmp_path / "work", lake=fake, pricer=fake_pricer,
-                         full_extras=lambda raw: {4095: 416, 4096: 416}), fake
+                         full_extras=lambda raw: {4095: 416, 4096: 416}, **({"summary": summary} if summary is not None else {})), fake
+
+
+SUMMARY_KEYS = ("summarySource", "summarySha256", "summaryBytes")
+
+
+@pytest.mark.engine
+def test_a_summary_rides_in_the_verification_record_as_data(tmp_path):
+    """The publisher refuses a head commit that has a summary.tex when the record does not carry it (all three keys, the exact text): a tree
+    that added one verified for 14 minutes and was then lost at publication."""
+    import hashlib
+    summary = "A one-page summary.\n\\immediate\\write18{touch CANARY} <script>\n"
+    with_summary, _ = run(tmp_path / "a", summary=summary)
+    assert with_summary["status"] == "success", with_summary
+    data = summary.encode("utf-8")
+    assert (with_summary["summarySource"], with_summary["summarySha256"], with_summary["summaryBytes"]) == (
+        summary, hashlib.sha256(data).hexdigest(), len(data))
+    plain, _ = run(tmp_path / "b")
+    assert not any(key in plain for key in SUMMARY_KEYS), "no summary: none of the keys"
+    assert plain["digest"] == with_summary["digest"], "the summary never changes the policy's digest"
+    assert plain["leanSha256"] == with_summary["leanSha256"]
+
+
+@pytest.mark.engine
+def test_a_summary_that_breaks_a_rule_is_refused_before_any_lean(tmp_path):
+    result, fake = run(tmp_path, summary="bad\x00text\n")
+    assert (result["status"], result["phase"]) == ("refused", "summary") and fake.calls == []
+    assert not any(key in result for key in SUMMARY_KEYS)
+
+
+def test_the_command_line_reads_the_summary_file_and_refuses_a_bad_one(tmp_path):
+    bad = tmp_path / "summary.tex"
+    bad.write_bytes(b"a\x00")
+    out = tmp_path / "out.json"
+    code = verify.main(["--lean-policy", str(tmp_path / "Policy.lean"), "--forshor-tree", str(tmp_path / "none"),
+                        "--workdir", str(tmp_path / "w"), "--summary", str(bad), "--out", str(out)])
+    result = json.loads(out.read_text())
+    assert code == verify.EXIT["refused"] and result["refused"] and result["stage"] == "summary" and not result["verified"]
 
 
 @pytest.mark.engine

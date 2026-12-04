@@ -206,6 +206,18 @@ test('a policy with a summary.tex is admitted; the file is carried verbatim and 
   assert.ok(f.calls.some(c => c.path === SUMMARY_FILE && c.ref === HEAD), 'the summary is read at the pull request head commit');
 }));
 
+test('a tree submission with a summary.tex is admitted when its record carries the file, and refused when it carries none', () => fixture(async f => {
+  // Regression: the tree route verified for ~14 minutes without ever seeing the summary, so its record carried none and every such tree was refused here.
+  asTreeRecord(f.verification); carry(f, 'a tree summary\n');
+  f.input.github.rest.pulls.listFiles = listing(POLICY_FILE, SUMMARY_FILE);
+  await policy.prepare(f.input);
+  const v = JSON.parse(fs.readFileSync('artifacts/verification.json'));
+  assert.equal(v.route, 'tree'); assert.equal(v.summarySource, 'a tree summary\n');
+  for (const key of ['summarySource', 'summarySha256', 'summaryBytes']) delete f.verification[key];
+  f.write();
+  await assert.rejects(policy.prepare(f.input), /Summary evidence does not match/, 'a record without the summary the head commit has');
+}));
+
 test('the order of the two files in the pull request does not matter', () => fixture(async f => {
   carry(f, 'plain\n');
   f.input.github.rest.pulls.listFiles = listing(SUMMARY_FILE, POLICY_FILE);

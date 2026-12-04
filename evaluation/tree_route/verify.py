@@ -48,6 +48,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import summary_tex  # noqa: E402  (the shared rules for the optional summary.tex; evaluation/ is on the path wherever `tree_route` is importable)
 from . import ALLOWED_AXIOMS, DOCUMENT_SCHEMA, NAMESPACE, VERIFICATION_SCHEMA
 from . import board as boards
 from . import lean_modules, mirror, shape
@@ -288,8 +289,10 @@ def policy_json_of_raw(raw: dict) -> Dict[str, Any]:
 
 def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, board: str = "pp",
            timeout: float = 7200.0, lake: Optional[Lake] = None, pricer=None, sto_tree: Optional[Path] = None,
-           mirror_fn=None, full_extras=None) -> Dict[str, Any]:
-    """Run every stage on the submitted bytes. Never raises for a bad submission. `lake`, `pricer`, `mirror_fn` and
+           mirror_fn=None, full_extras=None, summary: Optional[str] = None) -> Dict[str, Any]:
+    """Run every stage on the submitted bytes. Never raises for a bad submission. `summary` is the text of the optional summary.tex that goes with the
+    policy: held to the shared rules before any Lean runs, then carried in the record as data (the three keys the publisher compares with the file at the
+    head commit; it never changes the digest or the verdict). `lake`, `pricer`, `mirror_fn` and
     `full_extras` are test seams (`pricer(raw, board_rules, deltas)` defaults to the overlay, `mirror_fn` to the policy
     check's harness on `sto_tree`, `full_extras(raw)` to `tree_overlay.full_peak_extras`)."""
     workdir = Path(workdir).resolve()
@@ -312,6 +315,11 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         return out
 
     try:
+        if summary is not None:
+            data = summary.encode("utf-8", "surrogatepass")
+            if (why := summary_tex.problem(data)):
+                raise Stop("refused", "summary", why)
+            record.update(summarySource=summary, summarySha256=summary_tex.sha256(data), summaryBytes=len(data))
         try:
             source = source_bytes.decode("utf-8")
         except UnicodeDecodeError as error:
@@ -491,10 +499,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--timeout", type=float, default=7200.0)
     parser.add_argument("--sto-tree", type=Path, help="a built STO tree at the epoch's pins: the policy check of the bands")
     parser.add_argument("--verification-out", type=Path)
+    parser.add_argument("--summary", type=Path, help="the optional summary.tex that goes with --lean-policy: checked against the shared rules "
+                        "(evaluation/summary_tex.py) and carried in the verification, never compiled or run")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
+    summary_text = None
+    if args.summary is not None:
+        data, why = summary_tex.inspect_file(args.summary)
+        if why or data is None:                  # a refusal of the file, before any Lean: the same stage and words as the band route's
+            result = {"status": "refused", "phase": "summary", "detail": why or "summary.tex is missing"}
+            if args.out:
+                args.out.write_text(json.dumps({"status": "refused", "stage": "summary", "detail": result["detail"], "verified": False,
+                                                "refused": True, "claim": None}, indent=1) + "\n", encoding="utf-8")
+            print(json.dumps({"status": "refused", "stage": "summary", "detail": result["detail"]}))
+            return EXIT["refused"]
+        summary_text = data.decode("utf-8")      # bytes in, bytes out: no newline translation, so the hash is the file's
     result = verify(args.lean_policy.read_bytes(), forshor_tree=args.forshor_tree, workdir=args.workdir,
-                    board=args.board, timeout=args.timeout, sto_tree=args.sto_tree)
+                    board=args.board, timeout=args.timeout, sto_tree=args.sto_tree, summary=summary_text)
     summary = {"status": result["status"], "stage": result["phase"], "detail": result["detail"]}
     if args.verification_out and result["status"] == "success":
         args.verification_out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
