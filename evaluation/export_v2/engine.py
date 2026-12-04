@@ -20,8 +20,9 @@ def load() -> SimpleNamespace:
         from site_engine import frontier, full_frontier, fullalg, library, policy_view, precompute, seed_policies, seeded_board, submitted
         from sto_currency import SITE_MODEL_VERSION
         from tcost import planner, tables
+        from . import unit_points
         _loaded = SimpleNamespace(
             tcost=tcost, frontier=frontier, full_frontier=full_frontier, fullalg=fullalg, library=library, policy_view=policy_view,
             precompute=precompute, seed_policies=seed_policies, seeded_board=seeded_board, submitted=submitted,
-            planner=planner, tables=tables, SITE_MODEL_VERSION=SITE_MODEL_VERSION, engine_dir=ENGINE_DIR)
+            planner=planner, tables=unit_points.tables_view(tables), SITE_MODEL_VERSION=SITE_MODEL_VERSION, engine_dir=ENGINE_DIR)
     return _loaded
