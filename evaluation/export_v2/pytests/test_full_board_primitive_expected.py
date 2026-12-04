@@ -8,7 +8,8 @@ THE COMPOSITION UNDER TEST (`full_board_primitive.expected_with`):
   * each term is priced by `fallback_overlay.project` on that base: `R_scope * (rate(eps_B2) - tPerRotation_B2)`, the
     rate being the engine's KLMPP law (`fair.fb_site_t`, `fair.mf_site_t`) or the pinned table (direct); one measured
     ancilla while a channel method is in flight.
-The global method and a Step 4 method beside the hybrid are refused by name; adaptiveB3 is not built on full runs.
+A Step 4 method beside the hybrid is refused by name (the global method is priced, `full_leaf_overlay`); adaptiveB3
+is not built on full runs.
 
 WHAT IS REAL: the engine, the shipped template policy and the recorded compiled hybrid export B (`_hybrid_support`).
 NOT REAL: the one-panel mixture of methods is priced at the pricing layer (no Lean export declares all of them together).
@@ -93,10 +94,13 @@ def test_the_composition_is_b2s_not_the_plain_runs(tpl):
     assert all(a["T"] != pytest.approx(b["T"], rel=1e-9) for a, b in zip(plain["terms"], mine["terms"]))
 
 
-def test_the_global_method_beside_b2_is_refused_by_name(tpl):
+def test_the_global_method_beside_b2_is_priced(tpl):
+    """No longer refused: the global method prices the rotations B2 does not kick, on B2's projection
+    (`full_leaf_overlay.expected_with`; its own tests are `test_full_leaf_overlay.py`)."""
     P, _full = tpl
-    with pytest.raises(ValueError, match="R:primitive-global-synthesis"):
-        pricing.price_views(P, "t", "1e-2", ["full"], measured=True, full_primitive=B2, fallback={"global": "fallback"})
+    v = pricing.price_views(P, "t", "1e-2", ["full"], measured=True, full_primitive=B2,
+                            fallback={"global": "fallback"})["full"]["full"]
+    assert v["synthesis"]["design"]["global"] == "fallback" and v["expected"]["baseT"] == v["primitive"]["T"]
 
 
 def test_b2_on_the_hybrid_with_a_family_and_steps_1_2_5_is_one_composition(tpl):

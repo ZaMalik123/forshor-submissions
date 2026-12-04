@@ -64,6 +64,24 @@ not (`check_hybrid_pool`). Lean decides the combinations at build time (`Shor.Op
 `Submission/PolicyCheck.lean`). The gate's behaviour on every earlier source is pinned by
 `scripts/ci/source_gate_surface.py` (`PRE_COMPARATOR_DIGEST`, `PRE_E10_DIGEST`).
 
+The filter knows the PhaseProduct leaf (`def submittedPhaseLeaf : Shor.PhaseLeaf := ...`, its framework
+`import ForShor.ShorVerification.Framework.PhaseLeaf`, admitted with the full-run framework beside a leaf declaration
+only), in the same exact shape as the other selectors: one public `def` at column 0 directly in `namespace
+PolicySubmission` (or a tree's `TreePolicySubmission`), the value on the line, once, nothing continuing it. Its shipped
+values are `.rotations .m` (`.rossSelinger`, the default and identical to omission, `.fallback`, `.mixedFallback`,
+`.direct`), `.uniform`, and `.cma ⟨u, s, by decide, by decide, by decide⟩` optionally followed by `(some k)` and a method
+(`policy_source.check_leaf_selector`). Every other mention is refused with a message starting `submittedPhaseLeaf is not
+accepted as written: line N`, naming the cause; by name: a leaf on PhaseTripleProduct (`R:leaf-ptp`), a method without
+`(some k)` (`R:leaf-rest`), a leaf beside `submittedPrimitive := .catalyticB2` (`R:leaf-twice`), and a uniform or cma leaf
+beside an approximate-QFT driver, or any leaf beside a driver on the reference multiplication (`R:leaf-aqft`). A declared
+leaf (any form but the default) takes the readout route's build (`--qualify-readout`). `.uniform` prints catalyticB2's
+selector and is bound, priced and published exactly as `submittedPrimitive := .catalyticB2`. A `.rotations` or `.cma`
+leaf prints `submitted_phase_leaf`: hosted intake requires it to be the one the file declares (`check_leaf_binding`),
+records it as `localPhaseLeafQualification`, and every other binding rules on the export without it. The publisher
+re-derives the record, prices the leaf on every PhaseProduct panel at all four deltas (`panel.leaf`,
+`export_v2/pp_leaf_overlay.py`) and every full-run panel (`fullRun.leaf`), and archives it on the entry's `leaf` axis; a
+leaf version of tables already published by the same participant is a variant on both boards.
+
 Measured readout evidence carries the verifier pin and the readout rule's sha256. Evidence archived under the earlier
 pin (3a2b878, `892db5df…`) stays valid as stored evidence only (`export_v2/readout_pins.py`,
 `recorded-readout-evidence-v1`); every new verification names the current pin. The archived evidence is a

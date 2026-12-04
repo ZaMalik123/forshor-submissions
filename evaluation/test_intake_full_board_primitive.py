@@ -150,15 +150,17 @@ def _eng():
     return engine.load()
 
 
-# ---- what a full-board primitive is never priced with (Lean's aqftExclusive and primitiveGlobalSynthesis)
+# ---- what a full-board primitive is never priced with (Lean's aqftExclusive); a global synthesis method beside it is
+# priced (Lean's primitiveGlobalSynthesis, lifted at the source gate, the intake and the pricing together)
 
 def _full_run(**body):
     return {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", **body}}
 
 
-def test_b2_beside_a_driver_or_a_global_synthesis_method_is_refused_by_name(measured_doc):
-    # Fails if a compiled export naming catalyticB2 and a driver (on either multiplication) or a global synthesis
-    # method is admitted, or if a family or step method beside B2 (priced by the composition) is refused.
+def test_b2_beside_a_driver_is_refused_by_name_and_beside_a_global_method_admitted(measured_doc):
+    # Fails if a compiled export naming catalyticB2 and a driver (on either multiplication) is admitted, or if a global,
+    # family or step method beside B2 (priced by the composition, the global one on the rotations B2 does not kick) is
+    # refused.
     doc = {**copy.deepcopy(measured_doc), "submitted_primitive": dict(B2)}
     intake_v2.check_full_board_primitive_beside(doc)
     driver = {"schema": "forshor.aqft-driver/v1", "work": {"choice": "directCT", "t": 85}}
@@ -167,8 +169,7 @@ def test_b2_beside_a_driver_or_a_global_synthesis_method_is_refused_by_name(meas
             intake_v2.check_full_board_primitive_beside({**doc, **extra, "submitted_aqft_driver": driver})
         assert caught.value.reason == intake_v2.PRIMITIVE_AQFT_REFUSAL
     for method in ("fallback", "mixed_fallback", "direct"):
-        with pytest.raises(intake_v2.Refused, match="R:primitive-global-synthesis"):
-            intake_v2.check_full_board_primitive_beside({**doc, "submitted_full_run": _full_run(synthesis={"global": method})})
+        intake_v2.check_full_board_primitive_beside({**doc, "submitted_full_run": _full_run(synthesis={"global": method})})
     intake_v2.check_full_board_primitive_beside({**doc, "submitted_full_run": _full_run(synthesis={"global": "ross_selinger"})})
     intake_v2.check_full_board_primitive_beside(
         {**doc, "submitted_full_run": _full_run(qft={"data": {"rotation_backend": "fallback"}})})
@@ -177,15 +178,14 @@ def test_b2_beside_a_driver_or_a_global_synthesis_method_is_refused_by_name(meas
 
 
 def test_the_source_gate_refuses_the_same_pairs_by_name():
-    # Fails if the pre-build gate admits catalyticB2 beside a global synthesis method or beside a driver.
+    # Fails if the pre-build gate admits catalyticB2 beside a driver, or refuses it beside a global synthesis method.
     from scripts.ci import policy_source as ps
     head = ("import ForShor.ShorVerification.Framework.ToomCookTable\nimport ForShor.ShorVerification.Framework.Policy\n"
             "import ForShor.ShorVerification.Submission.Decide\nimport ForShor.ShorVerification.Framework.PrimitiveSynthesis\n")
     full = "import ForShor.ShorVerification.Framework.FullRunDesign\n"
     design = "def submittedFullRunDesign : Shor.FullRunDesign :=\n  { synthesis := some .fallback }\n"
     src = f"{head}{full}namespace PolicySubmission\n{MEASURED}{design}{B2_LINE}\nend PolicySubmission\n"
-    with pytest.raises(ValueError, match="global synthesis method"):
-        ps.validate(src)
+    ps.validate(src)
     ps.validate(src.replace(B2_LINE + "\n", ""))
     ps.validate(src.replace("synthesis := some .fallback", "dataRotations := some .fallback"))
     driver = "def submittedAqftDriver : Shor.AqftDriver := { work := .directCT 85 }\n"

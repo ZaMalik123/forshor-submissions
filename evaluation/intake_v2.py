@@ -47,6 +47,7 @@ from publish import RetryPublication, request_json  # noqa: E402  (v1 helpers, u
 from publish_v2 import ModelMismatch, ReservedHandle, policy_name, publish_v2_with_recovery  # noqa: E402
 from export_v2.attempt import AttemptBusy, exclusive_attempt  # noqa: E402
 from export_v2.point_rule import GENERAL as GENERAL_POINTS  # noqa: E402
+from export_v2 import phase_leaf  # noqa: E402  (the PhaseProduct leaf's one parser)
 import summary_tex  # noqa: E402  (the shared rules for the optional summary.tex)
 from policy_options import check_coherent_export, check_measured_full_run_export, check_no_full_run_export  # noqa: E402
 
@@ -368,10 +369,13 @@ def full_board_primitive_declared(source: str) -> Optional[str]:
     (`FULL_BOARD_PRIMITIVE_FORMS`) as its only mention of `submittedPrimitive`, directly inside
     `namespace PolicySubmission` (a tree's `TreePolicySubmission`), or None: omission, the explicit default (consumed first), or any other mention, which
     is left to `refuse_unqualified_primitive`'s three cause classes. `.adaptiveB3` in the same form is refused by name
-    (`FULL_BOARD_B3_REFUSAL`). Raises `Refused`.
+    (`FULL_BOARD_B3_REFUSAL`). The uniform PhaseProduct leaf (`submittedPhaseLeaf := .uniform`) is catalyticB2 and
+    prints its selector, so it is `"catalyticB2"` here too (`leaf_declared`). Raises `Refused`.
 
     The recogniser is the CI source gate's (`policy_source.declared_full_board_primitive`), the same one the verifier
     job reads to ask for the readout route's build."""
+    if (leaf_declared(source) or {}).get("form") == "uniform":
+        return "catalyticB2"
     sys.path.insert(0, str(HERE.parent))
     from scripts.ci.policy_source import declared_full_board_primitive
     declared = declared_full_board_primitive(source)
@@ -406,16 +410,114 @@ def without_primitive(document: Any) -> Any:
     return {k: v for k, v in document.items() if k != PRIMITIVE_KEY}
 
 
-#: The pairs a full-board primitive is not priced with, refused by ForShor's names (Lean's `Shor.OptIn.aqftExclusive`,
-#: `Shor.OptIn.catalyticStepPrimitive` and `Shor.OptIn.primitiveGlobalSynthesis`), on the verifier route and again at
-#: publication.
+#: The PhaseProduct leaf (`export_v2.phase_leaf`). Its compiled key is printed by the readout route's build only (`--readout
+#: submitted`), as the full-board primitive's is; every other route refuses a declared leaf by name.
+LEAF_KEY = phase_leaf.LEAF_KEY
+LEAF_SOURCE_REFUSAL = "submittedPhaseLeaf is not accepted on this route"
+LEAF_NEEDS_SUBMITTED_READOUT = ("a PhaseProduct leaf is compiled with `--balanced --readout submitted`, the readout route's "
+                                "build, and this check was run without the readout")
+LEAF_EXPORT_REFUSAL = "a compiled PhaseProduct leaf is not admitted by this route"
+LEAF_BINDING_MISMATCH = "the compiled PhaseProduct leaf does not match the submitted Lean file"
+LEAF_PUBLICATION_REFUSAL = "this PhaseProduct leaf result is not published"
+
+
+def leaf_declared(source: str) -> Optional[Dict[str, Any]]:
+    """The PhaseProduct leaf the submitted source declares, by the CI source gate's own recogniser
+    (`policy_source.check_leaf_selector`): None (omitted, or the explicit default `.rotations .rossSelinger`), or its
+    declaration. Raises `Refused` with the gate's message otherwise."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import check_leaf_selector, strip_lean_comments
+    try:
+        return check_leaf_selector(strip_lean_comments(source))
+    except ValueError as error:
+        raise Refused("format", str(error)) from error
+
+
+def _leaf_of_declaration(declared: Optional[Dict[str, Any]]) -> Optional[phase_leaf.Leaf]:
+    if declared is None:
+        return None
+    if declared["form"] == "rotations":
+        return phase_leaf.Leaf("rotations", method=declared["method"])
+    if declared["form"] == "uniform":
+        return phase_leaf.Leaf("uniform")
+    return phase_leaf.Leaf("cma", max_error=f"{declared['units']}e-{declared['scale']}",
+                           max_leaf_bits=declared["maxLeafBits"], rest=declared["rest"])
+
+
+def compiled_leaf(document: Any) -> Optional[phase_leaf.Leaf]:
+    """`phase_leaf.parse_leaf`, its refusals as `Refused`."""
+    try:
+        return phase_leaf.parse_leaf(document)
+    except phase_leaf.LeafRefused as error:
+        raise Refused("format", str(error)) from error
+
+
+def check_leaf_binding(document: Any, declared: Optional[Dict[str, Any]]) -> Optional[phase_leaf.Leaf]:
+    """A compiled PhaseProduct leaf is the one the submitted source declares: the export carries `LEAF_KEY` exactly when
+    the file declares a printing leaf (`.rotations m` with m not Ross-Selinger, or `.cma`), and then the same form,
+    method, ceiling (as a number), cutoff and rest. The uniform leaf prints the legacy primitive selector, bound by
+    `check_full_board_primitive_binding`. Returns the bound printed leaf, or None. Raises `Refused`."""
+    leaf = compiled_leaf(document)
+    want = _leaf_of_declaration(declared)
+    printed = leaf if leaf is not None and leaf.printed else None
+    if want is None or not want.printed:
+        if printed is not None:
+            raise Refused("format", f"{LEAF_BINDING_MISMATCH}: the export names a {printed.form} leaf the file does not "
+                                    "declare")
+        return None
+    if printed is None:
+        raise Refused("format", f"{LEAF_BINDING_MISMATCH}: the file declares a {want.form} leaf and the export names none")
+    if printed.declared() != want.declared() or printed.form != want.form:
+        raise Refused("format", f"{LEAF_BINDING_MISMATCH}: the file declares {want.declared()} and the export names "
+                                f"{printed.declared()}")
+    return printed
+
+
+def check_leaf_beside(document: Any) -> None:
+    """A compiled export naming a printed PhaseProduct leaf names nothing it is not priced with: a multiplier topology, a
+    qualified profile or, beside the HRS-PP-hybrid, any `step4` field (`R:leaf-design`), an approximate-QFT driver on
+    the reference multiplication beside any leaf, or beside a cma leaf on either multiplication (`R:leaf-aqft`).
+    Raises `Refused`."""
+    leaf = compiled_leaf(document)
+    if leaf is None or not leaf.printed:
+        return
+    selection = document.get(FULL_RUN_KEY)
+    if isinstance(selection, dict):
+        body = selection.get("design")
+        profile = selection.get("profile")
+        modmul = body.get("modmul", "reference") if isinstance(body, dict) else "reference"
+        if (profile is not None and profile != "reference") or modmul != "reference":
+            raise Refused("format", f"R:leaf-design: a {leaf.form} PhaseProduct leaf is priced on the reference multiplier "
+                                    f"topology, and the full-run selection names {profile or modmul!r} (Lean's "
+                                    "leafAttestable)")
+        steps = body.get("phase_product") if isinstance(body, dict) else None
+        if COMPARATOR_KEY in document and isinstance(steps, dict) and "step4" in steps:
+            raise Refused("format", f"R:leaf-design: a {leaf.form} PhaseProduct leaf beside the HRS-PP-hybrid covers the "
+                                    "hybrid's own Step 4 products, and the full-run selection names `step4`, the scratch "
+                                    "comparator's product, which the hybrid removes (Lean's leafHybridStep4Field); "
+                                    "remove `step4` from submittedFullRunDesign")
+    if AQFT_KEY not in document:
+        return
+    if leaf.form == "cma" or document.get(COMPARATOR_KEY) != COMPARATOR_LABEL:
+        raise Refused("format", f"R:leaf-aqft: a {leaf.form} PhaseProduct leaf is not priced beside an approximate-QFT "
+                                "driver" + ("" if leaf.form == "cma" else " on the reference multiplication"))
+
+
+def leaf_qualification(document: Any) -> Optional[Dict[str, Any]]:
+    """The receipt's `localPhaseLeafQualification` for a compiled document's printed leaf, or None: the compiled
+    selection and the rules that price it on the two boards. Re-derived at publication and compared."""
+    leaf = compiled_leaf(document)
+    if leaf is None or not leaf.printed:
+        return None
+    from export_v2 import pp_leaf_overlay
+    return {"leaf": leaf.selection(), "form": leaf.form, "paramsSha256": leaf.params_sha256(),
+            "pricingRule": pp_leaf_overlay.RULE, "ruleSha256": pp_leaf_overlay.rule_fingerprint(), "publishable": True}
+
+
+#: The pair a full-board primitive is not priced with, refused by ForShor's name (Lean's `Shor.OptIn.aqftExclusive`), on
+#: the verifier route and again at publication.
 PRIMITIVE_AQFT_REFUSAL = ("R:exclusive: submittedAqftDriver and submittedPrimitive are both set, and that pair is not "
                           "qualified (Shor.OptIn.aqftExclusive): remove one of them")
-PRIMITIVE_GLOBAL_SYNTHESIS_REFUSAL = (
-    "R:primitive-global-synthesis: submittedPrimitive is refused together with a global synthesis method "
-    "(Shor.OptIn.primitiveGlobalSynthesis): the primitive re-synthesises every phase-product leaf rotation of the run, and "
-    "the global `synthesis` field names every other rotation, so the two are not priced together; name the QFT families "
-    "and phase-product steps instead")
 PRIMITIVE_CATALYTIC_STEP_REFUSAL = (
     "R:catalytic-step-primitive: submittedPrimitive is refused together with a catalytic phase-product step "
     "(Shor.OptIn.catalyticStepPrimitive): the primitive re-synthesises the phase-product leaf rotations that the catalytic "
@@ -424,7 +526,8 @@ PRIMITIVE_CATALYTIC_STEP_REFUSAL = (
 
 def check_full_board_primitive_beside(document: Any) -> None:
     """A compiled export naming a full-board primitive names nothing it is not priced with: no approximate-QFT driver on
-    either multiplication, no catalytic phase-product step and no global synthesis method. Raises `Refused`."""
+    either multiplication and no catalytic phase-product step. A global synthesis method beside it is priced on the
+    rotations it does not kick (`full_leaf_overlay.expected_with`). Raises `Refused`."""
     if not isinstance(document, dict) or PRIMITIVE_KEY not in document:
         return
     if AQFT_KEY in document:
@@ -435,11 +538,6 @@ def check_full_board_primitive_beside(document: Any) -> None:
         steps = body.get("phase_product") if isinstance(body, dict) else None
         if isinstance(steps, dict) and any(isinstance(v, dict) and v.get("backend") == "catalytic" for v in steps.values()):
             raise Refused("format", PRIMITIVE_CATALYTIC_STEP_REFUSAL)
-        from export_v2 import fallback_overlay
-        methods = fallback_rotations(without_primitive(document),
-                                     hybrid=document.get(COMPARATOR_KEY) == COMPARATOR_LABEL)[1]
-        if methods.get(fallback_overlay.GLOBAL, fallback_overlay.DEFAULT) != fallback_overlay.DEFAULT:
-            raise Refused("format", PRIMITIVE_GLOBAL_SYNTHESIS_REFUSAL)
 
 
 def bind_full_board_primitive(printed: Dict[str, Any], lean_source: str) -> Dict[str, Any]:
@@ -914,6 +1012,36 @@ def check_hybrid_pool(policy, bound, printed: Dict[str, Any], provider=None) -> 
         raise Refused("forshor", f"{HYBRID_POOL_REFUSAL}: {error}") from error
 
 
+#: The leading sentence of a leaf whose price the boards refuse, at verification.
+LEAF_PRICE_REFUSAL = "this PhaseProduct leaf is not priced"
+
+
+def check_leaf_prices(policy, printed: Dict[str, Any], comparator=None, provider=None) -> None:
+    """Price a printed rotations or cma leaf at `mapping.DESIGN_DELTA` on the PhaseProduct and the full board, with the
+    design, the synthesis methods and the hybrid the publisher will price beside it (`pricing.price_views`, a dry run:
+    nothing is published or archived), so a leaf the boards refuse -- a grid edge, a budget, no catalytic shape, no site
+    -- is refused at verification by its own class, never at publication. Raises `Refused`."""
+    leaf = compiled_leaf(printed)
+    if leaf is None or not leaf.printed:
+        return
+    from export_v2 import full_leaf_overlay, full_run_design, mapping, pricing
+    from export_v2.fallback_overlay import split_rotations
+    selection = printed.get(FULL_RUN_KEY)
+    try:
+        rotations = full_leaf_overlay.leaf_scopes(selection, hybrid=comparator is not None)
+        design = None
+        if comparator is None and selection is not None:
+            stripped = split_rotations(selection)[0]
+            design = full_run_design.design_of(stripped) if stripped is not None else None
+        pricing.price_views(policy if provider is None else provider, "verification", mapping.DESIGN_DELTA, ["pp", "full"],
+                            measured=printed.get("submitted_readout") == "semiclassical",
+                            **({"design": design} if design is not None else {}),
+                            **({"hybrid": comparator} if comparator is not None else {}),
+                            **({"fallback": rotations} if rotations else {}), leaf=leaf)
+    except ValueError as error:
+        raise Refused("format", f"{LEAF_PRICE_REFUSAL}: {error}") from error
+
+
 def check_legacy_full_run_source(source: str) -> bool:
     """The CI source gate's full-run rule, applied to the submitted source: True when it declares an admitted
     reference-topology design (only ever beside the semiclassical readout declaration), False when it declares none
@@ -1312,7 +1440,7 @@ def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_reado
     if qualify_readout:
         # The measured route is the one route a full-run design publishes on: the verifier emits one only here. The
         # hybrid's keys are bound by `bind_comparator`, so the ordinary gate rules on the rest of the document.
-        readout_route_gate(without_primitive(document))
+        readout_route_gate(phase_leaf.without_leaf(without_primitive(document)))
     elif qualify_primitive:
         require_legacy_export(check_no_full_run_export, document)
     return document
@@ -1356,6 +1484,11 @@ def gate_readout_selections(lean_text: str, doc: Dict[str, Any]) -> None:
     hybrid = comparator_declared(lean_text)
     check_comparator_binding(doc, hybrid)
     check_aqft_binding(doc, aqft_declared(lean_text))
+    # The PhaseProduct leaf: bound to the source and to what it is priced beside, then set aside for every other gate.
+    leaf = check_leaf_binding(doc, leaf_declared(lean_text))
+    if leaf is not None:
+        check_leaf_beside(doc)
+        doc = phase_leaf.without_leaf(doc)
     full_primitive = full_board_primitive_declared(lean_text)
     if full_primitive:
         check_full_board_primitive_binding(doc, full_primitive)
@@ -1409,6 +1542,11 @@ def policy_from_lean(eng, lean_text: str, forshor_tree: Optional[Path], workdir:
     # On the readout route (the full board's), `.catalyticB2` in its shipped form is admitted and priced on the
     # full board; `.adaptiveB3` there is refused by name; everything else keeps the standing refusal.
     full_primitive = qualify_readout and not qualify_primitive and full_board_primitive_declared(lean_text)
+    # A declared PhaseProduct leaf (any form but the default) is compiled by the readout route's build only, and is not a
+    # PhaseTripleProduct option (the source gate says so too, by name).
+    leaf = leaf_declared(lean_text)
+    if leaf is not None and (not qualify_readout or qualify_primitive):
+        raise Refused("format", f"{LEAF_SOURCE_REFUSAL}: {LEAF_NEEDS_SUBMITTED_READOUT}")
     aqft = aqft_declared(lean_text)
     if aqft and not qualify_readout:
         raise Refused("format", f"submittedAqftDriver is not accepted as written: {AQFT_NEEDS_SUBMITTED_READOUT}")
@@ -1430,6 +1568,8 @@ def policy_from_lean(eng, lean_text: str, forshor_tree: Optional[Path], workdir:
     else:
         check_comparator_binding(doc, hybrid)
         check_aqft_binding(doc, aqft)
+        if isinstance(doc, dict) and LEAF_KEY in doc:
+            raise Refused("format", LEAF_EXPORT_REFUSAL)
         if PRIMITIVE_KEY in doc and not qualify_primitive:
             raise Refused("format", PRIMITIVE_EXPORT_REFUSAL)
         # The route picks the checker, as it already does for readout. A primitive export carries the selector the
@@ -1543,6 +1683,10 @@ def bind_readout_route(P, printed: Dict[str, Any], lean_source: str, model: Dict
     from export_v2.readout_overlay import MEASURED_SCHEMA, VERIFIER_PIN, bind_compiled_readout
     refuse_awaiting_proofs(provider, printed)
     gated = printed if provider is None else provider.export_view(printed)
+    # A printed PhaseProduct leaf is bound on its own (`gate_readout_selections`, `qualification_record`); the readout,
+    # coherent and comparator bindings rule on the export without its key, here and at publication.
+    compiled_leaf(gated)
+    gated = phase_leaf.without_leaf(gated)
     readout = None
     selected = gated.get("submitted_readout")
     if selected == "semiclassical" and gated.get("schema") == MEASURED_SCHEMA:
@@ -1571,6 +1715,8 @@ def bind_readout_route(P, printed: Dict[str, Any], lean_source: str, model: Dict
         extra = {} if provider is None else {"provider": provider}
         comparator = bind_comparator(P, fallback_rotations(without_primitive(gated), hybrid=True)[0], lean_source, **extra)
         check_hybrid_pool(P, comparator, gated, **extra)
+    # A printed leaf is priced here, on both boards at 1e-2, so the boards' refusals are the verifier's.
+    check_leaf_prices(P, printed if provider is None else provider.export_view(printed), comparator, provider)
     return selected, readout, full_primitive, comparator
 
 
@@ -1594,6 +1740,11 @@ def qualification_record(P, printed: Dict[str, Any], selected: str, readout, ful
         out["localFallbackQualification"] = {"sites": rotations, "pricingRule": fallback_overlay.RULE,
                                              "ruleSha256": fallback_overlay.rule_fingerprint(), "publishable": True,
                                              "tKind": "expected"}
+    if (leaf := leaf_qualification(printed)) is not None:
+        # The PhaseProduct leaf as compiled: priced on the PhaseProduct board (`export_v2.pp_leaf_overlay`) and the full
+        # board (`export_v2.full_leaf_overlay`), re-derived and compared by `publish_verification`.
+        out["localPhaseLeafQualification"] = leaf
+        printed = phase_leaf.without_leaf(printed)
     if (aqft := compiled_aqft(printed)) is not None:
         # The driver as compiled, checked by name; priced by `export_v2.aqft_overlay` (reference) or folded into the
         # hybrid's cuts (hybrid). Published with `archive.aqft` once `publish_verification` re-derives this record
@@ -1705,6 +1856,7 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
         # A coherent hybrid's record attests the reference `ir` and the bands, as for any coherent document; the hybrid's
         # own keys are bound by `bind_comparator` above, so the record's export gate rules on the document without them.
         bare = without_primitive(printed) if full_primitive is not None else printed
+        bare = phase_leaf.without_leaf(bare)
         recorded = without_comparator(bare) if comparator is not None else bare
         forshor = forshor_record(eng, P, without_full_run(recorded) if coherent_full_run(recorded) else recorded,
                                  READOUT_PIN if qualify_readout else model["forshor"]["pin"])
@@ -1864,6 +2016,9 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
     # A full-board primitive qualified on the readout route (`localFullBoardPrimitiveQualification`) is published on
     # the full board as `fullRun.primitive`: catalyticB2; adaptiveB3 is refused by name (
     # `FULL_BOARD_B3_REFUSAL`, `R:exclusive`). Any other primitive-bearing document keeps the standing refusal.
+    # A document naming both the catalyticB2 selector and a PhaseProduct leaf, or a malformed leaf, is refused by name
+    # before anything else reads it.
+    compiled_leaf(printed)
     full_primitive = pp_preparation = None
     if isinstance(printed, dict) and PRIMITIVE_KEY in printed:
         qualification = v.get("localFullBoardPrimitiveQualification")
@@ -1892,6 +2047,25 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
             except ValueError as error:
                 raise Refused("forshor", str(error)) from error
         printed = without_primitive(printed)
+    # A PhaseProduct leaf qualified on the readout route (`localPhaseLeafQualification`) is published on every
+    # PhaseProduct and full panel (`panel.leaf`, `fullRun.leaf`) with `archive.leaf`. The receipt's record is never the
+    # proof: it must equal the record re-derived here from the compiled export, and the export's leaf must be the one the
+    # source declares. Every gate below rules on the export without its key.
+    leaf = None
+    declares_leaf = isinstance(v.get("leanSource"), str) and getattr(
+        _leaf_of_declaration(leaf_declared(v["leanSource"])), "printed", False)
+    if "localPhaseLeafQualification" in v or (isinstance(printed, dict) and LEAF_KEY in printed) or declares_leaf:
+        if not ((isinstance(printed, dict) and LEAF_KEY in printed) or declares_leaf) \
+                or not isinstance(v.get("leanSource"), str):
+            raise Refused("format", f"{LEAF_PUBLICATION_REFUSAL}: the receipt carries a leaf qualification for an export "
+                                    "that names no leaf, or no submitted Lean source")
+        bound = check_leaf_binding(printed, leaf_declared(v["leanSource"]))
+        check_leaf_beside(printed)
+        if v.get("localPhaseLeafQualification") != leaf_qualification(printed):
+            raise Refused("format", f"{LEAF_PUBLICATION_REFUSAL}: the receipt's localPhaseLeafQualification is not the "
+                                    "record re-derived from the compiled export")
+        leaf = bound.canonical().selection()                 # the archive's leaf axis names the ceiling in lowest terms
+        printed = phase_leaf.without_leaf(printed)
     # A synthesis-method selection (fallback, mixed fallback, direct) is published, as an expected T (`request` splits it
     # off and prices it at DESIGN_DELTA as `fullRun.expected`). What the split cannot name is refused here, by name, before
     # anything is priced. Its resolved per-site methods are this result's synthesis axis in the archive.
@@ -2032,6 +2206,8 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
     compiled = printed                                          # what the pricer binds: the full-board primitive included
     if full_primitive is not None:
         printed = without_primitive(printed)
+    if leaf is not None:                                        # and the PhaseProduct leaf, which the request binds again
+        printed = phase_leaf.without_leaf(printed)
     if measured:
         require_readout_epoch(model)                            # before the binding, for the same reason as in verify
     readout = (bind_measured_readout(v, P, printed, stored=not qualified_in_run, provider=provider)
@@ -2143,7 +2319,8 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
                                      evaluation_key=evaluation_key, base_generation="", forshor=forshor, primitive_from=primitive_from, log=log,
                                      # Only a coherent exponent design passes a selection, so every other call is unchanged
                                      **({"full_run": selection} if coherent_design else {}),
-                                     **({"compiled": printed} if aqft is not None else {}),
+                                     **({"compiled": compiled if leaf is not None else printed}
+                                        if aqft is not None or leaf is not None else {}),
                                      **({"sliced": sliced} if sliced is not None else {}))
 
     priced_by = price
@@ -2199,6 +2376,17 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
         price_with = price
         template = price_with()
         price = lambda: template                                # noqa: E731
+        planned: Dict[str, Any] = {}
+
+        def check_variant(variant: Dict[str, Any]) -> None:
+            # The planned variant is priced BEFORE the entry is written (`archive_policy.write_policy`'s `check`): a
+            # full-only variant the pricing refuses leaves no archive entry behind.
+            priced_variant = price_with(variant["primitiveFrom"]) if variant.get("primitiveFrom") else template
+            if variant.get("boards") is not None and sorted(variant["boards"]) != sorted(priced_variant["submission"]["boards"]):
+                raise Incomplete("publisher", f"the archive entry occupies the boards {sorted(variant['boards'])} but the "
+                                              f"request prices {sorted(priced_variant['submission']['boards'])}")
+            planned["template"] = priced_variant
+
         archived = archive_write(v, readout="semiclassical" if measured else "coherent",
                                  primitive="catalyticB2" if pp_preparation is not None else None, design=design,
                                  **({"comparator": comparator} if comparator is not None else {}),
@@ -2206,12 +2394,15 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
                                  **({"full_primitive": primitive_overlay_name(full_primitive)} if full_primitive is not None else {}),
                                  **({"aqft": aqft} if aqft is not None else {}),
                                  **({"adder": "sliced"} if sliced is not None else {}),
-                                 **({"route": "tree"} if provider is not None else {}))
+                                 **({"route": "tree"} if provider is not None else {}),
+                                 **({"leaf": leaf} if leaf is not None else {}), check=check_variant)
         # The archive entry says which boards this submission occupies: your own earlier copy priced the other way keeps
         # the boards both results price alike, so this one is a variant of it and enters the full board alone. The
         # request is priced again with that earlier entry named (`primitiveFrom`) so it carries the same boards; only a
         # variant pays for the second pricing, and an ordinary submission keeps the request built above, byte for byte.
-        if archived.get("primitiveFrom"):
+        if "template" in planned:
+            template = planned["template"]
+        elif archived.get("primitiveFrom"):                     # a writer that planned without calling `check`
             template = price_with(archived["primitiveFrom"])
         if archived.get("boards") is not None and sorted(archived["boards"]) != sorted(template["submission"]["boards"]):
             raise Incomplete("publisher", f"the archive entry occupies the boards {sorted(archived['boards'])} but the request prices {sorted(template['submission']['boards'])}")
@@ -2385,7 +2576,7 @@ def _run_args(a, ap, verification_path):
     archive_write = None
     if a.archive and a.publish_from is not None:
         def archive_write(v, *, readout="coherent", primitive=None, design=None, comparator=None, synthesis=None,
-                          full_primitive=None, aqft=None, route=None, adder=None):
+                          full_primitive=None, aqft=None, route=None, adder=None, leaf=None, check=None):
             # The result kind is the CALLER's: `publish_verification` is the only thing that has checked the compiled
             # document, so it says which result is being archived and this closure only carries it through. The
             # defaults are `archive_policy`'s own (`KIND_DEFAULT`), so a caller that names no axis still writes the
@@ -2406,7 +2597,9 @@ def _run_args(a, ap, verification_path):
                                       **({"full_primitive": full_primitive} if full_primitive is not None else {}),
                                       **({"aqft": aqft} if aqft is not None else {}),
                                       **({"adder": adder} if adder is not None else {}),
-                                      **({"route": route} if route is not None else {}))
+                                      **({"route": route} if route is not None else {}),
+                                      **({"leaf": leaf} if leaf is not None else {}),
+                                      **({"check": check} if check is not None else {}))
     try:
         if a.publish_from is not None:
             # The trusted workflow supplies the origin; the receipt never does. `trusted_origin` reads GH_TOKEN only

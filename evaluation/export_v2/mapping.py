@@ -2,6 +2,7 @@
 views, and `pytests/test_mapping.py` checks this module reproduces them exactly against a committed golden document."""
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 
 Raw = Dict[str, Any]
@@ -133,8 +134,9 @@ def _aqft_block(result: Raw) -> Raw:
 
 #: The blocks a full-run panel carries when its ranked price is not the engine's own: a measured readout, a QFT design,
 #: both, the HRS-PP-hybrid, the approximate-QFT driver, catalyticB2, the synthesis methods (and the catalytic steps,
-#: which ride on the readout and design blocks). Each re-prices the whole run, and its qubit count with it.
-DESIGN_BLOCKS = ("readout", "qft", "readoutQft", "hybrid", "aqft", "primitive", "expected", "synthesis")
+#: which ride on the readout and design blocks) and the PhaseProduct leaf. Each re-prices the whole run, and its qubit
+#: count with it.
+DESIGN_BLOCKS = ("readout", "qft", "readoutQft", "hybrid", "aqft", "primitive", "expected", "synthesis", "leaf")
 
 
 def reference_circuit_priced(full: Raw) -> bool:
@@ -201,6 +203,9 @@ def full_run_of(view: Raw, lean_peak: Any = False) -> Raw:
         # forshor_aqft's driver on the reference multiplication (`aqft_overlay.panel_block`), present only when
         # `price_views` was given `aqft`; beside the `readout` block it starts from, and the ranked price (`ranked_price_of`).
         **({"aqft": _aqft_block(f["aqft"])} if "aqft" in f else {}),
+        # The declared PhaseProduct leaf on the full board (`full_leaf_overlay.project`), present only when
+        # `price_views` was given a leaf; the ranked price when present (`ranked_price_of`).
+        **({"leaf": f["leaf"]} if "leaf" in f else {}),
         "toffoli": f["toffoli"], "clifford": f["clifford"], "cnot": f["cnot"],
         "qubits": f["qubits_peak"], "qubitsLayout": f["qubits_layout"], "peakExtra": f["peak_extra"],
         "qubitsLabel": peak_label(lean_peak), "qubitsRule": peak_rule(lean_peak),
@@ -256,7 +261,7 @@ def panel_of(view: Raw, *, epoch: str, row_id: str, board: str, delta: str, veri
     `lean_peak`: Lean's kernel has evaluated this policy's qubit peak (per row; False until a manifest says so); only the qubit label and
     rule depend on it: the full run's (PhaseProduct) and, on the PhaseTripleProduct board, the panel's own."""
     qubits_label, qubits_rule = view["qubits_label"], view["qubits_rule"]
-    if lean_peak and "primitive" in view:
+    if lean_peak and ("primitive" in view or "leaf" in view):
         raise ValueError("a panel's Q is labelled as Lean-evaluated only for the plain circuit its proof states, and this panel "
                          "prices a standalone primitive: the primitive's own Q is the ranked one")
     if "slicedAdd" in view:
@@ -318,6 +323,9 @@ def panel_of(view: Raw, *, epoch: str, row_id: str, board: str, delta: str, veri
         # null. It carries `tKind` / `rankedTKind` and exactly one of `tDeterministic` / `tExpectedAdaptive`: B3's price
         # is an unconditional EXPECTATION and nothing may read it as a worst case (see `standalone_price_of`).
         **({"primitive": view["primitive"]} if "primitive" in view else {}),
+        # The declared PhaseProduct leaf's price (`pp_leaf_overlay.project`), verbatim, beside the panel's own default
+        # price: present only when `price_views` was given a leaf, so every other panel is byte-identical.
+        **({"leaf": view["leaf"]} if "leaf" in view else {}),
         # The bit-sliced adder option's evidence for the single-product numbers above (`sliced_add_overlay.adjust_view`):
         # present only when `price_views` was given the declaration, absent on every panel ever published.
         **({"slicedAdd": view["slicedAdd"]} if "slicedAdd" in view else {}),
@@ -376,8 +384,16 @@ def ranked_price_of(full: Raw) -> Raw:
     ranked before everything: it starts from the deterministic price the rest of this function would rank and adds its
     terms, and it replaces T and qubits outright. It is checked against that base here (the site re-derives every
     term from its law and the panel's census), and `row_of` marks the row's T `tKind: "expected"` exactly when it is
-    ranked."""
+    ranked.
+
+    A PHASEPRODUCT LEAF (`fullRun.leaf`, `full_leaf_overlay`) is ranked before all of these: it prices the leaf at every
+    PhaseProduct leaf site on top of the blocks beside it, with the pool divided once, so its `rankedT` replaces T, and
+    its `qubits` the price's Q when it offers one (otherwise the Q is the deterministic price it starts from). It is
+    never beside a full-board primitive (the uniform leaf is that primitive), and beside an expected price its own T is
+    expected."""
     check_sliced_blocks(full)
+    if "leaf" in full:
+        return _leaf_price_of(full["leaf"], {k: v for k, v in full.items() if k != "leaf"}, full)
     if "aqft" in full and ("primitive" in full or "expected" in full):
         raise ValueError("an aqft driver price is never on one panel with a full-board primitive or an expected price (a "
                          "synthesis method): no route of this pipeline composes them")
@@ -452,6 +468,115 @@ def _deterministic_price_of(full: Raw, *, ranked: bool = False) -> Raw:
     return full
 
 
+#: The kinds of number a priced leaf's T is.
+LEAF_T_KINDS = ("deterministic", "expected")
+
+
+#: The keys a priced leaf block may carry (the results contract's `leafPriceSchema`, a closed object).
+LEAF_BLOCK_KEYS = {"schema", "form", "method", "rule", "rankedT", "tKind", "params", "ledger", "sites", "qubits"}
+
+
+def check_leaf_block(block: Raw, board: str) -> Raw:
+    """A priced leaf block (`phase_leaf.PRICE_SCHEMA`) in the results contract's shape: a rotations or cma leaf (a method
+    on rotations only), its T's kind, a positive rankedT, an optional integer Q, its params and ledger, and `sites` on
+    the full board only."""
+    from .phase_leaf import PRICE_SCHEMA, PRINTED_FORMS, PRINTED_METHODS
+    if not isinstance(block, dict) or block.get("schema") != PRICE_SCHEMA or block.get("form") not in PRINTED_FORMS \
+            or not set(block) <= LEAF_BLOCK_KEYS:
+        raise ValueError(f"a priced PhaseProduct leaf is a {PRICE_SCHEMA} block of a rotations or cma leaf, with only "
+                         f"the keys {sorted(LEAF_BLOCK_KEYS)}")
+    if ("method" in block) != (block["form"] == "rotations") or block.get("method", PRINTED_METHODS[0]) not in PRINTED_METHODS:
+        raise ValueError("a rotations leaf names its method, a cma leaf names none (its rest is a parameter)")
+    if block.get("tKind") not in LEAF_T_KINDS:
+        raise ValueError("a priced PhaseProduct leaf names its T's kind (deterministic or expected)")
+    if block["form"] == "rotations" and block["tKind"] != "expected":
+        raise ValueError(f"a {block['method']} leaf prices an expected T and is never published as a deterministic one")
+    if ("sites" in block) != (board == "full"):
+        raise ValueError("a leaf price splits its sites by class on the full board, and only there")
+    ranked, qubits = block.get("rankedT"), block.get("qubits", 1)
+    if isinstance(ranked, bool) or not isinstance(ranked, (int, float)) or not ranked > 0 \
+            or type(qubits) is not int or qubits < 1 or not isinstance(block.get("params"), dict) \
+            or not isinstance(block.get("ledger"), dict):
+        raise ValueError("a priced PhaseProduct leaf carries a positive rankedT, an integer qubits when it has one, and "
+                         "its params and ledger")
+    if block["form"] == "cma":
+        p = block["params"]
+        if not isinstance(p.get("maxError"), str) or MAX_ERROR.fullmatch(p["maxError"]) is None \
+                or not int(MAX_ERROR.fullmatch(p["maxError"]).group(1)) > 0:
+            raise ValueError("a CMA leaf's max_error is a positive ceiling '<units>e-<scale>'")
+        if "rest" in p and "maxLeafBits" not in p:
+            raise ValueError("a CMA leaf's rest method is for leaves wider than its max_leaf_bits, so it needs one")
+        terms = p.get("terms")
+        if terms is not None and not (isinstance(terms, list) and terms):
+            raise ValueError("a CMA leaf's method terms are a non-empty list, or absent")
+        if board != "full" and terms is not None:
+            raise ValueError("a PhaseProduct leaf price carries no method terms: a synthesis method is the full run's")
+        kind = leaf_declared_kind(leaf_declaration_of(block))
+        want = "expected" if kind == "expected" or terms else "deterministic"
+        if block["tKind"] != want:
+            raise ValueError(f"a CMA leaf's price is its declaration's kind of T ({kind}), or expected on the full board "
+                             f"when it carries a synthesis method's terms (here {want})")
+    return block
+
+
+#: A compiled ceiling.
+MAX_ERROR = re.compile(r"([0-9]+)e-([0-9]+)")
+
+
+def leaf_declared_kind(label: Raw) -> str:
+    """A leaf declaration's own kind of T (`phase_leaf.Leaf.declared_kind`), read off its label: a rotations leaf, or a
+    cma leaf keeping its wide leaves as rotations by a method, is expected."""
+    return "expected" if label["form"] == "rotations" or ("maxLeafBits" in label and "rest" in label) else "deterministic"
+
+
+def check_leaf_pairing(blocks: List[Raw]) -> Optional[Raw]:
+    """The leaf blocks of one submission's PhaseProduct and full panels: on every one or on none, all priced from one
+    declaration (in canonical form), each stating its declaration's kind of T except a full block made expected by a
+    synthesis method's terms. Returns the declaration, or None for no leaf. Raises `ValueError`."""
+    present = [b for b in blocks if b is not None]
+    if not present:
+        return None
+    if len(present) != len(blocks):
+        raise ValueError("a PhaseProduct leaf is priced on every PhaseProduct and full panel of a submission or on none")
+    label = leaf_declaration_of(present[0])
+    if any(leaf_declaration_of(b) != label for b in present):
+        raise ValueError("the panels' PhaseProduct leaf prices were priced from different leaf declarations")
+    kind = leaf_declared_kind(label)
+    if not all(b.get("tKind") == kind or ((b.get("params") or {}).get("terms") and b.get("tKind") == "expected")
+               for b in present):
+        raise ValueError(f"every leaf price of a submission states its declaration's kind of T ({kind}) on both boards, "
+                         "unless a full block carries a synthesis method's terms")
+    return label
+
+
+def leaf_declaration_of(block: Raw) -> Raw:
+    """The declaration a leaf block was priced from, as the results contract reads it (`leafDeclarationOf`): the form
+    and method, or for a cma leaf its maxError, maxLeafBits and rest. The same on every panel of one submission."""
+    from .phase_leaf import canonical_ceiling
+    if block["form"] == "rotations":
+        return {"form": "rotations", "method": block["method"]}
+    p = block["params"]
+    return {"form": "cma", "maxError": canonical_ceiling(p["maxError"]), **({"maxLeafBits": p["maxLeafBits"]} if "maxLeafBits" in p else {}),
+            **({"rest": p["rest"]} if "rest" in p else {})}
+
+
+def _leaf_price_of(block: Raw, rest: Raw, full: Raw) -> Raw:
+    if "primitive" in rest:
+        raise ValueError("R:leaf-twice: a PhaseProduct leaf price is never on one panel with a full-board primitive: the "
+                         "uniform leaf is the primitive")
+    check_leaf_block(block, "full")
+    if "expected" in rest and block["tKind"] != "expected":
+        raise ValueError("a leaf price beside an expected price is an expected T")
+    base = _deterministic_price_of(rest)
+    return {**full, "T": block["rankedT"], "qubits": block.get("qubits", base["qubits"])}
+
+
+def leaf_t_kind(panel: Raw) -> Optional[str]:
+    """The T kind of the leaf a panel ranks (its PhaseProduct `leaf` or its full run's), or None without one."""
+    block = (panel.get("fullRun") or {}).get("leaf") if panel.get("fullRun") else panel.get("leaf")
+    return None if block is None else block.get("tKind")
+
+
 def standalone_price_of(panel: Raw) -> Raw:
     """The numbers a SINGLE-PRODUCT board shows: the standalone primitive's price when the panel carries one, the
     engine's own otherwise. The counterpart of `ranked_price_of` for the pp and ptp boards, whose `fullRun` is null.
@@ -472,6 +597,13 @@ def standalone_price_of(panel: Raw) -> Raw:
     `pytests/test_design_price_plumbing.py`). A primitive panel is consequently NOT publishable, which is exactly
     what the route promises -- it never publishes."""
     result = panel.get("primitive")
+    if "leaf" in panel:
+        # The declared PhaseProduct leaf replaces T and qubits outright, as a primitive does; the uniform leaf IS the
+        # primitive, so the two are never on one panel.
+        if result:
+            raise ValueError("R:leaf-twice: a PhaseProduct panel prices a leaf or the catalyticB2 primitive, never both")
+        block = check_leaf_block(panel["leaf"], panel.get("board", "pp"))
+        return {**panel, "T": block["rankedT"], "qubits": block.get("qubits", panel["qubits"])}
     if not result:
         return panel
     if "T" in result:
@@ -495,8 +627,9 @@ def row_of(panel: Raw, *, origin: str, name: str, created_at: str, pull_request_
     price = ranked_price_of(full) if full else standalone_price_of(panel)
     return {
         "rowId": panel["rowId"], "origin": origin, "name": name, "T": price["T"],
-        # The row's T is the expected T exactly when its panel ranks an expected price.
-        **({"tKind": "expected"} if full and "expected" in full else {}),
+        # The row's T is the expected T exactly when its panel ranks an expected price: a full run's `expected` block,
+        # or a PhaseProduct leaf (on either board) whose T is an expectation.
+        **({"tKind": "expected"} if (full and "expected" in full) or leaf_t_kind(panel) == "expected" else {}),
         "qubits": price["qubits"], "ladder": ladder_of(label), "ladderLabel": label,
         "createdAt": created_at, "pullRequestUrl": pull_request_url, "submissionId": submission_id,
         "trust": trust_of(panel["verification"]), "detail": detail,

@@ -88,6 +88,17 @@ def submitted_comparator(repo: Path) -> bool:
     return declared_comparator((Path(repo) / SUBMISSION).read_text(encoding="utf-8"))
 
 
+def submitted_phase_leaf(repo: Path) -> bool:
+    """Whether the submission in `repo` declares a PhaseProduct leaf other than the default (`.rotations m` with m not
+    Ross-Selinger, `.uniform` or `.cma`). ForShor prints a leaf, and catalyticB2's selector for `.uniform`, only with
+    `--balanced --readout submitted`, so a declared leaf takes `--qualify-readout` whatever its readout. Same recogniser
+    as the CI source gate (`policy_source.declared_leaf`); `ValueError` for a leaf declaration it does not accept, and the
+    verifier then refuses before Lean, as for `submitted_readout`."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_leaf
+    return declared_leaf((Path(repo) / SUBMISSION).read_text(encoding="utf-8")) is not None
+
+
 #: `evaluation/intake_v2.py`'s `BUILD_FAILED` and `MULTI_CAUSE_CHARS` (that file is not imported here; a test holds the
 #: two copies equal).
 BUILD_FAILED = "ForShor's build of the policy template failed: "
@@ -263,12 +274,13 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
     elif all(c["status"] == "success" for c in checks) and not preflight:
         forshor = env.get("FORSHOR_TREE")
         sto = env.get("STO_TREE") or str(repo)
-        readout, unreadable, hybrid, coherent_design, primitive = None, None, False, False, False
+        readout, unreadable, hybrid, coherent_design, primitive, leaf = None, None, False, False, False, False
         try:
             readout = submitted_readout(repo)
             hybrid = submitted_comparator(repo)
             coherent_design = submitted_coherent_design(repo)
             primitive = submitted_full_board_primitive(repo)
+            leaf = submitted_phase_leaf(repo)
         except ValueError as error:
             unreadable = str(error)
         except OSError as error:
@@ -283,7 +295,7 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
             cmd = intake or [env.get("ENGINE_PYTHON") or sys.executable, str(HERE.parent / "evaluation" / "intake_v2.py")]
             cmd = cmd + ["--lean-policy", str(repo / SUBMISSION), "--login", env.get("TABLE_GEN_LOGIN") or "local-check", "--no-publish", "--tree", sto, "--forshor-tree", forshor,
                          "--workdir", str(out_dir / "work"), "--verification-out", str(receipt_path), "--out", str(result_path)]
-            if readout == "semiclassical" or hybrid or coherent_design or primitive:
+            if readout == "semiclassical" or hybrid or coherent_design or primitive or leaf:
                 # The ONE conditional flag, and the one that makes the two-job flow able to carry a measured result:
                 # without it the build is coherent and the receipt has no `localReadoutQualification`, so the
                 # publisher has nothing to establish an origin for. A coherent submission that declares none of these

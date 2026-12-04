@@ -518,6 +518,41 @@ class ReadoutQualification(unittest.TestCase):
         self.assertIn("submittedComparator", result["checks"][-1]["details"])
         self.assertIsNone(argv, "no build was started")
 
+    def test_a_declared_phase_leaf_asks_for_the_readout_build_whatever_its_readout(self):
+        # ForShor prints a PhaseProduct leaf (and the uniform leaf's catalyticB2 selector) only with `--balanced --readout
+        # submitted`. Production change that would fail this: routing a coherent leaf submission to the ordinary build.
+        for value in (".rotations .fallback", ".rotations .direct", ".uniform", ".cma ⟨25, 5, by decide, by decide, by decide⟩",
+                      ".cma ⟨25, 5, by decide, by decide, by decide⟩ (some 24) .mixedFallback"):
+            leaf = f"def submittedPhaseLeaf : Shor.PhaseLeaf := {value}\n"
+            for text in (with_design(PP, leaf), with_design(PP, MEASURED + leaf)):
+                self.setUp()
+                code, result, argv = self.run_pv(text)
+                self.assertEqual((code, result["status"]), (0, "success"), value)
+                self.assertIn("--qualify-readout", argv, value)
+                self.assertTrue(pv.submitted_phase_leaf(self.repo))
+        # the explicit default prints nothing and takes the build an omitted leaf takes
+        self.setUp()
+        code, result, argv = self.run_pv(with_design(PP, "def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .rossSelinger\n"))
+        self.assertEqual((code, result["status"]), (0, "success"))
+        self.assertNotIn("--qualify-readout", argv)
+        self.assertFalse(pv.submitted_phase_leaf(self.repo))
+
+    def test_a_leaf_form_the_gate_refuses_refuses_before_anything_is_built(self):
+        # Fails if the verifier picks a build for a leaf it cannot read: rest without maxLeafBits, the leaf beside
+        # catalyticB2, a second declaration.
+        for text, anchor in (
+                ("def submittedPhaseLeaf : Shor.PhaseLeaf := .cma ⟨25, 5, by decide, by decide, by decide⟩ .fallback\n", "R:leaf-rest"),
+                ("def submittedPhaseLeaf : Shor.PhaseLeaf := .uniform\n"
+                 "def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2\n", "R:leaf-twice"),
+                ("def submittedPhaseLeaf : Shor.PhaseLeaf := .uniform\ndef submittedPhaseLeaf : Shor.PhaseLeaf := .uniform\n",
+                 "submittedPhaseLeaf")):
+            self.setUp()
+            code, result, argv = self.run_pv(with_design(PP, text))
+            self.assertEqual((code, result["status"]), (1, "failure"))
+            self.assertEqual(result["checks"][-1]["name"], "policy-source")
+            self.assertIn(anchor, result["checks"][-1]["details"])
+            self.assertIsNone(argv, "no build was started")
+
     def test_a_comparator_declared_twice_refuses_before_anything_is_built(self):
         # the double-declaration audit. Fails if the verifier builds a file that declares the scratch default and the hybrid together.
         twice = ("def submittedComparator : Shor.ComparatorChoice := .scratch\n"

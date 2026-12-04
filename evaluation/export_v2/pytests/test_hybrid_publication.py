@@ -502,7 +502,7 @@ def publisher(ctx, monkeypatch):
     monkeypatch.setattr(evidence, "stomirror_from_envelope", lambda *a: (ctx["mirror"], None))
     monkeypatch.setattr(evidence.EvidenceStore, "stomirror", lambda self, *a: (ctx["mirror"], None))
 
-    def write(v, **kind):
+    def write(v, check=None, **kind):
         archived.append(kind)
         return {"path": "p", "commit": "e" * 40, "added": True, "duplicates": [], "primitiveFrom": None, "boards": ["full", "pp"]}
 

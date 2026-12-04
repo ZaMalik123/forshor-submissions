@@ -148,9 +148,10 @@ def test_the_archive_records_the_full_primitive_axis_with_its_kind(tmp_path):
         ap.check_entry({**entry, "fullPrimitiveTKind": "expectedAdaptive"})
     with pytest.raises(ap.ArchiveRefused):          # No full-board adaptiveB3 entry
         ap.check_entry({"policy_id": "a" * 40, "fullPrimitive": "adaptiveB3", "fullPrimitiveTKind": "expectedAdaptive"})
-    assert ap.KIND_DEFAULT["fullPrimitive"] is None and ap.AXIS_BOARD["fullPrimitive"] == "full"
+    # catalyticB2 re-prices the PhaseProduct row at every delta as well as the full run: its axis is both boards.
+    assert ap.KIND_DEFAULT["fullPrimitive"] is None and ap.AXIS_BOARD["fullPrimitive"] == "both"
     assert ap._kind_text(dict(ap.KIND_DEFAULT)) == str({"readout": "coherent", "primitive": None, "design": None})
-    assert ap.variant_boards("pp", {**ap.KIND_DEFAULT, "fullPrimitive": "catalyticB2"}, ap.KIND_DEFAULT) == ["full"]
+    assert ap.variant_boards("pp", {**ap.KIND_DEFAULT, "fullPrimitive": "catalyticB2"}, ap.KIND_DEFAULT) == ["pp", "full"]
 
 
 # ---------------------------------------------------------------- the publisher, end to end

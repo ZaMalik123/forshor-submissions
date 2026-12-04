@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from . import DOCUMENT_SCHEMA
 from .mirror import BadDocument, validate_raw
+from export_v2.phase_leaf import LEAF_KEY
 
 RESOURCE_KEYS = ("h", "x", "cnot", "toffoli", "rz", "clean_anc")
 OBLIGATIONS = ("TreePolicyAudit.docBinding",)
@@ -54,7 +55,7 @@ def _resources(value, where):
 #: policy export uses (their values are checked by the converters that read them, `intake_v2.bind_readout_route`).
 SELECTION_KEYS = ("submitted_readout", "submitted_full_run", "submitted_primitive", "submitted_comparator",
                   "submitted_hybrid_approx_ct", "submitted_scaled_catalytic_route", "submitted_hybrid_step3",
-                  "submitted_aqft_driver", "hybrid", "board_tables")
+                  "submitted_aqft_driver", "hybrid", "board_tables", LEAF_KEY)
 DOCUMENT_KEYS = {"schema", "raw", "well_formed", "nodes", "depth", "prices", *SELECTION_KEYS}
 
 
