@@ -2823,6 +2823,22 @@
     "work": "mixed_fallback"
    },
    "tKind": "expected"
+  },
+  {
+   "policy_id": "d01d17ec1080697ee21af91b00c300495567723c",
+   "digest": "d861242b2d35ef3a26fa03f885aa2f11f886c391785259b2374cbc64a3b6393b",
+   "mode": "PhaseProduct",
+   "board": "pp",
+   "sha256": "976ef683fa31361e6f019f436203cd963fa6614a7dc3514b13c482a3b951588c",
+   "path": "results/policy-submissions/d01d17ec1080697ee21af91b00c300495567723c",
+   "source": {
+    "repository": "zapatacomputing/forshor-submissions",
+    "pr_number": 241,
+    "github_login": "gghoryafi",
+    "run_id": "47264757769",
+    "created_at": "2026-12-04T04:15:40+00:00"
+   },
+   "route": "tree"
   }
  ]
 }
