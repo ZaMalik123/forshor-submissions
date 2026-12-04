@@ -12,7 +12,8 @@ function rig(over = {}) {
   const pr = { number: 9, user: { login: 'participant' }, head: { sha: HEAD, ref: BRANCH, repo: { id: FORK } }, ...over.pr };
   const calls = [], notices = [];
   const summary = { addHeading() { return this; }, addRaw() { return this; }, async write() {} };
-  const github = { paginate: async (f, p, map) => { const r = await f(p); return map ? map(r) : r; }, rest: {
+  const github = { // as octokit does: a search-style response ({ workflow_runs }) is flattened to its array before any mapper sees it
+    paginate: async (f, p, map) => { const r = await f(p); const items = Array.isArray(r) ? r : r.data.workflow_runs; return map ? map({ data: items }) : items; }, rest: {
     actions: {
       getWorkflowRun: async () => ({ data: run }),
       listWorkflowRuns: async () => ({ data: { workflow_runs: over.siblings || [run] } }),
