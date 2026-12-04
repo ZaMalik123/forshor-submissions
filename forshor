@@ -417,7 +417,46 @@ def setup(args):
         print(f'Checkout: {root}\nRun subsequent commands inside that directory.')
 
 
-def check(root=None, base=None):
+HOSTED_LIMITS = ('POLICY_STAGE_TIMEOUT', 'POLICY_MIRROR_TIMEOUT')
+
+
+def hosted_limits(root, base):
+    """The verification budgets (seconds) the hosted workflow at `base` sets, read from its own file so they follow main without a CLI release. Absent ones are omitted."""
+    try:
+        text = git(root, 'show', f'{base}:{VERIFIER}')
+    except UserError:
+        return {}
+    found = {}
+    for key in HOSTED_LIMITS:
+        match = re.search(rf"^\s*{key}:\s*(?:\$\{{\{{.*?\|\|\s*)?'?([0-9]+)'?(?:\s*\}}\}})?\s*$", text, re.M)
+        if match:
+            found[key] = match[1]
+    return found
+
+
+def stage_seconds(artifacts, limits):
+    """One line on where the Lean seconds went, so a tree that is slow locally (or on the runner) shows which stage and how it compares with the hosted budget.
+    Read from the verifier's own record (verification.json, written on success), or from the same sentence in a failed check's detail. None when there is neither."""
+    try:
+        record = json.loads((artifacts / 'verification.json').read_text())
+        stages = {str(name): float(seconds) for name, seconds in record['stages'].items()}
+        line = 'Lean seconds by stage: ' + ', '.join(f'{name} {seconds:g}' for name, seconds in stages.items()) + f'; {sum(stages.values()):g} s in all'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        try:
+            detail = str(json.loads((artifacts / 'intake-result.json').read_text()).get('detail', ''))
+        except (OSError, ValueError, AttributeError):
+            return None
+        match = re.search(r'\(Lean seconds by stage: [^()]*\)', detail)
+        if not match:
+            return None
+        line = match[0][1:-1]
+    if 'POLICY_STAGE_TIMEOUT' in limits:
+        line += (f'. The hosted check gives all Lean stages together {limits["POLICY_STAGE_TIMEOUT"]} s; this machine is not the runner, '
+                 'so compare stages, not totals (run ./forshor check --hosted-limits to stop at the same budget).')
+    return line
+
+
+def check(root=None, base=None, hosted=False):
     authenticate()
     root = root or repository()
     base = base or refresh_base(root)
@@ -441,6 +480,13 @@ def check(root=None, base=None):
                TABLE_GEN_BASE_REPOSITORY=REPO)
     if policy_format(root):
         env.update(prepare_policy(root, base, cache, env), TABLE_GEN_LOGIN=gh_json('api', 'user')['login'])
+    limits = hosted_limits(root, base)
+    if hosted:
+        # Opt-in only: a laptop is not the 4-vCPU runner (the kernel stage can differ by an order of magnitude either way), so stopping at the hosted
+        # budget by default would fail trees the runner accepts. Printing the seconds is the default; stopping at the budget is this flag.
+        if not limits:
+            raise UserError(f'The hosted limits could not be read from {VERIFIER} at the trusted commit; nothing was started.')
+        env.update(limits)
     artifacts = root / 'artifacts' / 'forshor' / 'verification'
     outcome = artifacts / 'table-generation-submission-result.json'
     summary = artifacts / 'table-generation-summary.md'
@@ -451,12 +497,18 @@ def check(root=None, base=None):
         logged(root, 'Checking the submission in Lean', [sys.executable, 'scripts/verifier.py',
                '--out-dir', str(artifacts)], cache, env)
     except UserError:
+        line = stage_seconds(artifacts, limits)
+        if line:
+            print(line)
         failure = first_failed_check(read_check_result(outcome))
         if failure:
             raise UserError(f'Verification failed at {check_text(failure.get("name"), "verification")}: '
                             f'{check_text(failure.get("details"), "no details available")}. '
                             f'Read {summary}') from None
         raise
+    line = stage_seconds(artifacts, limits)
+    if line:
+        print(line)
     result = read_check_result(outcome)
     if not result or result.get('status') != 'success' or result.get('phase') != 'full':
         details = summary if summary.is_file() else artifacts.parent / 'checking-the-submission-in-lean.log'
@@ -735,7 +787,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     setup_parser = commands.add_parser('setup', help='Prepare pinned Lean and the trusted checker.')
     setup_parser.add_argument('directory', nargs='?', help='Clone a fresh checkout into this new directory first.')
-    commands.add_parser('check', help='Fully verify the edited policy locally, without committing your working files.')
+    check_parser = commands.add_parser('check', help='Fully verify the edited policy locally, without committing your working files.')
+    check_parser.add_argument('--hosted-limits', action='store_true',
+                              help="Stop at the hosted check's time budgets (read from the trusted workflow). Default: no limit, stage seconds are printed.")
     for name in ('submit', 'status'):
         p = commands.add_parser(name, help='Submit a PR and follow publication.' if name == 'submit' else 'Show or follow the last submission.')
         p.add_argument('--timeout', type=int, default=3600, help='Seconds to wait (default 3600).')
@@ -758,7 +812,7 @@ def main(argv=None):
             root = repository()
             with repository_lock(root):
                 if args.command == 'check':
-                    check(root)
+                    check(root, hosted=args.hosted_limits)
                 elif args.command == 'submit':
                     submit(args)
                 else:

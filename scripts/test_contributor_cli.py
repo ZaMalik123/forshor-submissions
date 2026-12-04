@@ -255,6 +255,108 @@ class WorkingFiles(unittest.TestCase):
         self.assertEqual((self.root / cli.POLICY).read_text(), 'edited policy\n')
         self.assertEqual(git(self.root, 'rev-parse', 'HEAD'), self.base)
 
+    WORKFLOW = "      - name: Run verifier\n        env:\n          LEAN_NUM_THREADS: '1'\n          POLICY_STAGE_TIMEOUT: '2400'\n          POLICY_MIRROR_TIMEOUT: '600'\n"
+
+    def hosted_base(self, text=None):
+        """A commit that carries the verification workflow, as the trusted main does."""
+        workflow = self.root / cli.VERIFIER
+        workflow.parent.mkdir(parents=True, exist_ok=True)
+        workflow.write_text(self.WORKFLOW if text is None else text)
+        git(self.root, 'add', '--', cli.VERIFIER)
+        git(self.root, 'commit', '-m', 'workflow')
+        return git(self.root, 'rev-parse', 'HEAD')
+
+    def run_check(self, base, hosted=False, artifacts_after=None, fail=False):
+        """`check` with the Lean run replaced; returns (env the verifier would get, printed text)."""
+        import contextlib
+        import io
+        artifacts = self.root / 'artifacts/forshor/verification'
+        cache = self.root / '.git/fake-checker'
+        subprocess.run(['git', 'clone', '--quiet', str(self.root), str(cache)], check=True)
+        (self.root / cli.POLICY).write_text('edited policy\n')
+        seen = {}
+
+        def logged(root, label, args, cwd, env=None):
+            seen.update(env or {})
+            artifacts.mkdir(parents=True, exist_ok=True)
+            for name, content in (artifacts_after or {}).items():
+                (artifacts / name).write_text(content if isinstance(content, str) else json.dumps(content))
+            if fail:
+                raise cli.UserError('failed; see log')
+
+        out = io.StringIO()
+        with patch.object(cli, 'authenticate'), patch.object(cli, 'lean_environment', return_value={}), patch.object(cli, 'prepare', return_value=cache), \
+                patch.object(cli, 'logged', side_effect=logged), contextlib.redirect_stdout(out):
+            try:
+                cli.check(self.root, base, hosted=hosted)
+            except cli.UserError as error:
+                seen['__error__'] = str(error)
+        return seen, out.getvalue()
+
+    def test_hosted_limits_are_read_from_the_trusted_workflow_at_the_base_commit(self):
+        self.assertEqual(cli.hosted_limits(self.root, self.base), {}, 'a base without the workflow has no limits to report')
+        base = self.hosted_base()
+        self.assertEqual(cli.hosted_limits(self.root, base), {'POLICY_STAGE_TIMEOUT': '2400', 'POLICY_MIRROR_TIMEOUT': '600'})
+        later = self.hosted_base(self.WORKFLOW.replace("'2400'", "'3000'"))
+        self.assertEqual(cli.hosted_limits(self.root, later)['POLICY_STAGE_TIMEOUT'], '3000', 'the number follows main, not a constant in the CLI')
+        # R4 D3: I-22 writes the budget as an expression with the constant as its fallback; the number after `||` is the hosted default.
+        budgeted = self.hosted_base(self.WORKFLOW.replace("POLICY_STAGE_TIMEOUT: '2400'", "POLICY_STAGE_TIMEOUT: ${{ steps.budget.outputs.stage || '2400' }}")
+                                    .replace("POLICY_MIRROR_TIMEOUT: '600'", "POLICY_MIRROR_TIMEOUT: ${{ steps.budget.outputs.mirror || '600' }}"))
+        self.assertEqual(cli.hosted_limits(self.root, budgeted), {'POLICY_STAGE_TIMEOUT': '2400', 'POLICY_MIRROR_TIMEOUT': '600'})
+
+    def test_check_prints_stage_seconds_and_the_hosted_budget_from_the_verification_record(self):
+        base = self.hosted_base()
+        record = {'stages': {'kernel': 44.0, 'document': 6.0, 'full-qubits': 753.2}, 'seconds': 900.5}
+        seen, out = self.run_check(base, artifacts_after={
+            'table-generation-submission-result.json': {'status': 'success', 'phase': 'full'}, 'verification.json': record})
+        self.assertNotIn('__error__', seen)
+        self.assertIn('Lean seconds by stage: kernel 44, document 6, full-qubits 753.2; 803.2 s in all', out)
+        self.assertIn('gives all Lean stages together 2400 s', out)
+        self.assertIn('Local verification passed', out)
+
+    def test_default_check_sets_no_timeout_and_the_flag_exports_the_hosted_budget(self):
+        base = self.hosted_base()
+        seen, _ = self.run_check(base)
+        self.assertFalse({'POLICY_STAGE_TIMEOUT', 'POLICY_MIRROR_TIMEOUT'} & set(seen), 'a laptop is not the runner: no limit unless asked')
+        self.git_reset_checker()
+        seen, _ = self.run_check(base, hosted=True)
+        self.assertEqual((seen['POLICY_STAGE_TIMEOUT'], seen['POLICY_MIRROR_TIMEOUT']), ('2400', '600'))
+
+    def git_reset_checker(self):
+        import shutil
+        shutil.rmtree(self.root / '.git/fake-checker')
+
+    def test_the_flag_refuses_to_guess_when_the_workflow_has_no_limits(self):
+        seen, _ = self.run_check(self.base, hosted=True)
+        self.assertIn('hosted limits could not be read', seen['__error__'])
+        self.assertNotIn('LEAN_NUM_THREADS', seen)           # nothing was started
+
+    def test_the_stage_line_survives_a_long_failure_detail(self):
+        # policy_verifier.py cuts a check's detail at 900 characters; the full detail is in intake-result.json.
+        base = self.hosted_base()
+        sentence = '(Lean seconds by stage: kernel 44, document 6, audit 2.8, qubits 10.5, widths 7; 2400 s elapsed of the 2400 s budget)'
+        detail = 'the verification could not complete (not a verdict on the policy): time limit reached while proving the full board\'s qubit count ' + sentence
+        long = 'x' * 900
+        seen, out = self.run_check(base, fail=True, artifacts_after={
+            'table-generation-submission-result.json': {'status': 'failure', 'phase': 'full', 'checks': [{'name': 'full-qubits', 'status': 'failure', 'details': long}]},
+            'intake-result.json': {'status': 'unverified', 'stage': 'full-qubits', 'detail': detail}})
+        self.assertIn('Lean seconds by stage: kernel 44, document 6, audit 2.8, qubits 10.5, widths 7; 2400 s elapsed of the 2400 s budget', out)
+        self.assertIn('Verification failed at full-qubits', seen['__error__'])
+
+    def test_no_record_means_no_stage_line_and_a_malformed_one_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = Path(directory)
+            self.assertIsNone(cli.stage_seconds(artifacts, {}))
+            for content in ('not json', json.dumps({'stages': 'oops'}), json.dumps({'stages': {'kernel': 'slow'}}), json.dumps([1])):
+                (artifacts / 'verification.json').write_text(content)
+                self.assertIsNone(cli.stage_seconds(artifacts, {}), content)
+
+    def test_the_check_command_takes_a_hosted_limits_flag(self):
+        for argv, expected in ((['check'], False), (['check', '--hosted-limits'], True)):
+            with patch.object(cli, 'authenticate'), patch.object(cli, 'repository', return_value=self.root), patch.object(cli, 'check') as check:
+                self.assertEqual(cli.main(argv), 0)
+            check.assert_called_once_with(self.root, hosted=expected)
+
     def test_submit_rechecks_after_an_edit_instead_of_reusing_stale_success(self):
         cli.write_state(self.root, {'checked': {'base': self.base, 'digest': cli.fingerprint(self.root, self.base)}})
         (self.root / cli.POLICY).write_text('changed after verification\n')
