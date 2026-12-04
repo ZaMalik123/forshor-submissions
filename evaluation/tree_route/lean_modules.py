@@ -222,13 +222,23 @@ WIDTHS_NAMESPACE = "TreePolicyWidths"
 WIDTH_OBLIGATIONS = (f"{WIDTHS_NAMESPACE}.widthsAt", f"{WIDTHS_NAMESPACE}.widths")
 
 
-def widths_source(n: int, code) -> str:
+# `rw [← widthsAt]` rewrites a goal whose right side is the whole width code, a list literal with one entry per width; Lean's
+# default recursion limit (512) is exceeded from about 480 entries on (a 15 x 9 x 5 tree has up to ~3,000), which refused
+# large trees at the widths stage with "maximum recursion depth has been reached". The limit is raised for that theorem only.
+WIDTHS_REC_DEPTH = "set_option maxRecDepth 100000 in\n"
+
+
+def widths_source(n: int, code, *, legacy: bool = False) -> str:
     """Lean source of `TreePolicyWidths`: the widths every call of the submission's tree runs at on two `n`-bit operands,
     as ForShor's `Tree.widthCode` lists them (the preorder code `tree_overlay.width_code` derives in Python), proved
-    equal by the kernel. Every node of the code shrinks its call (the code lists a node only when it does)."""
+    equal by the kernel. Every node of the code shrinks its call (the code lists a node only when it does).
+
+    `legacy=True` is the text before `WIDTHS_REC_DEPTH` was added. Records verified with it stay publishable (`publish.py`
+    accepts either text); nothing new is generated with it."""
     if type(n) is not int or n < 1 or not isinstance(code, list) or not all(type(c) is int and c >= 0 for c in code):
         raise ValueError("the board width must be positive and the width code a list of naturals")
     literal = _list(map(str, code))
+    depth = "" if legacy else WIDTHS_REC_DEPTH
     return f"""import ForShor.ShorVerification.Submission.TreePolicyTemplate
 import ForShor.ShorVerification.Implementation.QubitCount.Proofs.TreeQubitsFast
 
@@ -248,7 +258,7 @@ theorem widthsAt : Tree.forceTables (Tree.litsOfF (ShorTreeSubmission.policy Tre
   decide +kernel
 
 /-- **The widths**: the width the lowering hands every call of this submission's tree. -/
-theorem widths : Tree.widthCode (ShorTreeSubmission.policy TreePolicySubmission.policy)
+{depth}theorem widths : Tree.widthCode (ShorTreeSubmission.policy TreePolicySubmission.policy)
     (ShorTreeSubmission.tree TreePolicySubmission.policy) {n} {n} = {literal} := by
   rw [← widthsAt]
   simp only [Tree.forceTables_eq, Tree.litsOfF_eq, Tree.widthCodeF_eq]

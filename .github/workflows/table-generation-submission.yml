@@ -23,7 +23,7 @@ jobs:
   verify:
     name: Verify submission with Lean
     runs-on: ${{ vars.POLICY_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     # Four fixed queues, one active verifier and up to 100 pending in each.
     # The CLI distributes new branches across q0..q3. Existing/manual branch
     # names use q0. Never derive an unbounded group from untrusted branch text.
@@ -256,7 +256,7 @@ jobs:
         working-directory: submission
         env:
           LEAN_NUM_THREADS: '1'
-          POLICY_STAGE_TIMEOUT: '1500'
+          POLICY_STAGE_TIMEOUT: '2400'
           POLICY_MIRROR_TIMEOUT: '600'
           TABLE_GEN_LOGIN: ${{ github.event.pull_request.user.login || 'local-check' }}
           TABLE_GEN_PR_NUMBER: ${{ github.event.pull_request.number || '' }}

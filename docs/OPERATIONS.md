@@ -28,7 +28,7 @@ failure. Both policy checkers preserve the guard's memory/timeout reason before 
 diagnostics are truncated. A runner death without a readable result remains an unknown
 verification failure. Publication success and failure keep their separate publisher comment.
 
-Verification has a **60-minute job timeout**, shared by setup, ForShor, and
+Verification has a **90-minute job timeout**, shared by setup, ForShor, and
 the STO mirror. The mirror also has a 10-minute overall limit. The
 trusted Qualtran/archive/publication job has a **40-minute job timeout**.
 Timeouts report a failure, not a mathematical rejection. Trusted cache warming

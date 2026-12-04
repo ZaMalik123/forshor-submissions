@@ -87,7 +87,9 @@ def check_record(v: Dict[str, Any], *, model: Dict[str, Any], store) -> Dict[str
          f"{PROOF_REFUSAL}: the record has no axiom report for {list(lean_modules.QUBIT_OBLIGATIONS)}")
     widths = v.get("widthsProof")
     code = tree_overlay.width_code(raw, N)
-    source = lean_modules.widths_source(N, code)
+    # The current text, or the one generated before the recursion limit was raised (records verified earlier stay publishable).
+    source = next((s for s in (lean_modules.widths_source(N, code), lean_modules.widths_source(N, code, legacy=True))
+                   if isinstance(widths, dict) and widths.get("source") == s), lean_modules.widths_source(N, code))
     need(isinstance(widths, dict) and widths.get("code") == code and widths.get("source") == source
          and widths.get("sha256") == hashlib.sha256(source.encode("utf-8")).hexdigest() and widths.get("n") == N
          and widths.get("theorem") == f"{lean_modules.WIDTHS_NAMESPACE}.widths"
