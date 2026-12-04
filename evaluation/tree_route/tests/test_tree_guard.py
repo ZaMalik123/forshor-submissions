@@ -2,6 +2,7 @@
 
 No Lean runs here: a fake `lake` on PATH starts a python grandchild standing in for `lean`, as `lake env lean` does."""
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -101,6 +102,7 @@ def test_a_memory_cap_kills_the_group_and_is_named_memory(fake):
     time.sleep(0.3)
     kind, sentence = verify._limit(record)
     assert kind == "memory" and "memory limit" in sentence and "killed: memory" in sentence
+    assert re.search(r"killed: memory \d+ MiB > cap 200 MiB", sentence), sentence      # MiB, not a GiB figure labelled GB
     assert record["peakTotalMiB"] >= 150 and record["seconds"] < 30
     assert alive() == []
 
@@ -128,6 +130,18 @@ def test_sigkill_code_reads_the_exit_code_and_the_line_real_lake_build_logs_for_
     for text in ("error: Lean exited with code 1", "warning: error: Lean exited with code 137", "Lean exited with code 137", "error: Lean exited with code 1370"):
         assert guard.sigkill_code(1, text) is None, text
     assert verify._limit({"returncode": 1, "stdout": kill, "stderr": ""})[0] == "memory"
+
+
+def test_a_printed_line_cannot_turn_a_real_lean_error_into_an_out_of_memory_stop():
+    """V5, real Lake: a submission's `trace` message can contain a line `error: Lean exited with code 137` at a line start while the build fails on a
+    genuine Lean error (`error: <file>.lean:<l>:<c>: ...`); that is a refusal of the policy. The line Lake writes for a SIGKILLed child has no such error."""
+    spoof = ("trace: .> lean ...\nerror: ForShor/X.lean:3:2: Tactic `decide` proved that the proposition\n  1 = 2\nis false\n"
+             "info: ForShor/X.lean:2:2: hello\nerror: Lean exited with code 137\nSome required targets logged failures:\n- X\n")
+    real = "trace: .> lean ...\nerror: Lean exited with code 137\nSome required targets logged failures:\n- X\n"
+    assert guard.sigkill_code(1, spoof) is None and guard.sigkill_code(1, real) == 137
+    assert guard.sigkill_code(1, "", real, spoof) is None          # any text with a genuine error: a refusal (the band route also passes the log)
+    assert guard.sigkill_code(137, spoof) == 137                   # the command's own exit code is still the OOM killer's
+    assert verify._limit({"returncode": 1, "stdout": spoof, "stderr": ""}) is None
 
 
 def test_a_plain_failure_and_a_clean_run_are_not_limits():

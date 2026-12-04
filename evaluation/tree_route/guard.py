@@ -34,6 +34,11 @@ OOM_CODES = (-9, 137)
 #: `lake build` does not forward a SIGKILLed `lean` child's code: its build job logs this line and `lake` itself exits 1 (Lake `Build/Actions.lean`);
 #: only `lake env lean` and `lake exe` forward 137. Anchored on `error: ` at a line start, as Lake writes it.
 _LEAN_KILLED = re.compile(r"^error: Lean exited with code 137\b", re.M)
+#: A message Lean itself reported as an error: `error: <file>.lean:<line>:<col>: ...` (Lake's form). Text a submission prints (a `trace` tactic, a
+#: multi-line message) can put a line `error: Lean exited with code 137` at a line start (V5, real `lake build`: `trace "x\nerror: \x4cean exited ..."` passes the
+#: source gate because the escape hides the word `Lean`); a build that really lost its `lean` child to SIGKILL has no such error, so a build
+#: with a genuine Lean error is a refusal of the policy, not an out-of-memory stop.
+_LEAN_ERROR = re.compile(r"^error: \S+\.lean:\d+:\d+:", re.M)
 _STOP_SIGNALS = tuple(s for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None)) if s is not None)
 
 
@@ -94,7 +99,7 @@ def sigkill_code(returncode: Optional[int], *texts: str) -> Optional[int]:
     for a failed `lake build`, the line Lake logs for its killed `lean` child. None otherwise."""
     if returncode in OOM_CODES:
         return returncode
-    if returncode not in (None, 0) and any(_LEAN_KILLED.search(text) for text in texts):
+    if returncode not in (None, 0) and any(_LEAN_KILLED.search(text) for text in texts) and not any(_LEAN_ERROR.search(text) for text in texts):
         return 137
     return None
 
@@ -159,7 +164,7 @@ def run(args: Sequence[str], *, cwd: Path, timeout: float, cap_bytes: Optional[i
                 peak.update(rss=rss, swap=swap, total=rss + swap)
             peak["procs"] = max(peak["procs"], procs)
             if cap_bytes is not None and rss + swap > cap_bytes:
-                outcome, reason = "memory", f"killed: memory {(rss + swap) / (1 << 30):.2f} GB > cap {cap_bytes / (1 << 30):g} GB"
+                outcome, reason = "memory", f"killed: memory {(rss + swap) >> 20} MiB > cap {cap_bytes >> 20} MiB"
             elif time.monotonic() - started >= timeout:
                 outcome, reason = "timeout", f"killed: timeout {timeout:g} s"
             if outcome:
