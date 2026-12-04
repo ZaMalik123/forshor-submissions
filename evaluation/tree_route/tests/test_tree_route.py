@@ -72,6 +72,143 @@ def test_tree_statistics_and_well_formedness():
     assert not mirror.check_raw(dict(raw, tree=[2, 9, 3, 1, 1, 1]))["well_formed"]     # no band 9
 
 
+def _chain(depth: int, raw: dict | None = None) -> dict:
+    """A tree nested `depth` levels (one k=3 node with a single node child and four leaves per level): linear in size, the shape a
+    submission reaches with auxiliary `def`s."""
+    raw = raw or fixture("anneal_free_min_qt")["raw"]
+    band = next(i for i, b in enumerate(raw["bands"]) if b["k"] == 3)
+    tree = [0]
+    for _ in range(depth):
+        tree = [2, band, 5, 0, 0, 0, 0] + tree
+    return dict(raw, tree=tree)
+
+
+def _parse_recursive(tree):
+    """The recursive definition `mirror.parse_tree` had before it became iterative (kept here as the reference)."""
+    def parse(position):
+        if position >= len(tree):
+            raise mirror.BadDocument("tree: truncated")
+        tag = tree[position]
+        if tag == 0:
+            return "leaf", position + 1
+        if tag == 1:
+            return "bands", position + 1
+        if tag != 2 or position + 2 >= len(tree):
+            raise mirror.BadDocument("tree: malformed node")
+        band, arity, position = tree[position + 1], tree[position + 2], position + 3
+        children = []
+        for _ in range(arity):
+            child, position = parse(position)
+            children.append(child)
+        return ("node", band, children), position
+
+    node, end = parse(0)
+    if end != len(tree):
+        raise mirror.BadDocument("tree: trailing data")
+    return node
+
+
+def _stats_recursive(node, bands) -> dict:
+    if node in ("leaf", "bands"):
+        return {"well_formed": True, "nodes": 0, "depth": 0}
+    _, band, children = node
+    stats = [_stats_recursive(child, bands) for child in children]
+    here = band < len(bands) and len(children) == 2 * bands[band]["k"] - 1
+    return {"well_formed": here and all(s["well_formed"] for s in stats), "nodes": 1 + sum(s["nodes"] for s in stats),
+            "depth": 1 + max((s["depth"] for s in stats), default=0)}
+
+
+def _summary_recursive(tree, ks) -> dict:
+    by_depth, totals = [], {"nodes": 0, "mixed_arity_nodes": 0, "mixed_kind_nodes": 0}
+
+    def visit(node, depth):
+        if isinstance(node, str):
+            return
+        _, band, children = node
+        while len(by_depth) <= depth:
+            by_depth.append(set())
+        by_depth[depth].add(ks[band])
+        totals["nodes"] += 1
+        kinds = [shape._kind(child, ks) for child in children]
+        totals["mixed_arity_nodes"] += len({k for k in kinds if isinstance(k, int)}) > 1
+        totals["mixed_kind_nodes"] += len(set(kinds)) > 1
+        for child in children:
+            visit(child, depth + 1)
+
+    visit(tree, 0)
+    return {**totals, "k_by_depth": [sorted(level, reverse=True) for level in by_depth]}
+
+
+def _outcome(function, *args):
+    try:
+        return ("ok", function(*args))
+    except Exception as error:  # noqa: BLE001
+        return (type(error).__name__, str(error))
+
+
+def test_a_very_deep_tree_is_read_without_recursion():
+    """Fails if `parse_tree`, `tree_stats` or `shape.summary` recurse once per level: a chain of 1,000 levels (reachable with auxiliary
+    `def`s) ended in `RecursionError` after the Lean stages. Nothing here compares two nested trees (that would recurse in the test)."""
+    for depth in (1500, 5000, 20000):
+        raw = _chain(depth)
+        checked = mirror.check_raw(raw)
+        assert (checked["admissible"], checked["well_formed"], checked["nodes"], checked["depth"]) == (True, True, depth, depth)
+        summary = shape.summary_raw(raw)
+        assert summary["nodes"] == depth and summary["mixed_arity_nodes"] == 0 and len(summary["k_by_depth"]) == depth
+
+
+def test_iterative_readers_equal_the_recursive_definitions():
+    """The iterative parse, statistics and shape give the same values, and the same errors with the same texts, as the recursive
+    definitions they replaced: on the fixtures, on random trees (well-formed or not, with shared shapes) and on random integer strings."""
+    import random
+    for name in ("anneal_free_min_qt", "narrow_live_min_t", "ref_mixed"):
+        raw = fixture(name)["raw"]
+        ks = [band["k"] for band in raw["bands"]]
+        nested = mirror.parse_tree(raw["tree"])
+        assert nested == _parse_recursive(raw["tree"]), name
+        assert mirror.tree_stats(nested, raw["bands"]) == _stats_recursive(nested, raw["bands"]), name
+        assert shape.summary(nested, ks) == _summary_recursive(nested, ks), name
+    bands = fixture("ref_mixed")["raw"]["bands"]
+    ks = [band["k"] for band in bands]
+    rng = random.Random(20261204)
+
+    def random_flat(budget):
+        if budget <= 0 or rng.random() < 0.3:
+            return [rng.choice((0, 1))]
+        band = rng.randrange(len(bands) + 1)                      # sometimes a band that does not exist
+        arity = 2 * ks[band] - 1 if band < len(bands) and rng.random() < 0.85 else rng.randrange(0, 5)
+        return [2, band, arity] + [x for _ in range(arity) for x in random_flat(budget - 1)]
+
+    seen = 0
+    for _ in range(300):
+        flat = random_flat(4)
+        for variant in (flat, flat[:-1], flat + [0], flat[:rng.randrange(len(flat) + 1)]):      # valid, truncated, trailing, cut anywhere
+            got, want = _outcome(mirror.parse_tree, variant), _outcome(_parse_recursive, variant)
+            assert got == want, variant
+            if got[0] == "ok":
+                seen += 1
+                nested = got[1]
+                if all(b < len(bands) for b in _bands_of(nested)):
+                    assert _outcome(mirror.tree_stats, nested, bands) == _outcome(_stats_recursive, nested, bands)
+                    assert _outcome(shape.summary, nested, ks) == _outcome(_summary_recursive, nested, ks)
+    assert seen > 300
+    for _ in range(500):                                          # arbitrary natural numbers, including huge arities
+        flat = [rng.choice((0, 1, 2, 2, 3, 7, 10 ** 12)) for _ in range(rng.randrange(0, 9))]
+        assert _outcome(mirror.parse_tree, flat) == _outcome(_parse_recursive, flat), flat
+    for bad in ([], [2, 0, 5, 1, 1], [1, 1], [3], [2, 0], [2, 0, 0], [2, 0, 0, 0], [2, 0, 10 ** 12, 0]):
+        assert _outcome(mirror.parse_tree, bad) == _outcome(_parse_recursive, bad), bad
+
+
+def _bands_of(nested):
+    out, todo = [], [nested]
+    while todo:
+        node = todo.pop()
+        if not isinstance(node, str):
+            out.append(node[1])
+            todo.extend(node[2])
+    return out
+
+
 def test_siblings_may_have_different_arity():
     """A node's children are independent trees. Fails if the mirror (or the shipped example) starts holding siblings to
     one arity, or a child to its parent's."""
@@ -509,3 +646,17 @@ def test_a_stopped_run_reports_where_its_lean_seconds_went(tmp_path):
     early = run(tmp_path / "b", build_rc=1, build_out="error: wellFormed: decide failed")[0]
     assert "Lean seconds by stage: kernel 1;" in early["detail"]
     assert "Lean seconds" not in run(tmp_path / "c", source="namespace PolicySubmission\n")[0]["detail"]   # nothing ran
+
+
+@pytest.mark.engine
+def test_a_deep_tree_the_kernel_accepted_verifies_in_the_stages(tmp_path):
+    """A chain of 1,100 levels ended in `tool-failure toolchain: RecursionError` after the three real Lean stages (about 53 s on CI). The width
+    recursions are bounded by the shrinking width, not by the syntactic depth, so with the readers iterative a 20,000-level chain passes
+    every Python stage (real `width_code`, scripted lake and pricer)."""
+    for depth in (1100, 20000):
+        raw = _chain(depth)
+        short = starter.template(starter.EXAMPLES["mixed"]())     # the starter writer recurses too (participant side, out of scope); verify only hashes the source
+        result, fake = run(tmp_path / str(depth), doc=document(raw), source=short)
+        assert result["status"] == "success", (depth, result["status"], result["detail"])
+        assert fake.calls == ["kernel", "document", "audit", "qubits", "widths", "full-qubits"]
+        assert result["mirror"]["nodes"] == depth and result["shape"]["nodes"] == depth

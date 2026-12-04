@@ -115,40 +115,59 @@ def check_table(band: dict) -> list[str]:
 
 
 def parse_tree(tree: list[int]):
-    """Nested form of the preorder encoding: 'leaf', 'bands' or ('node', band, [children])."""
-    def parse(position):
-        if position >= len(tree):
+    """Nested form of the preorder encoding: 'leaf', 'bands' or ('node', band, [children]).
+
+    Iterative (one explicit frame per open node): a tree nested a thousand levels deep, which a submission reaches with
+    auxiliary `def`s, must not end in `RecursionError` (a `tool-failure` after the Lean stages). Same results and the same
+    `BadDocument` texts as the recursive definition it replaces."""
+    stack: list = []                        # open nodes: [band, arity, children so far]
+    position, length = 0, len(tree)
+    while True:
+        if position >= length:
             raise BadDocument("tree: truncated")
         tag = tree[position]
-        if tag == 0:
-            return "leaf", position + 1
-        if tag == 1:
-            return "bands", position + 1
-        if tag != 2 or position + 2 >= len(tree):
-            raise BadDocument("tree: malformed node")
-        band, arity, position = tree[position + 1], tree[position + 2], position + 3
-        children = []
-        for _ in range(arity):
-            child, position = parse(position)
-            children.append(child)
-        return ("node", band, children), position
-
-    node, end = parse(0)
-    if end != len(tree):
-        raise BadDocument("tree: trailing data")
-    return node
+        if tag == 0 or tag == 1:
+            value, position = ("leaf" if tag == 0 else "bands"), position + 1
+        else:
+            if tag != 2 or position + 2 >= length:
+                raise BadDocument("tree: malformed node")
+            band, arity, position = tree[position + 1], tree[position + 2], position + 3
+            if arity > 0:
+                stack.append([band, arity, []])
+                continue
+            value = ("node", band, [])
+        while stack:                        # hand the finished subtree to its parent, closing every parent it completes
+            top = stack[-1]
+            top[2].append(value)
+            if len(top[2]) < top[1]:
+                break
+            stack.pop()
+            value = ("node", top[0], top[2])
+        else:
+            if position != length:
+                raise BadDocument("tree: trailing data")
+            return value
 
 
 def tree_stats(node, bands) -> dict:
-    """Well-formedness, node count and depth, computed as `Framework/Policy.lean` defines them."""
+    """Well-formedness, node count and depth, computed as `Framework/Policy.lean` defines them (iteratively: see `parse_tree`)."""
     if node in ("leaf", "bands"):
         return {"well_formed": True, "nodes": 0, "depth": 0}
-    _, band, children = node
-    stats = [tree_stats(child, bands) for child in children]
-    here = band < len(bands) and len(children) == 2 * bands[band]["k"] - 1
-    return {"well_formed": here and all(s["well_formed"] for s in stats),
-            "nodes": 1 + sum(s["nodes"] for s in stats),
-            "depth": 1 + max((s["depth"] for s in stats), default=0)}
+    order: list = []                        # preorder: [parent index, well-formed here, nodes, depth]; a child follows its parent
+    todo = [(node, -1)]
+    while todo:
+        current, parent = todo.pop()
+        _, band, children = current
+        here = band < len(bands) and len(children) == 2 * bands[band]["k"] - 1
+        order.append([parent, here, 1, 1])
+        todo.extend((child, len(order) - 1) for child in children if child not in ("leaf", "bands"))
+    for index in range(len(order) - 1, 0, -1):          # children before parents
+        parent, well_formed, nodes, depth = order[index]
+        above = order[parent]
+        above[1] = above[1] and well_formed
+        above[2] += nodes
+        above[3] = max(above[3], 1 + depth)
+    return {"well_formed": order[0][1], "nodes": order[0][2], "depth": order[0][3]}
 
 
 def dyadic(point) -> bool:
