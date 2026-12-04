@@ -283,6 +283,19 @@ def _palette_gate(policy_json: Dict[str, Any], *, sto_tree: Optional[Path], work
     return envelope
 
 
+_LIMIT_TEXT = re.compile(r"\b(?:time limit|memory limit \(\d+ MB\)) reached")
+
+
+def _stop_detail(stop: Stop, record: Dict[str, Any]) -> str:
+    """A stop's detail for the participant: the retry note of a deterministic stop, and, for a limit stop that follows the workload estimate, the
+    estimate (why this tree ran out: the budget is shared and the work grows with the tree)."""
+    detail = stop.detail + (DETERMINISTIC_NOTE if stop.deterministic else "")
+    if record.get("workload") and stop.stage in ("full-qubits", "preflight") and (stop.check in ("timeout", "memory") or _LIMIT_TEXT.search(stop.detail)):
+        from . import workload
+        detail += ". " + workload.sentence(record["workload"])
+    return detail
+
+
 def selection_record(raw: dict, document: dict, source: str) -> Dict[str, Any]:
     """The readout route's verification of the printed document's selections (the readout, the full-run design, the
     synthesis methods, the driver, the HRS-PP-hybrid, the full-board primitive), through the functions a band policy's
@@ -445,6 +458,20 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
                     shutil.copytree(workdir / "preflight" / "evidence", workdir / "evidence", dirs_exist_ok=True)
                 raise
 
+        # The advisory estimate of the full-qubits proof's kernel work (`tree_route.workload`): recorded, logged, and named by any later limit stop.
+        # It never changes a verdict (an estimator fault is only logged); `workload.REFUSE_ROWS` (None: off) is the one switch that would.
+        try:
+            from . import workload
+            record["workload"] = workload.estimate(raw)
+        except Exception as error:  # noqa: BLE001
+            print(f"workload estimate unavailable: {type(error).__name__}: {error}", file=sys.stderr)
+        else:
+            print(workload.sentence(record["workload"]), file=sys.stderr)
+            if workload.REFUSE_ROWS is not None and record["workload"]["rows"] >= workload.REFUSE_ROWS:
+                raise Stop("unverified", "preflight", f"time limit reached before any proof was started: the estimated work of the full-qubits proof, "
+                                                      f"{record['workload']['rows']:,} table-row evaluations, is more than the {workload.REFUSE_ROWS:,} "
+                                                      f"this verifier starts", check="timeout")
+
         qubit_proof = None
         axioms = axiom_report(audited)
         required = list(lean_modules.OBLIGATIONS)
@@ -533,8 +560,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         return finish("success", "full", "kernel-checked tree submission", axioms=axioms, obligations=required,
                       claim=claim, **({"qubitsProof": qubit_proof} if qubit_proof else {}))
     except Stop as stop:
-        return finish(stop.status, stop.stage, stop.detail + (DETERMINISTIC_NOTE if stop.deterministic else ""),
-                      **({"check": stop.check} if stop.check else {}))
+        return finish(stop.status, stop.stage, _stop_detail(stop, record), **({"check": stop.check} if stop.check else {}))
     except RecursionError as error:  # noqa: BLE001  (the same bytes recurse the same way)
         return finish("tool-failure", "toolchain", f"{type(error).__name__}: {error}" + DETERMINISTIC_NOTE, check="verification")
     except Exception as error:  # noqa: BLE001  (a tool failure, never a verdict)
