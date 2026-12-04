@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 
-from verification_identity import identity, valid_receipt, reuse
+from verification_identity import identity, valid_receipt, reuse, write_identity
 
 
 class VerificationIdentityTests(unittest.TestCase):
@@ -153,9 +153,48 @@ class VerificationIdentityTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError):
                     reuse(Path('.'), 'a' * 40, Path(directory))
 
+    def committed_inputs(self, directory):
+        subprocess.run(['git', 'init', '-q', directory], check=True)
+        (Path(directory) / 'TableGeneration').mkdir()
+        (Path(directory) / 'TableGeneration/Basic.lean').write_text('contract')
+        subprocess.run(['git', '-C', directory, 'add', '.'], check=True)
+        subprocess.run(['git', '-C', directory, '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'contract'], check=True)
+        return Path(directory)
+
+    def test_write_identity_writes_only_the_marker_and_makes_no_request(self):
+        # I-21: the verify job needs the marker the publisher compares (publication.js `archive`), not the receipt lookup that never hits.
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out, patch('urllib.request.urlopen', side_effect=AssertionError('no request')):
+            root = self.committed_inputs(d)
+            expected = write_identity(root, 'a' * 40, Path(out) / 'artifacts')
+            self.assertEqual(sorted(p.name for p in (Path(out) / 'artifacts').iterdir()), ['verification-identity.json'])
+            self.assertEqual(json.loads((Path(out) / 'artifacts/verification-identity.json').read_text()), expected)
+            self.assertEqual(expected, identity(root, 'a' * 40))
+
+    def test_the_marker_is_byte_identical_to_the_one_reuse_writes(self):
+        # Staleness checks compare this file's keys with main's identity; the new mode must not change a byte of it.
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as old, tempfile.TemporaryDirectory() as new, \
+                patch.dict(os.environ, {'GH_TOKEN': 'test-only'}), \
+                patch('urllib.request.urlopen', side_effect=urllib.error.HTTPError('https://api.github.com', 404, '', {}, None)):
+            root = self.committed_inputs(d)
+            self.assertFalse(reuse(root, 'a' * 40, Path(old)))
+            write_identity(root, 'a' * 40, Path(new))
+            self.assertEqual((Path(old) / 'verification-identity.json').read_bytes(), (Path(new) / 'verification-identity.json').read_bytes())
+
+    def test_the_command_line_flag_needs_no_token_and_prints_nothing_for_the_output_file(self):
+        script = Path(__file__).with_name('verification_identity.py')
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            root = self.committed_inputs(d)
+            env = {k: v for k, v in os.environ.items() if k != 'GH_TOKEN'}
+            done = subprocess.run([sys.executable, '-I', str(script), '--head', 'a' * 40, '--root', str(root), '--write-identity', out], env=env, capture_output=True, text=True)
+            self.assertEqual((done.returncode, done.stdout), (0, ''), done.stderr)
+            self.assertEqual(json.loads((Path(out) / 'verification-identity.json').read_text()), identity(root, 'a' * 40))
+            old = subprocess.run([sys.executable, '-I', str(script), '--head', 'a' * 40, '--root', str(root), '--reuse', out], env=env, capture_output=True, text=True)
+            self.assertNotEqual(old.returncode, 0, 'the old interface still needs its token: it is kept only for pull requests opened before the flag existed')
+
 
 if __name__ == '__main__':
     unittest.main()
 import io
 import json
 import os
+import sys

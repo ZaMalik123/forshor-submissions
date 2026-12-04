@@ -138,28 +138,32 @@ jobs:
         working-directory: controls
         run: python3 scripts/ci/policy_source.py ../submission/TableGeneration/Submission/Policy.lean --artifacts ../submission/artifacts
 
-      - name: Reuse an identical accepted verification
-        id: reuse
+      # The publisher compares this marker with main's verification identity (publication.js `archive`): it is the check that main's rules did not change
+      # while the submission was verified. The receipt lookup that used to run here never found a receipt (policy submissions write none), so it is gone.
+      # `verifier` is the pull request's BASE commit, and a pull request keeps the base it was opened at: one opened before the new flag existed carries the
+      # old script, which only knows --reuse (marker plus lookup). Fall back to it there; drop the fallback, and GH_TOKEN, once no open pull request predates it.
+      - name: Record the verification identity
         working-directory: verifier
         env:
           GH_TOKEN: ${{ github.token }}
           SUBMISSION_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/ci/verification_identity.py --head "$SUBMISSION_HEAD" --reuse ../submission/artifacts >> "$GITHUB_OUTPUT"
+        run: |
+          python3 scripts/ci/verification_identity.py --head "$SUBMISSION_HEAD" --write-identity ../submission/artifacts \
+            || python3 scripts/ci/verification_identity.py --head "$SUBMISSION_HEAD" --reuse ../submission/artifacts > /dev/null
 
       - name: Install Lean
-        if: steps.reuse.outputs.reused != 'true'
         # From the trusted `verifier` checkout, never the fork's tree.
         working-directory: verifier
         run: ./scripts/ci/install_lean.sh
 
       - name: Restore policy resource engine
-        if: steps.reuse.outputs.reused != 'true' && steps.format.outputs.kind == 'policy'
+        if: steps.format.outputs.kind == 'policy'
         uses: ./verifier/.github/actions/policy-engine-environment
         with:
           source: verifier
 
       - name: Prepare policy Lean checkers
-        if: steps.reuse.outputs.reused != 'true' && steps.format.outputs.kind == 'policy'
+        if: steps.format.outputs.kind == 'policy'
         uses: ./verifier/.github/actions/policy-lean-environment
 
       # Restore the build cache produced by `lean-build-cache.yml` on `main`.
@@ -177,7 +181,7 @@ jobs:
       # The key is computed from the VERIFIER checkout (the trusted base), not
       # the submission checkout, so a fork cannot steer which cache it gets.
       - name: Restore Lean dependency cache
-        if: steps.reuse.outputs.reused != 'true' && steps.format.outputs.kind == 'table'
+        if: steps.format.outputs.kind == 'table'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .lake/packages
@@ -189,7 +193,7 @@ jobs:
       # from the repository root, so the entry has to be restored at the same
       # relative path and then moved into the checkout.
       - name: Move restored dependencies into the checkout
-        if: steps.reuse.outputs.reused != 'true' && steps.format.outputs.kind == 'table'
+        if: steps.format.outputs.kind == 'table'
         run: |
           set -euo pipefail
           if [ -d .lake/packages ]; then
@@ -208,7 +212,7 @@ jobs:
       # them, because it builds the whole library.
 
       - name: Restore Lean build cache
-        if: steps.reuse.outputs.reused != 'true' && steps.format.outputs.kind == 'table'
+        if: steps.format.outputs.kind == 'table'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .lake/build
@@ -217,7 +221,7 @@ jobs:
             lake-build-${{ runner.os }}-
 
       - name: Move restored build into the checkout
-        if: steps.reuse.outputs.reused != 'true' && steps.format.outputs.kind == 'table'
+        if: steps.format.outputs.kind == 'table'
         run: |
           set -euo pipefail
           if [ -d .lake/build ]; then
@@ -239,7 +243,7 @@ jobs:
       # `TableGeneration/Submission/Policy{,/**}`, so the `lakefile.lean` and
       # `lean-toolchain` that `lake env` reads here are the base branch's.
       - name: Build the trusted parser imports on a cold runner
-        if: steps.reuse.outputs.reused != 'true' && steps.format.outputs.kind == 'table'
+        if: steps.format.outputs.kind == 'table'
         # Preflight has established these protected modules equal the trusted
         # base. No submitted Policy/helper is compiled here. A new private repo
         # cannot assume the upstream repository's build cache exists.
@@ -247,12 +251,11 @@ jobs:
         run: lake build TableGeneration.Policy TableGeneration.Baseline TableGeneration.Metrics TableGeneration.Spec
 
       - name: Check the submission syntax gate
-        if: steps.reuse.outputs.reused != 'true' && steps.format.outputs.kind == 'table'
+        if: steps.format.outputs.kind == 'table'
         working-directory: submission
         run: python3 ../verifier/scripts/test_submission_syntax_gate.py
 
       - name: Run verifier
-        if: steps.reuse.outputs.reused != 'true'
         working-directory: submission
         env:
           LEAN_NUM_THREADS: '1'

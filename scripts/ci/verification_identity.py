@@ -46,10 +46,16 @@ def valid_receipt(receipt: dict, expected: dict) -> bool:
             and isinstance(receipt.get("pullRequest"), int) and receipt["pullRequest"] > 0)
 
 
-def reuse(root: Path, head: str, out: Path) -> bool:
+def write_identity(root: Path, head: str, out: Path) -> dict:
+    """Only the marker the publisher compares with main's identity (publication.js `archive`): no network, no receipt lookup."""
     expected = identity(root, head)
     out.mkdir(parents=True, exist_ok=True)
     (out / "verification-identity.json").write_text(json.dumps(expected))
+    return expected
+
+
+def reuse(root: Path, head: str, out: Path) -> bool:
+    expected = write_identity(root, head, out)
     url = (f"https://api.github.com/repos/{REPOSITORY}/contents/"
            f"results/evaluations/{expected['key']}.json?ref=submission-results")
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
@@ -83,8 +89,11 @@ if __name__ == "__main__":
     parser.add_argument("--head", required=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--reuse", type=Path)
+    parser.add_argument("--write-identity", type=Path, metavar="DIR", help="write DIR/verification-identity.json and nothing else (no network)")
     args = parser.parse_args()
-    if args.reuse:
+    if args.write_identity:
+        write_identity(args.root, args.head, args.write_identity)
+    elif args.reuse:
         reused = reuse(args.root, args.head, args.reuse)
         print(f"reused={'true' if reused else 'false'}")
     else:

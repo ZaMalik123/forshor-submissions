@@ -127,5 +127,21 @@ class PullRequestCode(unittest.TestCase):
         self.assertNotRegex(text, r"github\.event\.pull_request|head_ref|\./(?:submission|artifacts)/")
 
 
+class IdentityMarker(unittest.TestCase):
+    def test_verify_job_still_writes_the_identity_marker_the_publisher_compares(self):
+        # I-21: the receipt lookup is gone (it never hit), the marker is not: publication.js `archive` reads artifacts/verification-identity.json.
+        text = code(WORKFLOWS["table-generation-submission.yml"])
+        self.assertNotIn("steps.reuse", text)
+        marker = [s for s in steps(text) if "Record the verification identity" in s]
+        self.assertEqual(len(marker), 1)
+        self.assertIn("working-directory: verifier", marker[0])
+        self.assertRegex(marker[0], r"--write-identity \.\./submission/artifacts")
+        # A pull request keeps the base it was opened at and `verifier` is that base: an old base has no --write-identity, so --reuse stays the fallback.
+        self.assertRegex(marker[0], r"\|\| python3 scripts/ci/verification_identity\.py --head \"\$SUBMISSION_HEAD\" --reuse \.\./submission/artifacts")
+        # It runs before any Lean step, and the publisher still reads the file.
+        self.assertLess(text.index("Record the verification identity"), text.index("Install Lean"))
+        self.assertIn("artifacts/verification-identity.json", (ROOT / "scripts/ci/publication.js").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
