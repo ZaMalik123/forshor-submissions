@@ -302,6 +302,11 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
     stages: Dict[str, float] = {}
 
     def finish(status: str, stage: str, detail: str, **extra) -> Dict[str, Any]:
+        if status != "success" and stages:
+            # Every Lean stage draws on ONE budget (`timeout`, POLICY_STAGE_TIMEOUT in CI), so a submitter whose run stopped on a
+            # limit needs to see where the seconds went.
+            spent = ", ".join(f"{name} {seconds:g}" for name, seconds in stages.items())
+            detail = f"{detail} (Lean seconds by stage: {spent}; {round(time.monotonic() - started)} s elapsed of the {timeout:g} s budget)"
         out = {**record, "status": status, "phase": stage, "detail": detail, **extra,
                "stages": stages, "seconds": round(time.monotonic() - started, 1)}
         return out

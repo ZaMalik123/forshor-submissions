@@ -452,3 +452,20 @@ def test_the_widths_module_raises_the_recursion_limit_for_its_one_rewrite():
     assert new.index("theorem widthsAt") < new.index(depth) < new.index("theorem widths :")
     assert depth.strip() == "set_option maxRecDepth 100000 in"
     assert lean_modules.widths_source(2048, code) == new            # the default is the new text
+
+
+@pytest.mark.engine
+def test_a_stopped_run_reports_where_its_lean_seconds_went(tmp_path):
+    """Every Lean stage draws on one budget (POLICY_STAGE_TIMEOUT), and a run that ran out of it said only "time limit reached"
+    (the 900 s failures of PRs 218-233). A stopped run's detail now lists the seconds of each stage that ran and the budget; a
+    successful run's detail is untouched."""
+    result = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "w",
+                           lake=FakeLake(tmp_path / "t", document(), timeout_at="full-qubits"), pricer=fake_pricer,
+                           full_extras=lambda raw: {4095: 416, 4096: 416}, timeout=2400)
+    assert (result["status"], result["phase"]) == ("unverified", "full-qubits")
+    assert "time limit reached while proving the full board's qubit count" in result["detail"]
+    assert "Lean seconds by stage: kernel 1, document 1, audit 1, qubits 1, widths 1, full-qubits 1;" in result["detail"]
+    assert "of the 2400 s budget" in result["detail"]
+    early = run(tmp_path / "b", build_rc=1, build_out="error: wellFormed: decide failed")[0]
+    assert "Lean seconds by stage: kernel 1;" in early["detail"]
+    assert "Lean seconds" not in run(tmp_path / "c", source="namespace PolicySubmission\n")[0]["detail"]   # nothing ran
