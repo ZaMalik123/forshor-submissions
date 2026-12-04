@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
+const { parseExact, stringifyExact } = require('./exact_json.js');
 const REPOSITORY = 'zapatacomputing/forshor-submissions';
 const SOURCE = 'TableGeneration/Submission/Policy.lean';
 // The optional LaTeX summary: text for people, never compiled or run. It is bound to the exact file at the head commit exactly as the policy is.
@@ -85,7 +86,7 @@ async function prepare({ github, context, core, run, pr, identity, result, recov
       verification.summarySource = await content(github, context, `${recovered.base}/summary.tex`, 'submission-results', { strict: true });
   } else {
     if (result.kind !== 'policy' || result.challenge !== 'forshor-policy') throw new Error('Not a policy verification result');
-    verification = JSON.parse(fs.readFileSync('artifacts/verification.json', 'utf8'));
+    verification = parseExact(fs.readFileSync('artifacts/verification.json', 'utf8'));
     if (result.policy?.digest !== verification.digest) throw new Error('Policy verification digest changed');
   }
   const source = await content(github, context, SOURCE, pr.headSha);
@@ -112,7 +113,7 @@ async function prepare({ github, context, core, run, pr, identity, result, recov
   if (receipt.pullRequest !== pr.number) throw new Error('Archived verification belongs to another PR');
   verification.ciVerification = receipt;
   fs.mkdirSync('artifacts', { recursive: true });
-  fs.writeFileSync('artifacts/verification.json', JSON.stringify(verification));
+  fs.writeFileSync('artifacts/verification.json', stringifyExact(verification));
   const evaluationKey = digest(`${pr.headSha}:${receipt.runId}:${pr.number}`);
   fs.writeFileSync('evaluation-metadata.json', JSON.stringify({
     ...(details.user.id === 358585423 && ['baseline-gpt', 'baseline-claude', 'baseline-gpt-6.2-sol', 'baseline-claude-opus-5-5', 'baseline-gpt-6.2-sol-medium', 'baseline-claude-opus-5-5-medium'].includes(details.title)
