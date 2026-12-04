@@ -718,6 +718,11 @@ APPROX_CT_CUTS = {"work": ("truncated", "leading_bit", "classic"), "data": ("tru
 SCALED_ROUTES = ("A", "B-Y", "B-ext", "B-pp")
 DEFAULT_SCALED_ROUTE = "A"
 HYBRID_BLOCK_KEY = "hybrid"
+#: The record of the lowerer a tree's hybrid theorems are read at (`hybrid_census.LOWERER_KEY`). ForShor prints it for a
+#: tree only: a band policy's theorems are read at the policy itself, so its block carrying one is refused.
+HYBRID_LOWERER_KEY = "lowerer"
+HYBRID_LOWERER_REFUSAL = ("R:hybrid-lowerer: a band policy's hybrid block carries no lowerer record: its theorems are read "
+                          "at the policy itself, and the record is a tree's")
 HYBRID_BLOCK_SCHEMA = "forshor.hybrid/v1"
 #: The QFT families a hybrid design may carry (`scratch`: the hybrid has no scratch register; `exponent`: designs are
 #: semiclassical-only). Lean refuses the others at build time; this binding refuses them again, by name, fail-closed.
@@ -870,6 +875,10 @@ def bind_comparator(policy, printed: Dict[str, Any], lean_source: str, provider=
         from export_v2 import comparator_overlay
     except ImportError:
         raise Refused("format", f"{COMPARATOR_BINDING_REFUSAL}: this checkout has no comparator overlay") from None
+    block = printed.get(HYBRID_BLOCK_KEY)
+    if provider is None and isinstance(block, dict) and HYBRID_LOWERER_KEY in block:
+        # The record is checked against a tree's provider by the binding; nothing there reads it for a band policy.
+        raise Refused("forshor", HYBRID_LOWERER_REFUSAL)
     try:
         if provider is not None:
             from export_v2 import request

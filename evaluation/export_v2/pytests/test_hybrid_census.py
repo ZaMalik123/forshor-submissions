@@ -357,6 +357,48 @@ def test_a_mutated_export_is_refused_by_name(key, mutate, cls):
     refused(d, cls)
 
 
+TREE_PRINTS = S.DATA.parents[2] / "tree_route" / "tests" / "prints"
+#: sha256 of this module as published in every `fullRun.hybrid` block (`comparator_overlay.component_rules()["census"]`).
+#: Changing the module changes every published hybrid panel, so a change here is a re-publication, never a drive-by fix.
+CENSUS_SHA256 = "f9ef7e03ed44a094618bb1cd14ea0bd916ab2929a23bb947c4d85a1c33611271"
+
+
+def tree_lowerer(case):
+    """The `lowerer` record of a hybrid block ForShor printed for a tree (`tree_route/tests/prints`)."""
+    import gzip
+    with gzip.open(TREE_PRINTS / f"{case}.print.json.gz") as f:
+        return json.load(f)["hybrid"][hc.LOWERER_KEY]
+
+
+def test_the_published_census_rule_is_unchanged():
+    """Fails if this module's bytes move: its sha256 is every hybrid panel's `componentRules.census`."""
+    import hashlib
+    from pathlib import Path
+    from export_v2 import comparator_overlay as co
+    assert hashlib.sha256(Path(hc.__file__).read_bytes()).hexdigest() == CENSUS_SHA256
+    assert co.component_rules()["census"] == CENSUS_SHA256
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("key, case", [("B", "hybrid-measured"), ("A", "hybrid-coherent")])
+def test_a_band_policy_block_carrying_a_tree_lowerer_record_is_refused(key, case):
+    """A band policy's hybrid theorems are read at the policy itself, so the block ForShor prints for it has no `lowerer`
+    record; one copied from a tree's print is refused by name by the intake's binding, which the verifier route and the
+    publisher both call (`intake_v2.bind_comparator`), before the census is bound. Production change that would fail
+    this: reading the record only when a tree's provider is given, as the census binding does (the band case then
+    passes). The plain block binds (`test_every_recorded_export_binds_and_equals_the_closed_form`), and a tree's block
+    without the record is refused (`tree_route/tests/test_tree_publication.py`)."""
+    import intake_v2
+    d = S.doc(key)
+    plain = intake_v2.bind_comparator(S.template_policy(), d, "source")
+    assert plain is not None
+    d["hybrid"][hc.LOWERER_KEY] = tree_lowerer(case)
+    with pytest.raises(intake_v2.Refused) as caught:
+        intake_v2.bind_comparator(S.template_policy(), d, "source")
+    assert (caught.value.stage, caught.value.reason) == ("forshor", intake_v2.HYBRID_LOWERER_REFUSAL)
+    assert intake_v2.HYBRID_LOWERER_KEY == hc.LOWERER_KEY
+
+
 @pytest.mark.slow
 def test_another_policy_is_refused():
     """The export's bands must be the priced policy's. Production change that would fail this: binding without the
