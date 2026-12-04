@@ -38,6 +38,9 @@ jobs:
       checks: read
 
     steps:
+      # The job's 90-minute cap starts here, not when Lean starts: the "Compute the Lean budget" step below spends only what is left.
+      - name: Record the job start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - name: Checkout trusted admission controls
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -255,12 +258,31 @@ jobs:
         working-directory: submission
         run: python3 ../verifier/scripts/test_submission_syntax_gate.py
 
+      # The Lean budget is what is left of the 90-minute job cap, not a constant: a cold environment build (or a long admission wait)
+      # that ate the time would otherwise let GitHub cancel the job with no artifact. 5400 s cap, 420 s kept for the Python
+      # stages after Lean, the diagnostics and the artifact upload, at most 2400 s, at least 120 s. The tree route uses the value as
+      # ONE budget for all its Lean stages; the band route applies it per stage.
+      - name: Compute the Lean budget
+        id: budget
+        run: |
+          now=$(date +%s)
+          started="${JOB_STARTED_AT:-$now}"
+          left=$(( 5400 - (now - started) - 420 ))
+          stage=2400
+          if [ "$left" -lt "$stage" ]; then stage=$left; fi
+          if [ "$stage" -lt 120 ]; then stage=120; fi
+          mirror=600
+          if [ "$stage" -lt "$mirror" ]; then mirror=$stage; fi
+          echo "stage=$stage" >> "$GITHUB_OUTPUT"
+          echo "mirror=$mirror" >> "$GITHUB_OUTPUT"
+          echo "Lean budget ${stage} s (${left} s left in the job after the reserve)"
+
       - name: Run verifier
         working-directory: submission
         env:
           LEAN_NUM_THREADS: '1'
-          POLICY_STAGE_TIMEOUT: '2400'
-          POLICY_MIRROR_TIMEOUT: '600'
+          POLICY_STAGE_TIMEOUT: ${{ steps.budget.outputs.stage || '2400' }}
+          POLICY_MIRROR_TIMEOUT: ${{ steps.budget.outputs.mirror || '600' }}
           TABLE_GEN_LOGIN: ${{ github.event.pull_request.user.login || 'local-check' }}
           TABLE_GEN_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           TABLE_GEN_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
