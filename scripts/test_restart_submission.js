@@ -87,12 +87,12 @@ const stale = (oldTree, newTree, extra = {}) => rig({ pr: { base: { sha: OLD } }
 
 test('a run whose base predates a changed verification input is refused with no re-run, and the message says what to do', async () => {
   const r = stale(TREE(), TREE({ lean: 'new', wf: 'w2' }));
-  await assert.rejects(go(r), /started from base 3b90346b; main is 5b41e23c and 1 verification input\(s\) changed .*evaluation\/tree_route\/lean_modules\.py.*could not be published.*close and reopen PR #9.*allow_stale_base/s);
+  await assert.rejects(go(r), /started from base 3b90346b; main is 5b41e23c and 1 verification input\(s\) changed .*evaluation\/tree_route\/lean_modules\.py.*could not be published.*push a new commit to PR #9.*allow_stale_base/s);
   assert.equal(r.calls.length, 0);
 });
 test('a dry run applies the same refusal (it exists to predict the real run)', async () => {
   const r = stale(TREE(), TREE({ lean: 'new' }));
-  await assert.rejects(go(r, { dryRun: true }), /close and reopen/); assert.equal(r.calls.length, 0);
+  await assert.rejects(go(r, { dryRun: true }), /push a new commit/); assert.equal(r.calls.length, 0);
 });
 test('only the verification workflow changed (the identity is unchanged, the result is publishable): the re-run goes ahead with a warning', async () => {
   const r = stale(TREE(), TREE({ wf: 'w2' }));

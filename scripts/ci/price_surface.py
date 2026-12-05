@@ -36,20 +36,17 @@ written -- never a derivation of the thing it guards, so none of this is circula
      The rules that do fire today are R2 and R3.
 
   R2 CACHE VALIDITY. Every committed cache must match the fingerprint it is keyed on, its schema and its model id --
-     the check `precompute.load` and `full_frontier.load` run on read and `build_epoch_input` skips entirely. This
-     has already failed in this repository's history: at `ec934ca` the four `fullalg_*.json` carried
-     `40653c51983143fb` while that tree's `full_frontier.fingerprint()` was `9749eef3826bbf40`, and the next commit
-     `0275418` exists only to fix it ("engine: rebuild the full-board caches for the new fingerprint"). Between
-     those two commits an export would have published pre-change curves under a post-change epoch.
+     the check `precompute.load` and `full_frontier.load` run on read and `build_epoch_input` skips entirely. A cache
+     whose fingerprint no longer matches would publish pre-change curves under a post-change epoch.
 
   R3 CACHE COVERAGE. This is the Qualtran hole stated exactly. The cache key is `data_fingerprint()` /
      `full_frontier.fingerprint()`, and NEITHER covers the vendored Qualtran tree or the uncovered `site_engine`
      modules. So a change there leaves every cache looking valid while its contents are wrong: `precompute.load`
      cheerfully reuses them, the boards publish pre-change numbers, and the only signal -- `engineRevision` -- says
      "the engine changed" while saying nothing about whether the derived data was regenerated. The rule: if a group
-     marked `requiresCacheRebuild` moved, `engine.cache` must have moved too. This also already fired at `ec934ca`,
-     which changed `site_engine/frontier.py` (the PhaseProduct board's Q rule) while `frontier_PP_1e-02.json` kept
-     the fingerprint `8c9bed8d89909ada` of the previous rule.
+     marked `requiresCacheRebuild` moved, `engine.cache` must have moved too. For example, a change to
+     `site_engine/frontier.py` (the PhaseProduct board's Q rule) leaves `frontier_PP_1e-02.json` with the fingerprint
+     of the previous rule.
 
 Why the epoch inputs and not the epoch itself: computing `canon.epoch_of(epoch.model_of())` needs the pinned engine
 environment (it imports the vendored Qualtran). CI's `scripts/ci` suite runs on the plain runner, so the check reads

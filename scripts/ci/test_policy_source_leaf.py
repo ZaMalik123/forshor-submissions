@@ -282,8 +282,8 @@ class FullBoardPrimitiveScopes(unittest.TestCase):
         ps.validate(text)
 
     def test_an_empty_section_before_the_declaration_is_recognised(self):
-        # Fails if `end` pops the innermost `namespace` only (the old tracker popped PolicySubmission on the section's
-        # `end`, so the declaration was read outside any namespace and the verifier added no `--qualify-readout`).
+        # Fails if `end` pops the innermost `namespace` only: an `end` closing a section would then leave PolicySubmission, the
+        # declaration would be read outside any namespace and the verifier would add no `--qualify-readout`.
         self.recognised(self.raw("section", "end", B2))
         self.recognised(self.raw("section", "end", B2, close="end PolicySubmission\n"))
 

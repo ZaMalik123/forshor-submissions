@@ -40,7 +40,7 @@ jobs:
           save-cache: 'true'
       # The ForShor build closure is the long pole of a cold generation. One thread was the safe default; use the runner's cores, at most
       # 4 and at most one thread per 4 GiB of memory (a Lean process can hold 2-7 GiB). Set the repository variable
-      # POLICY_BOOTSTRAP_THREADS (1-8) to override, for example to 1 to restore the earlier behaviour.
+      # POLICY_BOOTSTRAP_THREADS (1-8) to override, for example to 1 for a single thread.
       - name: Choose the bootstrap thread count
         env:
           THREADS_OVERRIDE: ${{ vars.POLICY_BOOTSTRAP_THREADS }}
