@@ -1,7 +1,6 @@
 """The publication gate on qualified readout and compiled full-run selections: what it now accepts, and what it still refuses.
 
-Owner decision 2026-11-24: the blanket refusal in `publish_verification` ("qualified readout receipts are local only")
-was a conservative default while readout qualification was pending. Qualification exists, so a document THIS RUN's
+`publish_verification` does not refuse qualified readout receipts outright: a document THIS RUN's
 trusted verifier produced is priced on the measured path. The refusals that make the lift safe are pinned below, each
 with the behaviour that must go red if it is removed.
 

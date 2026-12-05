@@ -14,6 +14,7 @@ Run: python3 -m unittest scripts/test_lean_slot_wait.py   (or pytest)
 import contextlib
 import io
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -110,10 +111,54 @@ class LeanSlotUnit(unittest.TestCase):
                 self.assertEqual((world.polls, world.slept), (0, 0.0))     # pgrep is not even asked
         self.assertEqual(slot_wait_budget({"RUNNER_ENVIRONMENT": "self-hosted"}), 300.0)   # a shared self-hosted runner keeps the rule
 
-    def test_a_bad_setting_falls_back_to_the_default(self):
-        for bad in ("", "soon", "nan-ish"):
-            self.assertEqual(slot_wait_budget({memcap.SLOT_WAIT_ENV: bad}), 300.0)
-        self.assertEqual(slot_wait_budget({memcap.SLOT_WAIT_ENV: "-5"}), 0.0)
+    def test_every_kind_of_setting_has_a_bounded_value(self):
+        """`FORSHOR_LEAN_SLOT_WAIT` is parsed in one place (`memcap.parse_slot_wait`); no value can make a run wait without bound."""
+        table = {"nan": 300.0, "NaN": 300.0, "-nan": 300.0, "inf": 300.0, "Infinity": 300.0, "-inf": 300.0, "-Infinity": 300.0,   # not settings: the default
+                 "1e400": 300.0, "-1e400": 300.0,                          # overflows to infinity
+                 "": 300.0, "   ": 300.0, "soon": 300.0, "nan-ish": 300.0, "0x10": 300.0, "30 s": 300.0, "\u0663\u0660": 300.0,
+                 "-5": 0.0, "-0.5": 0.0, "0": 0.0, "0.0": 0.0, "-0": 0.0,    # the rule is off
+                 "30": 30.0, " 30 ": 30.0, "1e2": 100.0, "2.5": 2.5, "+7": 7.0,
+                 "3600": 3600.0, "3601": 3600.0, "1e9": 3600.0, "99999999999999999999": 3600.0}      # a huge value is the maximum
+        for text, wanted in table.items():
+            with self.subTest(text=text):
+                self.assertEqual(memcap.parse_slot_wait(text), wanted)
+                self.assertEqual(slot_wait_budget({memcap.SLOT_WAIT_ENV: text}), wanted)
+        self.assertEqual(memcap.parse_slot_wait(None), 300.0)
+        self.assertEqual(slot_wait_budget({}), 300.0)
+
+    def test_no_setting_waits_for_ever(self):
+        for text in ("nan", "inf", "-inf", "1e9", "1e400", "", "abc", "-5", "99999999999999999999"):
+            for stage in (None, 2400, float("nan"), float("inf")):
+                with self.subTest(text=text, stage=stage):
+                    world = World(busy=3)
+                    slot = world.slot(env={memcap.SLOT_WAIT_ENV: text})
+                    try:
+                        slot.wait(stage)
+                    except LeanSlotBusy:
+                        pass
+                    self.assertLessEqual(world.slept, memcap.SLOT_WAIT_MAX)       # the fake clock stops the loop; real time would too
+                    self.assertLess(world.polls, 10000)
+
+    def test_a_stage_limit_that_is_not_a_number_allows_no_wait(self):
+        world = World(busy=3)
+        self.assertEqual(world.slot().wait(float("nan")), 0.0)
+        self.assertEqual((world.polls, world.slept), (0, 0.0))
+
+    def test_the_wait_is_cut_to_what_is_left_of_the_deadline(self):
+        world = World(busy=3)
+        deadline = memcap.Deadline(world.clock() + 70, clock=world.clock)
+        with self.assertRaises(LeanSlotBusy):
+            world.slot().wait(3600, deadline)                              # default budget 300 s, 70 s left in the job
+        self.assertEqual(world.slept, 70.0)
+        spent = World(busy=3)
+        self.assertEqual(spent.slot().wait(3600, memcap.Deadline(spent.clock() - 5, clock=spent.clock)), 0.0)   # a passed deadline allows no wait
+
+    def test_the_checkers_read_no_environment_of_their_own(self):
+        import inspect
+        for module in (cbp, ptp):
+            with self.subTest(module=module.__name__):
+                self.assertIs(module.SLOT.__class__, memcap.LeanSlot)
+                self.assertNotIn("os.environ", inspect.getsource(module), "the slot setting and the deadline come from memcap, parsed once")
 
     def test_a_machine_without_pgrep_is_not_blocked(self):
         slot = LeanSlot(env={}, clock=World().clock, sleep=World().sleep)
@@ -138,23 +183,95 @@ class LeanSlotUnit(unittest.TestCase):
         self.assertEqual(charge_wait(wrapped, 99999.0)[wrapped.index("--timeout") + 1], "1")
 
 
+class DeadlineUnit(unittest.TestCase):
+    """`memcap.Deadline`: the one wall-clock deadline every Lean stage is cut from."""
+
+    NOW = 1_800_000_000.0
+
+    def deadline(self, env, stage_timeout=None):
+        world = World()
+        return memcap.Deadline.from_env(env, stage_timeout=stage_timeout, clock=world.clock, wall=lambda: self.NOW + world.now), world
+
+    def test_the_deadline_is_the_job_start_plus_its_limit_minus_the_reserve(self):
+        deadline, world = self.deadline({"JOB_STARTED_AT": str(self.NOW - 1000)})
+        self.assertEqual(deadline.remaining(), 5400 - 420 - 1000)
+        world.now += 100
+        self.assertEqual(deadline.remaining(), 5400 - 420 - 1100)
+
+    def test_the_limit_and_the_reserve_can_be_stated(self):
+        deadline, _ = self.deadline({"JOB_STARTED_AT": str(self.NOW - 10), "POLICY_JOB_LIMIT_S": "1000", "POLICY_REPORT_RESERVE_S": "100"})
+        self.assertEqual(deadline.remaining(), 1000 - 100 - 10)
+
+    def test_a_stated_deadline_wins(self):
+        deadline, _ = self.deadline({"POLICY_JOB_DEADLINE": str(self.NOW + 77), "JOB_STARTED_AT": str(self.NOW - 1000)})
+        self.assertEqual(deadline.remaining(), 77)
+        self.assertEqual(deadline.epoch(wall=lambda: self.NOW), self.NOW + 77)
+
+    def test_without_a_job_clock_the_stage_budget_is_the_deadline(self):
+        deadline, _ = self.deadline({}, stage_timeout=2400)
+        self.assertEqual(deadline.remaining(), 2400)
+
+    def test_with_nothing_there_is_no_deadline(self):
+        deadline, _ = self.deadline({})
+        self.assertEqual(deadline.remaining(), float("inf"))
+        self.assertIsNone(deadline.epoch())
+        self.assertEqual(deadline.cap("a stage", 1234), 1234)             # only the stage's own limit applies
+
+    def test_values_that_are_not_finite_numbers_are_ignored(self):
+        for bad in ("nan", "inf", "-inf", "", "x", "1e400", "\u0663"):
+            with self.subTest(bad=bad):
+                deadline, _ = self.deadline({"JOB_STARTED_AT": bad, "POLICY_JOB_DEADLINE": bad, "POLICY_JOB_LIMIT_S": bad}, stage_timeout=2400)
+                self.assertEqual(deadline.remaining(), 2400)
+                self.assertTrue(math.isfinite(deadline.remaining()))
+        deadline, _ = self.deadline({"JOB_STARTED_AT": str(self.NOW - 10), "POLICY_JOB_LIMIT_S": "nan", "POLICY_REPORT_RESERVE_S": "-1"})
+        self.assertEqual(deadline.remaining(), 5400 - 420 - 10)           # a bad limit or reserve is the default
+        deadline, _ = self.deadline({}, stage_timeout=float("nan"))
+        self.assertEqual(deadline.remaining(), float("inf"))
+
+    def test_a_start_in_the_future_is_the_present(self):
+        deadline, _ = self.deadline({"JOB_STARTED_AT": str(self.NOW + 99999)})
+        self.assertEqual(deadline.remaining(), 5400 - 420)
+
+    def test_a_stage_is_cut_to_what_is_left(self):
+        deadline, world = self.deadline({"JOB_STARTED_AT": str(self.NOW - 4000)})            # 980 s left
+        self.assertEqual(deadline.cap("the build", 7200), 980)
+        self.assertEqual(deadline.cap("the build", 300), 300)
+        self.assertEqual(deadline.cap("the build"), 980)
+        world.now += 900
+        self.assertEqual(deadline.cap("the build", 7200), 80)
+
+    def test_a_stage_that_would_start_with_too_little_left_stops_and_names_itself(self):
+        deadline, world = self.deadline({"JOB_STARTED_AT": str(self.NOW - 4000)})
+        world.now += 925                                                  # 55 s left, a stage needs 60
+        with self.assertRaises(memcap.StageBudgetExhausted) as stop:
+            deadline.cap("ForShor's Lean build", 7200)
+        self.assertIn("ForShor's Lean build", str(stop.exception))
+        self.assertIn("55 s", str(stop.exception))
+        world.now += 100                                                  # past the deadline
+        with self.assertRaises(memcap.StageBudgetExhausted):
+            deadline.cap("the Lean mirror")
+        self.assertIn("0 s", str(memcap.StageBudgetExhausted("x", -45, 60)))   # never a negative count
+
+    def test_the_default_reserve_and_limit_are_the_workflows(self):
+        workflow = (ROOT / ".github" / "workflows" / "table-generation-submission.yml").read_text()
+        self.assertIn(f"left=$(( {int(memcap.JOB_LIMIT_S)} - (now - started) - {int(memcap.REPORT_RESERVE_S)} ))", workflow,
+                      "the budget step and `memcap.Deadline` must agree on the job's limit and the reporting reserve")
+
+
 class CheckerRun(unittest.TestCase):
     """`run` of each checker: the wait is charged to the stage's limit, and a taken slot stops before Lean starts."""
 
     def check(self, module, call):
         calls = []
-        original = subprocess.run
 
         def fake(cmd, **kw):
             calls.append((list(cmd), kw))
             return subprocess.CompletedProcess(cmd, 0, "", "")
         world = World(busy=2, frees_after=30)
-        module.SLOT = world.slot(poll=10)
-        subprocess.run = fake
-        try:
-            call()
-        finally:
-            subprocess.run = original
+        for name, value in (("SLOT", world.slot(poll=10)), ("run_group", fake), ("DEADLINE", memcap.Deadline())):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, value)
+        call()
         return calls
 
     def test_the_band_checker_charges_the_wait_to_the_stage(self):
@@ -180,13 +297,11 @@ class CheckerRun(unittest.TestCase):
 
     def test_a_hosted_runner_never_polls(self):
         world = World(busy=9)
-        cbp.SLOT = world.slot(env={"RUNNER_ENVIRONMENT": "github-hosted"})
-        original = subprocess.run
-        subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", "")
-        try:
-            cbp.run(["lake", "build", "M"], Path("."), 100)
-        finally:
-            subprocess.run = original
+        for name, value in (("SLOT", world.slot(env={"RUNNER_ENVIRONMENT": "github-hosted"})),
+                            ("run_group", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))):
+            self.addCleanup(setattr, cbp, name, getattr(cbp, name))
+            setattr(cbp, name, value)
+        cbp.run(["lake", "build", "M"], Path("."), 100)
         self.assertEqual(world.polls, 0)
 
 
@@ -204,23 +319,16 @@ class CheckerMain(unittest.TestCase):
 
     def run_main(self, module, args, tmp):
         started = []
-        original = subprocess.run
 
         def fake(cmd, **kw):
-            if cmd[0] == "pgrep":
-                return subprocess.CompletedProcess(cmd, 0, "1001\n1002\n", "")
-            if cmd[0] in ("lake", "lean") or any(part in ("lake", "lean") for part in cmd):
-                started.append(list(cmd))
-                raise AssertionError(f"Lean was started although the slot never freed: {cmd}")
-            return original(cmd, **kw)
+            started.append(list(cmd))
+            raise AssertionError(f"Lean was started although the slot never freed: {cmd}")
         world = World(busy=2)
-        module.SLOT = world.slot(env={memcap.SLOT_WAIT_ENV: "45"}, poll=15)
-        subprocess.run = fake
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):                # the checker prints its record
-                code = module.main(args)
-        finally:
-            subprocess.run = original
+        for name, value in (("SLOT", world.slot(env={memcap.SLOT_WAIT_ENV: "45"}, poll=15)), ("run_group", fake)):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, value)
+        with contextlib.redirect_stdout(io.StringIO()):                    # the checker prints its record
+            code = module.main(args)
         record = json.loads((tmp / "record.json").read_text())
         return code, record, started, world
 

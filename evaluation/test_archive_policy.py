@@ -796,9 +796,8 @@ def test_a_result_that_reprices_no_board_of_this_policy_is_refused(tmp_path):
         assert [p["policy_id"] for p in ap.read_index(checkout)["policies"]] == [HEAD]
 
 
-# --- C20 / C21: two archive checks raised byte-identical messages -------------------------------
-# The two checks are C20 and C21 above. Nothing below changes which
-# submissions are archived or refused; only the reason says which check refused.
+# --- two archive checks must not raise byte-identical messages ---------------------------------
+# Nothing below changes which submissions are archived or refused; only the reason says which check refused.
 
 def test_a_summary_rule_says_which_copy_of_the_file_it_read(remote):
     # Production change that would fail this: dropping either parenthetical from the two
@@ -806,7 +805,7 @@ def test_a_summary_rule_says_which_copy_of_the_file_it_read(remote):
     # ("empty", the size limit, the UTF-8/control-character rules) are raised once for GitHub's copy
     # at the head commit and once when the verification is cross-checked against it. An operator
     # cannot otherwise tell a bad file in the pull request from a verification that carries a
-    # different one. Census C20.
+    # different one.
     _, clone = remote
     bad = "  \n"
     with pytest.raises(ap.ArchiveRefused) as cross_check:
@@ -824,7 +823,7 @@ def test_the_duplicate_refusal_says_which_check_found_the_repeat(remote):
     # Production change that would fail this: dropping DuplicatePolicy's `source` argument, or
     # passing the same label from both sites. The readout variant planner and the writer's own
     # duplicate rules raised a byte-identical message, and the planner's refusal is sometimes caught
-    # as control flow, so an operator could not tell where the repeat was found. Census C21.
+    # as control flow, so an operator could not tell where the repeat was found.
     _, clone = remote
     archive(clone)
     # The writer's own rule, reached only when a repeat by ANOTHER participant is set to refuse: the same participant's

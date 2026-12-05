@@ -247,7 +247,7 @@ def github_summary(head_sha: str, token: str, request_json: Callable[..., Any], 
     data = base64.b64decode(doc["content"])
     why = summary_tex.problem(data)
     if why:
-        # Census C20: summary_tex.problem's three messages are raised here and again from check_summary below, so each
+        # summary_tex.problem's three messages are raised here and again from check_summary below, so each
         # route says which file it read. Here it is GitHub's copy at the head commit; there it is the carried copy.
         raise ArchiveRefused(f"{why} (the summary.tex at the pull request's head commit)")
     return data.decode("utf-8")

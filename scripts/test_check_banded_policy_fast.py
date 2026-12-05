@@ -85,6 +85,7 @@ class FakeRun:
 def run_fast(monkeypatch, tmp_path, policy, cert_out):
     fake = FakeRun(cert_out)
     monkeypatch.setattr(cbp.subprocess, "run", fake)
+    monkeypatch.setattr(cbp, "run_group", fake)
     pol = tmp_path / "policy.json"
     pol.write_text(json.dumps(policy))
     out = tmp_path / "record.json"
@@ -93,10 +94,11 @@ def run_fast(monkeypatch, tmp_path, policy, cert_out):
 
 
 PP_POLICY = PROVED[0].values[0] if PROVED else None
+LEAN_ERROR = "error: TableGeneration/RecursiveCost/BandedPolicy/Instances/SubmittedCert.lean:12:4: "   # how Lake prints an error Lean reported for a file
 
 
 def test_fast_mode_skips_the_report_and_gives_the_certificate_the_python_ladder(monkeypatch, tmp_path):
-    code, rec, fake, work = run_fast(monkeypatch, tmp_path, PP_POLICY, "error: some other failure")
+    code, rec, fake, work = run_fast(monkeypatch, tmp_path, PP_POLICY, LEAN_ERROR + "some other failure")
     assert not any("BandedPolicyReport" in " ".join(c) for c in fake.cmds), "the interpreted report must not run"
     assert rec["seconds"]["report"] == 0.0 and "report stage skipped" in rec["fast"]
     assert rec["exact_ladder"] == exact_ladder(PP_POLICY, 2048)
@@ -112,7 +114,7 @@ def test_fast_mode_names_a_failed_threshold_rule_with_the_python_mirror(monkeypa
     bad = json.loads(json.dumps(PP_POLICY))
     bad["bands"][-1]["threshold"] = 1                    # applied down to width 1: below k, degenerate limbs
     assert cbp.threshold_failure_py(bad, 2048)["kind"] in ("degenerate_limbs", "no_shrink")
-    code, rec, _, _ = run_fast(monkeypatch, tmp_path, bad, "error: chain_contracts_tight (by decide +kernel) failed")
+    code, rec, _, _ = run_fast(monkeypatch, tmp_path, bad, LEAN_ERROR + "chain_contracts_tight (by decide +kernel) failed")
     assert code == 1 and rec["rejection"]["stage"] == "threshold"
     assert "threshold too low: band" in rec["rejection"]["reason"] and "(kernel)" in rec["rejection"]["reason"]
 
@@ -134,7 +136,9 @@ def test_replay_guard_kills_keep_their_stage(monkeypatch, tmp_path, stage, outco
                 return subprocess.CompletedProcess(cmd, 1, '', 'compiler noise\n' * 500)
             return super().__call__(cmd, **kw)
 
-    monkeypatch.setattr(cbp.subprocess, 'run', GuardRun(''))
+    guard_run = GuardRun('')
+    monkeypatch.setattr(cbp.subprocess, 'run', guard_run)
+    monkeypatch.setattr(cbp, 'run_group', guard_run)
     policy, record = tmp_path / 'policy.json', tmp_path / 'record.json'
     policy.write_text(json.dumps(PP_POLICY))
     code = cbp.main([str(policy), '--target-width', '2048', '--widths', 'exact', '--fast',

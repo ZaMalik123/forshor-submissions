@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The PTP policy harness of the site (PLAN_v2 Stage 13): a PhaseTripleProduct banded policy through the PTP suite's
+"""The PTP policy harness of the site: a PhaseTripleProduct banded policy through the PTP suite's
 Lean checker at EXACT widths (`ShorTableOptimization-ptp-suite/scripts/check_ptp_policy.py --widths exact`).
 
     ./run.sh ptp-policy <policy.json> [--install]          # one site PTP policy JSON

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the accepted STO policies through the harness (PLAN_v2 Stage 3.5).
+"""Replay the accepted STO policies through the harness.
 
     python harness/replay_accepted.py [--sto DIR] [--only P52ec6fce9b57 ...] [--out DIR]
 

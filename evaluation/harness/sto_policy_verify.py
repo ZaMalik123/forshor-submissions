@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""The STO policy-mirror harness of the site (PLAN_v2 Stage 11, "STO mirror"): a banded policy, PP or PTP, through the
+"""The STO policy-mirror harness of the site: a banded policy, PP or PTP, through the
 Lean mirror `TableGeneration.RecursiveCost.BandedPolicy` of ShorTableOptimization (`scripts/check_banded_policy.py`).
 
     ./run.sh sto-policy <policy.json> [--install]          # one site policy JSON (the "Download policy JSON" format)
     ./run.sh sto-policy --seeds [S.. ...] [--install]      # the seeded planner policies, one after another
-    ... [--widths exact|scan]                              # default exact (Stage 13); scan = the Stage 11 runs
+    ... [--widths exact|scan]                              # default exact; scan = the scanned-width runs
 
-Stage 13 (2026-10-28): the PP and PTP boards price at EXACT widths, so the default is `--widths exact`
+The PP and PTP boards price at EXACT widths, so the default is `--widths exact`
 (check_banded_policy.py --widths exact of the LIVE mirror: it also proves `correct_tight`, the register semantics at the
 exact widths, and `exact_ladder`, the exact ladder at the target width, by the kernel). The seeds pin into
-`seed_exact_runs.json` / `seed_exact/` (the Stage 11 scan pin `seed_sto_mirror_runs.json` is kept as history). PTP
+`seed_exact_runs.json` / `seed_exact/` (the scanned-width pin `seed_sto_mirror_runs.json` is kept for comparison). PTP
 seeds go through the PTP suite instead (`harness/ptp_policy_verify.py`, `./run.sh ptp-policy`).
 
-Process groups (Stage 13, task d): the checker runs under `harness/pgroup_stage.py`, which starts each of its stages in
+Process groups: the checker runs under `harness/pgroup_stage.py`, which starts each of its stages in
 its own process group and kills the group on a stage timeout (before, a timeout killed `lake` and left its `lean`).
-Memory (Stage 13): memcap 8 GB on the whole check and on each replay; before starting it WAITS while two or more `lean`
+Memory: memcap 8 GB on the whole check and on each replay; before starting it WAITS while two or more `lean`
 processes run (the shared-machine rule), and one run at a time.
 
 The build tree is `$STO_POLICY_BUILD` (default `../ShorTableOptimization-policy-mirror`, next to this package).
@@ -58,9 +58,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 ENGINE = ROOT / "engine"
 SEEDS = ENGINE / "data" / "forshor_submitted"
-PIN = SEEDS / "seed_sto_mirror_runs.json"            # Stage 11, scanned widths (history)
+PIN = SEEDS / "seed_sto_mirror_runs.json"            # scanned widths
 EVIDENCE = SEEDS / "seed_sto_mirror"
-PIN_EXACT = SEEDS / "seed_exact_runs.json"            # Stage 13, exact widths (PP: this harness; PTP: ptp_policy_verify)
+PIN_EXACT = SEEDS / "seed_exact_runs.json"            # exact widths (PP: this harness; PTP: ptp_policy_verify)
 EVIDENCE_EXACT = SEEDS / "seed_exact"
 PGROUP = HERE / "pgroup_stage.py"
 WORK = ROOT / ".cache" / "sto_policy_work"
@@ -236,7 +236,7 @@ def install(sid: str, res: Dict[str, Any], widths: str = "scan") -> None:
                                    + (" --widths scan" if widths == "scan" and res.get("checker", "sto-mirror") == "sto-mirror" else "")}
     pin["runs"] = dict(sorted(pin["runs"].items()))
     if widths == "exact":
-        pin["note"] = ("Stage 13 (2026-10-28): Lean runs of the re-planned seeds at EXACT widths. PP: harness/sto_policy_verify.py "
+        pin["note"] = ("Lean runs of the re-planned seeds at EXACT widths. PP: harness/sto_policy_verify.py "
                        "-> ShorTableOptimization-policy-mirror scripts/check_banded_policy.py --widths exact (live mirror); "
                        "PTP: harness/ptp_policy_verify.py -> ShorTableOptimization-ptp-suite scripts/check_ptp_policy.py "
                        "--widths exact. verdict accepted = every stage passed (kernel check, kernel replay per module, "
@@ -287,7 +287,7 @@ def main(argv=None) -> int:
     ap.add_argument("--target-width", type=int, default=TARGET_WIDTH)
     ap.add_argument("--timeout", type=int, default=STAGE_TIMEOUT_S)
     ap.add_argument("--widths", choices=("exact", "scan"), default="exact",
-                    help="exact (default, Stage 13: the boards' widths) or scan (the Stage 11 runs)")
+                    help="exact (default: the boards' widths) or scan (the scanned-width runs)")
     ap.add_argument("--out", help="write the summary JSON here (single policy)")
     a = ap.parse_args(argv)
     if (a.policy is None) == (a.seeds is None):

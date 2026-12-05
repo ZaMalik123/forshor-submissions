@@ -31,13 +31,13 @@ Stages (each timed; the first failure stops the run and is recorded):
            or the site entry's `ladder` -- must never declare a working width
            below STO's scan (`BandedPolicy.declOK`); otherwise rejected here
   audit    `accepted`, `correct`, `correct_reg` (register-width soundness),
-           `capacity`, `chain_contracts` (scan mode; exact mode: the threshold-rule theorems), plus `bands_contract` (F6, emitted when
+           `capacity`, `chain_contracts` (scan mode; exact mode: the threshold-rule theorems), plus `bands_contract` (band contraction, emitted when
            the report finds it true; advisory otherwise) and `declared_widths` /
            `declared_correct` (when a ladder is declared): axioms within
            {propext, Classical.choice, Quot.sound}, no sorryAx, and the types of
            `correct` and `correct_reg` equal to the pinned statements
 
-Width rule (`--widths`, default `scan`, which keeps the 2026-10-28 records as they were):
+Width rule (`--widths`, default `scan`):
 
   scan     the declared ladder is checked against STO's scan (`declOK`), as above
   exact    the declared ladder -- or, if none is declared, the exact ladder the report
@@ -60,7 +60,7 @@ Width rule (`--widths`, default `scan`, which keeps the 2026-10-28 records as th
            `correct_at_target` (`evalPhaseRegTight N φ xs = φ * ∏ xs` on operands fitting N) and
            `exact_ladder_at_target` (`ladderTight N = exactLadder ∧ chainContractsTight N = true`).
            A declared ladder must obey the same rule (`declThresholdOK`, theorem `declared_thresholds`):
-           otherwise rejected at `threshold` (HG7 T1).
+           otherwise rejected at `threshold`.
 
 --fast (exact mode only): skip the `report` stage. That stage is Lean's INTERPRETER evaluating each band's `check` (State is a
 function, so every operation adds a closure that the interpreter never memoises: the cost doubles every ~10 operations, hours for
@@ -72,7 +72,9 @@ not build. Not evaluated in fast mode: the scan ladder, the advisory `bands_cont
 rejections of the report (the same failures are caught by the kernel, with the build log as the reason).
 Same shape as `check_ptp_policy.py --fast`.
 
-Exit 0 = accepted, 1 = rejected (record says which stage and why), 2 = usage.
+Exit 0 = accepted, 1 = rejected (record says which stage and why), 2 = usage, 3 = could not complete (a tool failed or the
+checker itself failed on the policy; the record's verdict is `incomplete`). A memory or time limit is recorded as a rejection at
+the stage `memory` or `timeout`, which the intake reads as a resource stop and never as a verdict.
 """
 from __future__ import annotations
 
@@ -91,7 +93,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from memcap import LeanSlot, LeanSlotBusy, charge_wait, limit_rejection  # noqa: E402
+from memcap import (Deadline, LeanSlot, LeanSlotBusy, LeanStop, StageBudgetExhausted, apply_stop, charge_wait,  # noqa: E402
+                    exception_stop, lean_stop, limit_rejection, run_group, tool_failure)
 from policy_json_to_lean import PolicyError, ladder_of, render  # noqa: E402
 
 INST = Path("TableGeneration/RecursiveCost/BandedPolicy/Instances")
@@ -103,7 +106,7 @@ FULL_LIBRARY = [f"{B}.Interp", f"{B}.Defs", f"{B}.Semantics", f"{B}.Submission",
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 HEADLINE = ("accepted", "correct", "correct_reg", "capacity")
 SCAN_CHAIN = ("chain_contracts",)
-# Emitted only when they hold / apply: F6 band contraction, and the declared-ladder width check.
+# Emitted only when they hold / apply: band contraction, and the declared-ladder width check.
 OPTIONAL = ("bands_contract", "declared_widths", "declared_correct")
 EXACT = ("correct_tight", "exact_ladder", "declared_tight_widths", "declared_tight_correct",
          "chain_contracts_tight", "thresholds_at_target", "correct_at_target", "exact_ladder_at_target")
@@ -195,31 +198,64 @@ class Reject(Exception):
 
 
 SLOT = LeanSlot(poll=15.0)
+#: The one deadline of this run (see `memcap.Deadline`): every Lean command is cut from it. Set from the environment by `main`.
+DEADLINE = Deadline()
 
 
 def wait_for_lean_slot(stage_timeout=None):
     """Machine rule: do not start a Lean process while two or more are already running. The wait is bounded (memcap.LeanSlot:
     `FORSHOR_LEAN_SLOT_WAIT` seconds in total over the run, 300 by default, none on a GitHub-hosted runner) and never longer than
-    the stage's own limit; it returns the seconds waited, and a slot that stays taken is a `timeout` stop (the intake reports
-    that stage as Incomplete, not as a refusal) whose reason says another Lean process held the slot."""
+    the stage's own limit or what is left of the deadline; it returns the seconds waited, and a slot that stays taken is a `timeout` stop
+    (the intake reports that stage as Incomplete, not as a refusal) whose reason says another Lean process held the slot."""
     try:
-        return SLOT.wait(stage_timeout)
+        return SLOT.wait(stage_timeout, DEADLINE)
     except LeanSlotBusy as busy:
         raise Reject("timeout", str(busy)) from None
 
 
-def run(cmd, cwd, timeout):
+def stage_cap(stage, wanted):
+    """The seconds `stage` may run: `wanted` cut to what is left of the deadline. A stage that would start with too little left is a `timeout` stop."""
+    try:
+        return DEADLINE.cap(stage, wanted)
+    except StageBudgetExhausted as exhausted:
+        raise Reject("timeout", str(exhausted)) from None
+
+
+def run(cmd, cwd, timeout, stage="a Lean command"):
+    """Run one command in its own process group, for at most `timeout` seconds and never past the deadline. A command that would start with too
+    little time left, or that reaches its limit, is a `timeout` stop naming `stage`."""
+    cap = stage_cap(stage, timeout)
     waited = 0.0
     if "lake" in cmd or "lean" in cmd:
-        waited = wait_for_lean_slot(timeout)
+        waited = wait_for_lean_slot(cap)
+    limit = max(cap - waited, 1)
     t0 = time.monotonic()
     # the wait counts against the stage: its limit (and a memcap-wrapped command's own limit) shrinks by what was waited
-    p = subprocess.run(charge_wait(cmd, waited), cwd=cwd, capture_output=True, text=True, timeout=max(timeout - waited, 1))
-    return p, round(time.monotonic() - t0, 2)
+    p = run_group(charge_wait(cmd, waited), cwd=cwd, timeout=limit)
+    seconds = round(time.monotonic() - t0, 2)
+    if getattr(p, "outcome", None) == "timeout":
+        bound = "all that was left of the job's time budget" if cap < timeout else "its own limit"
+        raise Reject("timeout", f"{stage} reached its time limit ({limit:.0f} s, {bound})")
+    return p, seconds
+
+
+def stage_failed(p, doing, stage, reason, detail=""):
+    """The exception for a stage command that did not succeed: a limit or tool stop when its own exit status or Lean's limit messages say so,
+    otherwise the rejection `reason` at `stage` (Lean reported an error in the generated module)."""
+    return lean_stop(p, doing) or Reject(stage, reason, detail)
 
 
 def norm(s: str) -> str:
     return " ".join(s.split())
+
+
+def read_json_object(path):
+    """The JSON object in `path`, or {} when the file is empty, unreadable or not an object (memcap's record is best effort)."""
+    try:
+        value = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def main(argv=None) -> int:
@@ -241,7 +277,9 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.fast and a.widths != "exact":
         ap.error("--fast needs --widths exact")
+    global DEADLINE
     SLOT.reset()
+    DEADLINE = Deadline.from_env()
 
     raw = Path(a.policy_json).read_bytes()
     rec = {"tool": "check_banded_policy", "started": datetime.now(timezone.utc).isoformat(),
@@ -287,10 +325,10 @@ def main(argv=None) -> int:
         if stale.exists():
             stale.unlink()
 
-        p, s = run(["lake", "build", DATA_MOD], work, a.timeout)
+        p, s = run(["lake", "build", DATA_MOD], work, a.timeout, "the build of the data module")
         rec["seconds"]["data"] = s
         if p.returncode:
-            raise Reject("data", "data module does not elaborate", (p.stdout + p.stderr)[-4000:])
+            raise stage_failed(p, "the build of the data module", "data", "data module does not elaborate", (p.stdout + p.stderr)[-4000:])
 
         if a.fast:
             from exact_width import exact_ladder as python_exact_ladder
@@ -304,10 +342,10 @@ def main(argv=None) -> int:
                              "ladder": None, "tight_ladder": python_exact_ladder(doc, a.target_width)}
         else:
             p, s = run(["lake", "env", "lean", "--run", "scripts/BandedPolicyReport.lean", "--", str(a.target_width)],
-                       work, a.timeout)
+                       work, a.timeout, "the interpreted report")
             rec["seconds"]["report"] = s
             if p.returncode:
-                raise Reject("report", "report failed", (p.stdout + p.stderr)[-4000:])
+                raise stage_failed(p, "the interpreted report", "report", "report failed", (p.stdout + p.stderr)[-4000:])
             rec["report"] = json.loads(p.stdout.strip().splitlines()[-1])
         fast = bool(rec["report"].get("fast"))
         if not fast and not rec["report"]["check"]:
@@ -321,7 +359,7 @@ def main(argv=None) -> int:
             if not fast:
                 rec["scan_ladder"] = rec["report"]["ladder"]
             if "chain_contracts_tight" not in rec["report"]:
-                raise Reject("report", "report lacks chain_contracts_tight")
+                raise LeanStop("deterministic", "report", "the report does not state chain_contracts_tight, which the checker needs")
             if not fast and rec["report"]["chain_contracts_tight"] is not True:
                 f = rec["report"].get("threshold_failure")
                 if not f:
@@ -361,10 +399,13 @@ def main(argv=None) -> int:
         rec["lean_sha256"] = {"Submitted.lean": hashlib.sha256(data_src.encode()).hexdigest(),
                               "SubmittedCert.lean": hashlib.sha256(cert_src.encode()).hexdigest()}
 
-        p, s = run(["lake", "build", CERT_MOD], work, a.timeout)
+        p, s = run(["lake", "build", CERT_MOD], work, a.timeout, "the build of the certificate")
         rec["seconds"]["cert"] = s
         if p.returncode:
             out = p.stdout + p.stderr
+            stopped = lean_stop(p, "the build of the certificate")
+            if stopped:
+                raise stopped
             if "chain_contracts_tight" in out:
                 f = threshold_failure_py(doc, a.target_width) if fast else None
                 if f:       # fast mode has no report to name the band: the Python mirror does (diagnostic; the kernel already decided)
@@ -380,19 +421,28 @@ def main(argv=None) -> int:
         mods = [DATA_MOD, CERT_MOD] + (FULL_LIBRARY if a.full_replay else [])
         for mod in mods:
             nonce = secrets.token_hex(8)
-            memlog = Path(tempfile.mkstemp(suffix=".mem.json")[1])
+            doing = f"the trusted replay of {mod.rsplit('.', 1)[-1]}"
+            inner = stage_cap(doing, a.timeout)
+            handle, name = tempfile.mkstemp(suffix=".mem.json")
+            os.close(handle)
+            memlog = Path(name)
             p, s = run([sys.executable, str(ROOT / "scripts" / "memcap.py"), "--cap-gb", str(a.cap_gb),
-                        "--timeout", str(a.timeout), "--log", str(memlog), "--",
+                        "--timeout", str(int(inner)), "--log", str(memlog), "--",
                         "lake", "env", "lean", "--run", "scripts/trusted/ReplayPrefix.lean", "--", nonce, mod, mod],
-                       work, a.timeout + 60)
-            mem = json.loads(memlog.read_text()) if memlog.stat().st_size else {}
+                       work, inner + 60, doing)
+            mem = read_json_object(memlog)
             rec["seconds"]["replay:" + mod.rsplit(".", 1)[-1]] = s
             stopped = limit_rejection(mem)
             if stopped:
                 raise Reject(*stopped, json.dumps(mem))
+            failed = tool_failure(mem)
+            if failed:
+                raise LeanStop("tool", doing, f"{doing} could not be supervised ({failed})")
             lines = p.stdout.splitlines()
             if f"AF_TRUSTED_{nonce}" not in lines:
-                raise Reject("replay", f"{mod}: no trusted output ({mem.get('outcome')})", (p.stdout + p.stderr)[-4000:])
+                if p.returncode == 0:
+                    raise LeanStop("deterministic", doing, f"{doing} ended normally but printed no verdict", (p.stdout + p.stderr)[-4000:])
+                raise stage_failed(p, doing, "replay", f"{mod}: no trusted output ({mem.get('outcome')})", (p.stdout + p.stderr)[-4000:])
             rj = json.loads(lines[lines.index(f"AF_TRUSTED_{nonce}") + 1])
             rec["replay"]["modules"].append({"module": mod, "verdict": rj["verdict"], "decls": rj.get("decls"),
                                              "peak_gb": mem.get("peak_gb"), "seconds": mem.get("seconds"), "memory": mem})
@@ -410,16 +460,16 @@ def main(argv=None) -> int:
         for h in expected:
             t = thms.get(f"{NS}.{h}")
             if t is None:
-                raise Reject("audit", f"{h} missing from the replayed environment")
+                raise LeanStop("deterministic", "audit", f"{h} is missing from the replayed environment, which the generated certificate declares")
             if t["sorry"] or not set(t["axioms"]) <= ALLOWED_AXIOMS:
                 raise Reject("audit", f"{h}: axioms {t['axioms']}")
             audit[h] = {"axioms": sorted(t["axioms"]), "type": t["type"]}
         if norm(audit["correct"]["type"]) != norm(PINNED_CORRECT):
-            raise Reject("audit", "statement pin mismatch for `correct`", audit["correct"]["type"])
+            raise LeanStop("deterministic", "audit", "the replayed statement of `correct` is not the pinned one", audit["correct"]["type"])
         if norm(audit["correct_reg"]["type"]) != norm(PINNED_CORRECT_REG):
-            raise Reject("audit", "statement pin mismatch for `correct_reg`", audit["correct_reg"]["type"])
+            raise LeanStop("deterministic", "audit", "the replayed statement of `correct_reg` is not the pinned one", audit["correct_reg"]["type"])
         if a.widths == "exact" and norm(audit["correct_tight"]["type"]) != norm(PINNED_CORRECT_TIGHT):
-            raise Reject("audit", "statement pin mismatch for `correct_tight`", audit["correct_tight"]["type"])
+            raise LeanStop("deterministic", "audit", "the replayed statement of `correct_tight` is not the pinned one", audit["correct_tight"]["type"])
         if a.widths == "exact":
             pins = target_pins(a.target_width)
             if declared is not None:
@@ -427,21 +477,27 @@ def main(argv=None) -> int:
                                                "TableGeneration.PolicyMirror.Instances.Submitted.declared) Bool.true")
             for h, pin in pins.items():
                 if norm(audit[h]["type"]) != norm(pin):
-                    raise Reject("audit", f"statement pin mismatch for `{h}`", audit[h]["type"])
+                    raise LeanStop("deterministic", "audit", f"the replayed statement of `{h}` is not the pinned one", audit[h]["type"])
         rec["audit"] = audit
         rec["verdict"] = "accepted"
     except Reject as e:
         rec["verdict"] = "rejected"
         rec["rejection"] = {"stage": e.stage, "reason": e.reason, "detail": e.detail}
+    except LeanStop as e:
+        apply_stop(rec, e)
+    except StageBudgetExhausted as e:
+        apply_stop(rec, LeanStop("timeout", e.stage, str(e)))
     except subprocess.TimeoutExpired as e:
         rec["verdict"] = "rejected"
         rec["rejection"] = {"stage": "timeout", "reason": str(e)}
+    except Exception as e:      # the checker's own failure on the policy it was given: never a rejection of the policy
+        apply_stop(rec, exception_stop(e))
     rec["finished"] = datetime.now(timezone.utc).isoformat()
     out = json.dumps(rec, indent=1, ensure_ascii=False)
     if a.out:
         Path(a.out).write_text(out)
     print(out)
-    return 0 if rec["verdict"] == "accepted" else 1
+    return {"accepted": 0, "rejected": 1}.get(rec["verdict"], 3)
 
 
 if __name__ == "__main__":

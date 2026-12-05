@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The STO Lean harness of the site (PLAN_v2 Stage 3.1): a submission goes through Lean, then through Python.
+"""The STO Lean harness of the site: a submission goes through Lean, then through Python.
 
     python harness/sto_verify.py verify  <submission> [--sto DIR] [--out DIR] [--install] [--refresh]
     python harness/sto_verify.py preflight <submission> [--sto DIR]

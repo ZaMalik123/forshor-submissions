@@ -40,7 +40,7 @@ def build_request(policy_json: Dict[str, Any], *, model: Dict[str, Any], store: 
     `qft_overlay` on the coherent run, exactly as `_build_request` prices any design. None (every other caller) builds the
     request it always built."""
     # A coherent export carrying an approximate-QFT driver or a PhaseProduct leaf (`compiled`, the publisher passes it
-    # only then) is priced with it at every delta; without one this is the call it has always been.
+    # only then) is priced with it at every delta; without one this is the plain call.
     leaf = leaf_of(compiled) if compiled is not None else None
     aqft = aqft_of(without_leaf(compiled)) if compiled is not None else None
     return _build_request(policy_json, model=model, store=store, head_sha=head_sha, pull_number=pull_number,

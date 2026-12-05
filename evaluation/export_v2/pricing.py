@@ -63,7 +63,7 @@ def price_views(policy: Any, title: str, delta_key: str, boards: Iterable[str], 
 
     `primitive` is the compiled `submitted_primitive` selector and `preparation` its attested catalyst words,
     for the STANDALONE B2/B3 primitive on the single-product boards. Both default to None, and with None the
-    single-product branch is the call it has always been -- no key is added to the view, so every panel ever published is
+    single-product branch is the plain call -- no key is added to the view, so every panel ever published is
     byte-identical. Like `measured` and `design`, the primitive is priced OUTSIDE the engine, by
     `primitive_overlay.project`, on top of the frozen default view; the engine's own default price in that view is not
     touched, which is what keeps the default panels' digests unmoved.
@@ -81,7 +81,7 @@ def price_views(policy: Any, title: str, delta_key: str, boards: Iterable[str], 
     `full_primitive` is the same compiled selector for the FULL order-finding board: catalyticB2 priced by
     `full_board_primitive` on top of the frozen full view (`project_reference` with the design and the readout of this
     call; `project_hybrid` beside a `hybrid`), the pool divided once and the run's one phase gradient shared. It
-    defaults to None, and with None the full branch is the call it has always been (no key is added). With synthesis
+    defaults to None, and with None the full branch is the plain call (no key is added). With synthesis
     methods as well (`fallback`), the scopes the methods name stay rotations in the primitive's projection (one method
     per site), and the methods' terms are priced on the primitive's own tolerance and rate
     (`full_board_primitive.expected_with`); a global method beside the primitive prices the rotations it does not kick
