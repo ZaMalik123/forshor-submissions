@@ -496,23 +496,24 @@ def check(root=None, base=None, hosted=False):
     try:
         logged(root, 'Checking the submission in Lean', [sys.executable, 'scripts/verifier.py',
                '--out-dir', str(artifacts)], cache, env)
-    except UserError:
+    except UserError as error:
         line = stage_seconds(artifacts, limits)
         if line:
             print(line)
         failure = first_failed_check(read_check_result(outcome))
         if failure:
-            raise UserError(f'Verification failed at {check_text(failure.get("name"), "verification")}: '
-                            f'{check_text(failure.get("details"), "no details available")}. '
-                            f'Read {summary}') from None
-        raise
+            raise UserError(stop_message(failure, f'Read {summary}')) from None
+        raise UserError(f'Verification could not complete (not a verdict on your policy): the checker stopped before it wrote a result. {error}') from None
     line = stage_seconds(artifacts, limits)
     if line:
         print(line)
     result = read_check_result(outcome)
     if not result or result.get('status') != 'success' or result.get('phase') != 'full':
         details = summary if summary.is_file() else artifacts.parent / 'checking-the-submission-in-lean.log'
-        raise UserError(f'Full verification did not succeed. Read {details}')
+        failure = first_failed_check(result)
+        if failure:
+            raise UserError(stop_message(failure, f'Read {details}'))
+        raise UserError(f'Verification could not complete (not a verdict on your policy): full verification did not succeed. Read {details}')
     if fingerprint(root, base) != digest:
         raise UserError('The submission changed during verification. Run ./forshor check again.')
     state = read_state(root)
@@ -607,47 +608,93 @@ def read_check_result(path):
 
 def first_failed_check(result):
     if isinstance(result, dict) and result.get('status') == 'failure' and isinstance(result.get('checks'), list):
-        return next((c for c in result['checks'] if isinstance(c, dict) and c.get('status') == 'failure'), None)
+        return next((c for c in result['checks'] if isinstance(c, dict) and c.get('status') != 'success'), None)
 
 
 def check_text(text, fallback):
     return ' '.join(''.join(c for c in str(text or '')[:900] if c.isprintable() or c in '\t\n').split()) or fallback
 
 
+# How a failed check reads to a participant, by fault class (the same words as `classify` and `buildComment` in scripts/ci/notify_submitters.js; this file is
+# distributed alone, so it carries its own copy and a shared test keeps the two in step):
+#   verdict        "Rejected: ..." with the reason: the submission is shown invalid.
+#   limit          "Stopped: memory limit reached." / "Stopped: time limit reached." and "This is not a verdict on your policy."
+#   tool           "Verification could not complete (not a verdict on your policy): <what>."
+#   deterministic  "Verification stopped (deterministic): <what>." The same policy gives the same stop, so it is not retried unchanged.
+# A stop is recognised ONLY from the check's name (`memory`, `timeout`, `verification`, ...) or from the verifier's own sentence at the very start of the detail.
+# Participant-controlled text (Lean output, file contents) follows that sentence and can never produce or mimic it, so no phrase elsewhere in a detail counts.
+STOP_SENTENCE = re.compile(r'the verification could not complete \((a tool failed, )?not a verdict on the policy\):\s*')
+DETERMINISTIC_MARK = '[deterministic: '
+GUARD_KILL = {'memory': re.compile(r'killed: memory [\d.]+ [KMG]i?B > cap [\d.]+ [KMG]i?B'), 'timeout': re.compile(r'killed: timeout [\d.]+ s')}
+NOT_A_VERDICT_CHECKS = {'trees', 'verification', 'verifier exception'}
+LIMIT_CHECKS = {'harness', 'killed', 'epoch', 'publisher'}
+PROOF_CHECKS = {'forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies'}
+CHANGED_FILES_VERDICTS = ('only TableGeneration/Submission/Policy.lean', 'a submission needs a policy')
+NOT_A_VERDICT = 'This is not a verdict on your policy.'
+
+
+def check_name(name):
+    """A check name reduced to a short plain label, as the notifier does (anything else is `unknown`)."""
+    return name if isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _.:-]{0,40}', name) else 'unknown'
+
+
+def limit_stop(kind, where):
+    if kind == 'memory':
+        return (f'Stopped: memory limit reached. {NOT_A_VERDICT}\n'
+                "We're working towards supporting submissions that need more memory. "
+                f'You do not need to rewrite your policy solely because of this message. {where}')
+    return f'Stopped: time limit reached. {NOT_A_VERDICT} You do not need to rewrite your policy solely because of this message. {where}'
+
+
+def stop_message(failed, where):
+    """The participant's words for the first failed check of a result, whichever route made it. `where` says where to read more."""
+    name = check_name(failed.get('name'))
+    detail = str(failed.get('details') or '')
+    sentence = STOP_SENTENCE.match(detail)
+    rest = detail[sentence.end():] if sentence else ''
+    if name == 'memory' or GUARD_KILL['memory'].match(detail) or rest.startswith('memory limit ('):
+        return limit_stop('memory', where)
+    if name == 'timeout' or GUARD_KILL['timeout'].match(detail) or rest.startswith('time limit reached'):
+        return limit_stop('time', where)
+    deterministic = detail.startswith(DETERMINISTIC_MARK) or rest.startswith(DETERMINISTIC_MARK)
+    if name in NOT_A_VERDICT_CHECKS:
+        kind = 'deterministic' if deterministic else 'tool'
+    elif name == 'changed files' and not detail.startswith(CHANGED_FILES_VERDICTS):
+        kind = 'tool'
+    elif name in LIMIT_CHECKS:
+        kind = 'limits'
+    elif sentence:
+        tool = not deterministic and (bool(sentence.group(1)) or 'maximum recursion depth has been reached' in rest or name in {'toolchain', 'setup'})
+        kind = 'tool' if tool else 'deterministic'
+    else:
+        kind = 'verdict'
+    what = check_text(rest or detail, 'see run summary')
+    if kind == 'tool':
+        return f'Verification could not complete (not a verdict on your policy): {what}. {where}'
+    if kind == 'limits':
+        return f'Verification could not complete (not a verdict on your policy): a time or resource limit was reached ({name}): {what}. {where}'
+    if kind == 'deterministic':
+        return (f'Verification stopped (deterministic): {what}. Running the same policy again gives the same stop, so do not retry unchanged; '
+                f'it may need a change to your policy (see the detail), and the maintainers can say if it does not. {where}')
+    if name in PROOF_CHECKS:
+        return f'Rejected: proof check failed ({name}): {check_text(detail, "see run summary")}. {where}'
+    return f'Rejected: submission not accepted ({name}): {check_text(detail, "see run summary")}. {where}'
+
+
 def hosted_failure(verification, result=None):
     """Why a hosted verification did not pass. The conclusion alone cannot say whose fault it is, so do not blame the submission."""
     details_url = f'Details: {verification["html_url"]}'
-    if verification['conclusion'] == 'timed_out':
-        return f'Stopped: time limit reached. This is not a verdict on your policy. {details_url}'
-    if verification['conclusion'] == 'action_required':
-        return f'Waiting for a maintainer to approve the GitHub Actions run. {details_url}'
+    conclusion = verification['conclusion']
+    if conclusion == 'timed_out':
+        return limit_stop('time', details_url)
+    if conclusion == 'action_required':
+        return f'Waiting for a maintainer to approve the GitHub Actions run. {NOT_A_VERDICT} {details_url}'
     failed = first_failed_check(result)
-    if failed and verification['conclusion'] == 'failure':
-        name, detail = check_text(failed.get('name'), 'verification'), str(failed.get('details', ''))
-        # The verifier's own sentence for a stop that is not a verdict (the tree route names the check after the stage: full-qubits, widths, kernel...).
-        # Keep it in step with NOT_A_VERDICT_TEXT in scripts/ci/notify_submitters.js.
-        unfinished = re.match(r'the verification could not complete \((?:a tool failed, )?not a verdict on the policy\):\s*', detail)
-        rest = detail[unfinished.end():] if unfinished else ''
-        if name == 'memory' or rest.startswith('memory limit (') or re.search(r'killed: memory [\d.]+ G(?:i)?B > cap [\d.]+ G(?:i)?B', detail):
-            return ('Stopped: memory limit reached. This is not a verdict on your policy.\n'
-                    "We're working towards supporting submissions that need more memory. "
-                    f'A maintainer can retry verification when more capacity is available. {details_url}')
-        if name == 'timeout' or rest.startswith('time limit reached') or re.search(r'killed: timeout [\d.]+ s', detail):
-            return f'Stopped: time limit reached. This is not a verdict on your policy. {details_url}'
-        # One table with `classify` in scripts/ci/notify_submitters.js (APPLY_PLAN 3a): limits, tool/setup and recursion-depth stops are "not a verdict";
-        # every other stop the verifier cannot complete is deterministic (the same policy gives the same stop; it may need a change).
-        if unfinished:
-            tool = 'a tool failed' in unfinished.group(0) or 'maximum recursion depth has been reached' in rest or name in {'toolchain', 'setup', 'verification'}
-            if tool and '[deterministic: ' not in rest:
-                return (f'Verification could not complete (not a verdict on your policy): {check_text(rest, "see run summary")}. {details_url}')
-            # Every other stop the verifier cannot complete is deterministic: the same policy gives the same stop, and it may need a change (see the detail).
-            return (f'Verification stopped (deterministic): {check_text(rest, "see run summary")}. Running the same policy again gives the same stop, so do not '
-                    f'retry unchanged; it may need a change to your policy (see the detail), and the maintainers can say if it does not. {details_url}')
-        if name in {'forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies'}:
-            return f'Proof check failed ({name}): {check_text(detail, "see run summary")}. {details_url}'
-        if name in {'format', 'lexical', 'policy-source', 'summary'}:
-            return f'Submission did not pass the {name} check: {check_text(detail, "see run summary")}. {details_url}'
-    return (f'The hosted Lean verification did not pass ({verification["conclusion"]}). {details_url}\n'
+    if failed and conclusion == 'failure':
+        return stop_message(failed, details_url)
+    ended = {'cancelled': 'the run was cancelled before it finished', 'startup_failure': 'the run could not start on the runner'}.get(
+        conclusion, f'the run ended ({conclusion}) without a result the checker can read')
+    return (f'Verification could not complete (not a verdict on your policy): {ended}. {details_url}\n'
             'Open the run summary: it names the check that failed. If that is the hosted environment (for example `trees`: the runner has no '
             'prepared Lean trees), the cause is the hosted setup and not your policy; `./forshor check` verifies the same file locally. '
             'If it names your policy, fix it and run ./forshor submit again.')
