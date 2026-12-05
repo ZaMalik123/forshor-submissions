@@ -6,20 +6,20 @@
 - Use it when you prepare a ForShor challenge submission for a human.
 - Each rule has a stable id, `RULE-nnn`.
 - Each section groups rules of one kind.
-- If a document of the `forshor-submissions` repository differs from this document, tell the human. Follow the message of `./forshor check` (RULE-238).
+- If a document of the `forshor-submissions` repository differs from this document, tell the human. Follow the message of `./forshor check` (RULE-243).
 - Tell the human the actual result of each check.
 
 ## Warnings
 
-WARNING: Do not run code from a pull request of another account with credentials in the environment (RULE-203).
+WARNING: Do not run code from a pull request of another account with credentials in the environment (RULE-208).
 
-WARNING: Do not edit any file under `evaluation/engine/` (RULE-206).
+WARNING: Do not edit any file under `evaluation/engine/` (RULE-211).
 
-WARNING: Run `./forshor submit` only when the human asks you to submit (RULE-201).
+WARNING: Run `./forshor submit` only when the human asks you to submit (RULE-206).
 
-CAUTION: A hosted check that fails uses quota (RULE-192).
+CAUTION: A hosted check that fails uses quota (RULE-197).
 
-CAUTION: A stop is not a refusal, and a stop is not a pass (RULE-181).
+CAUTION: A stop is not a refusal, and a stop is not a pass (RULE-182).
 
 CAUTION: A local price can be different from the board price (RULE-163).
 
@@ -52,7 +52,7 @@ CAUTION: The `slicedAdd` line changes the price (RULE-083).
 | hosted check | The check that runs on GitHub after the pull request exists. The harness calls it verification. It uses quota. |
 | proof check | The Lean stage of a check. A failure gives `Rejected: proof check failed`. |
 | source gate | The text check of `Policy.lean` before Lean builds the file. |
-| refusal | A message that says the submission is not valid. It starts with `Rejected:`. A source gate message is a refusal. It follows `Rejected: submission not accepted`. |
+| refusal | A message that says the submission is not valid. It starts with `Rejected:`. A local refusal by the gate starts with `ForShor: <python> <path>/policy_source.py failed.` |
 | stop | An end of a check that is not a verdict. A stop is a limit stop, a tool stop, or a deterministic stop. |
 | limit stop | A stop that follows a time limit or a memory limit. |
 | quota | The number of hosted checks that the harness allows for one GitHub account. |
@@ -102,7 +102,7 @@ A submission is one pull request. The harness reads two files from it. A rule th
 - **RULE-006** Do not delete or rename `summary.tex`. A submission can add the file or edit it.
 - **RULE-007** Make both files regular files. Do not use a symbolic link.
 - **RULE-008** Keep `Policy.lean` at 1,000,000 bytes or less. The source gate refuses a larger file.
-- **RULE-009** Write `Policy.lean` in UTF-8. A file in another encoding gives a refusal. It starts with `Rejected:` and has the Python text, for example `'utf-8' codec can't decode byte`.
+- **RULE-009** Write `Policy.lean` in UTF-8. A file in another encoding gives a refusal with the Python text, for example `'utf-8' codec can't decode byte`. The hosted message starts with `Rejected:`. The local message of `./forshor check` starts with `ForShor: <python> <path>/policy_source.py failed.`
 - **RULE-010** Keep `summary.tex` at 102,400 bytes or less.
 - **RULE-011** Do not leave `summary.tex` empty. Do not leave it with white space only.
 - **RULE-012** Write `summary.tex` in valid UTF-8.
@@ -220,7 +220,7 @@ The source gate reads the file before Lean builds it. The refusal text starts wi
 - **RULE-070** Do not use the escaped identifier marks « and ».
 - **RULE-071** Do not use an interpolated string such as `s!"..."`.
 - **RULE-072** Use at most 32 `@[` openers in the whole file. This count reads the raw text, so it counts `@[` and `attribute [` in comments and strings too. The word test of RULE-066 does not read comments.
-- **RULE-073** The word `attribute` is in Table 5. The gate refuses a line `attribute [...]` before the limit of 32 matters.
+- **RULE-073** The word `attribute` is in Table 5. The gate refuses it as a word. With more than 32 openers, the gate refuses the count first.
 - **RULE-074** Write each selector as one `def` at column 0, in the board namespace. Use the type that Table 6 names. Write the value on the same line.
 - **RULE-075** Write the value of a `where` form of `submittedDesign` on the next line.
 - **RULE-076** Put no modifier line and no attribute line directly before a selector.
@@ -387,7 +387,7 @@ Table 12 lists each limit. The rules in this section tell you what to do about t
 - **RULE-151** Run at most two Lean processes at the same time on your machine. On your machine, a band checker waits up to 300 seconds for a free slot. Then it stops with a time limit stop.
 - **RULE-152** Give a long local run a stage limit and a memory cap. Set `TMPDIR` to a directory that you control.
 - **RULE-153** Advice: start with a policy of `k` up to 6 and a few bands.
-- **RULE-154** A first band of `k` = 8 needs 2.4 hours in the report stage. Only a PhaseProduct policy check without `--fast` runs that stage. The hosted check and `./forshor check` skip that stage. The PhaseTripleProduct checker has a `--fast` too. It skips a certificate stage that needs seconds.
+- **RULE-154** A first band of `k` = 8 needs 2.4 hours in the report stage of a PhaseProduct policy check. In a PhaseTripleProduct policy check, the report stage does not finish in 12 hours at that `k`. `--fast` skips the report stage in both checkers. The kernel certificate that follows needs 10 to 25 seconds. The hosted check and `./forshor check` skip the report stage.
 - **RULE-155** Keep a tables file at 2,000,000 bytes or less. These limits apply to local pricing only.
 - **RULE-156** Put at most 8 policies in a tables file.
 - **RULE-157** Use a policy name of at most 200 characters.
@@ -424,6 +424,7 @@ The boards price at fixed conventions. Do not state a number that contradicts th
 - **RULE-162** Do not replace the engine or Qualtran in the starter pack. Do not run `pip install qualtran`.
 - **RULE-163** A local price can be different from the board price. The board price is the price that counts.
 - **RULE-164** Say the trust words of Table 13 exactly. Do not make them stronger.
+- **RULE-165** A leaf can change the qubit count. Say that Lean proves the peak of the PhaseProduct board only if the leaf keeps the qubit count. If you do not know, use the words of the row Any Q.
 
 **Table 13. Trust words**
 
@@ -441,37 +442,42 @@ The boards price at fixed conventions. Do not state a number that contradicts th
 | Mixed fallback, in addition | `It assumes a fresh, independent random draw at every rotation on every shot.` |
 | A tree that passed `./forshor check` and has none of the parts of the next two rows | `Tree Lean-verified: the lowered circuit is the signed phase product at every width. Its PhaseProduct-board live-qubit peak at n = 2048 is proved, and so is the live-qubit peak of the plain balanced order-finding circuit through the tree.` |
 | A tree that passed `./forshor check` and has a readout, a QFT design, catalytic steps, the HRS comparator, `submittedAqftDriver`, or a synthesis method | `Tree Lean-verified: the lowered circuit is the signed phase product at every width. Its PhaseProduct-board live-qubit peak at n = 2048 is proved.` Then say that the harness evaluates the full-board Q and does not prove it. |
-| A tree with `.catalyticB2` | Do not say that Lean proves any Q of the tree. Use the words of the row Any Q. |
+| A tree that passed `./forshor check` and has a leaf other than the default of Table 10 | Say that the harness evaluates the full-board Q and does not prove it. For the PhaseProduct-board peak, follow RULE-165. |
+| A tree with `.catalyticB2` or a `.uniform` leaf | Do not say that Lean proves any Q of the tree. Use the words of the row Any Q. |
 
 ## H. Messages and what to do
 
 Table 14 lists the messages of the harness. A local message comes from `./forshor check`. A hosted message comes from the pull request comment or from `./forshor status`.
 
-- **RULE-165** Find the class of a message from its first words. Do not use the detail text. Find the words in Table 14.
-- **RULE-166** A source gate message shows after `Rejected: submission not accepted`. It starts with `Policy.lean line N:` or with a selector name.
-- **RULE-167** A message can contain an `R:` id. Find the id in Table 15. The table gives the meaning and the fix.
-- **RULE-168** Copy the message of the harness without changes. Name the class of the message.
-- **RULE-169** After a refusal, change the policy or the file. Run `./forshor check` again.
-- **RULE-170** Do not run a refused file again before you change it. The result is the same.
-- **RULE-171** To start another hosted check after a change, run `./forshor submit`. It pushes a commit to the same pull request.
-- **RULE-172** To start another hosted check with no change, run `git commit --allow-empty -m "Run the check again"`. Then run `./forshor submit`.
-- **RULE-173** `./forshor submit` stops with `No changes to submit. Edit Policy.lean first.` when the checkout has no change from `main`.
-- **RULE-174** After a local limit stop, run `./forshor check` again without `--hosted-limits`.
-- **RULE-175** After a hosted limit stop, do not change the policy because of the message. Ask a maintainer to run the check again, or start another check.
-- **RULE-176** After a second limit stop with the same message, tell the human. Give the message.
-- **RULE-177** After a tool stop, change nothing in the policy. Start another check, or ask a maintainer to run the check again.
-- **RULE-178** After a second tool stop with the same message, tell the human to open an issue in `zapatacomputing/forshor-submissions`. Give the message.
-- **RULE-179** After a deterministic stop, do not run the same submission again. Another run changes nothing and uses quota.
-- **RULE-180** After a deterministic stop, change the policy only when the detail says what to change. If it does not, tell the human to report the stop in an issue.
-- **RULE-181** A stop is not a refusal. A stop is not a pass.
-- **RULE-182** After `Waiting for a maintainer to approve the run`, change nothing. A maintainer approves the run. After one day, tell the human to open an issue.
-- **RULE-183** After `Verification out of date`, push another commit. A re-run does not remove this message.
-- **RULE-184** After `Publication refused`, read the reason. If it names the policy, such as its error budget or format, change the policy and push another commit. If it names the platform, change nothing.
-- **RULE-185** After `Publication could not complete`, change nothing and do not run Lean again. A maintainer runs the publisher again.
-- **RULE-186** After `Not published: you already submitted this policy`, do not submit the same policy again. The CLI prints `Not published: you already submitted this exact policy`.
-- **RULE-187** After `Not published: this policy is already published`, do not submit the same policy again.
-- **RULE-188** After `Verification passed`, follow the check `Estimate resources with Qualtran and publish results`. A pass of the proof check is not a publication.
-- **RULE-189** After `Local verification passed.`, tell the human. A local pass does not use quota, does not publish, and does not give a rank.
+- **RULE-166** Find the class of a message from its first words. A local error message of `./forshor` has `ForShor: ` before them. Do not use the detail text. Find the words in Table 14.
+- **RULE-167** In a hosted check, a refusal by the source gate shows after `Rejected: submission not accepted (policy-source):`. In `./forshor check`, it shows after `ForShor: <python> <path>/policy_source.py failed.` Both start with `Policy.lean line N:` or with a selector name.
+- **RULE-168** A message can contain an `R:` id. Find the id in Table 15. The table gives the meaning and the fix.
+- **RULE-169** Copy the message of the harness without changes. Name the class of the message.
+- **RULE-170** After a refusal, change the policy or the file. Run `./forshor check` again.
+- **RULE-171** Do not run a refused file again before you change it. The result is the same.
+- **RULE-172** To start another hosted check after a change, run `./forshor submit`. It pushes a commit to the same pull request.
+- **RULE-173** To start another hosted check on the same open pull request with no change to the file, run `git commit --allow-empty -m "Run the check again"`. Then run `./forshor submit`. This works only when `Policy.lean` has a change from `main`. The check uses quota.
+- **RULE-174** `./forshor submit` stops with `No changes to submit. Edit Policy.lean first.` when the checkout has no change from `main` and `./forshor` has no record of a submission. If it has a record, it watches that submission.
+- **RULE-175** After a local limit stop, run `./forshor check` again without `--hosted-limits`.
+- **RULE-176** After a hosted limit stop, do not change the policy because of the message. Ask a maintainer to run the check again, or start another check.
+- **RULE-177** After a second limit stop with the same message, tell the human. Give the message.
+- **RULE-178** After a tool stop, change nothing in the policy. Start another check, or ask a maintainer to run the check again.
+- **RULE-179** After a second tool stop with the same message, tell the human to open an issue in `zapatacomputing/forshor-submissions`. Give the message.
+- **RULE-180** After a deterministic stop, do not run the same submission again. Another run changes nothing and uses quota.
+- **RULE-181** After a deterministic stop, change the policy only when the detail says what to change. If it does not, tell the human to report the stop in an issue.
+- **RULE-182** A stop is not a refusal. A stop is not a pass.
+- **RULE-183** After `Waiting for a maintainer to approve the run`, change nothing. The CLI prints `Waiting for a maintainer to approve the GitHub Actions run.` A maintainer approves the run. After one day, tell the human to open an issue.
+- **RULE-184** After `Verification out of date`, push another commit. A re-run does not remove this message.
+- **RULE-185** After `Publication refused`, read the reason. If it names the policy, such as its error budget or format, change the policy and push another commit. If it names the platform, change nothing.
+- **RULE-186** After `Publication could not complete`, change nothing and do not run Lean again. A maintainer runs the publisher again.
+- **RULE-187** After `Not published: you already submitted this policy`, do not submit the same policy again. The CLI prints `Not published: you already submitted this exact policy`.
+- **RULE-188** After `Not published: this policy is already published`, do not submit the same policy again.
+- **RULE-189** After `Verification passed`, follow the check `Estimate resources with Qualtran and publish results`. A pass of the proof check is not a publication.
+- **RULE-190** After `Submission accepted and published`, tell the human. The pull request is closed without merging. Use another pull request for the next policy.
+- **RULE-191** After `Superseded submission`, wait for the checks of the newest commit. Do not act on the old result.
+- **RULE-192** After `Publication reporting needs recovery`, change nothing and do not run Lean again. A maintainer runs the publisher again.
+- **RULE-193** After `Not run: verification did not pass`, read the verification comment of the pull request. Follow that message.
+- **RULE-194** After `Local verification passed.`, tell the human. A local pass does not use quota, does not publish, and does not give a rank.
 
 **Table 14. Messages**
 
@@ -481,10 +487,11 @@ Table 14 lists the messages of the harness. A local message comes from `./forsho
 | `Queued` | Hosted | Waiting | Wait. |
 | `Verifying` | Hosted | Waiting | Wait. |
 | `Verification passed` | Hosted | Pass of the proof check | Watch the publication check. It can fail. |
-| `Waiting for a maintainer to approve the run` | Hosted, and `./forshor status` | Waiting. It is not a verdict. | Change nothing. After one day, tell the human to open an issue. |
+| `Waiting for a maintainer to approve the run` | Hosted. The CLI prints `Waiting for a maintainer to approve the GitHub Actions run.` | Waiting. It is not a verdict. | Change nothing. After one day, tell the human to open an issue. |
 | `Rejected: proof check failed` | Local and hosted | Refusal | Read the failed stage. Change the policy. Run `./forshor check`. |
-| `Rejected: submission not accepted` | Local and hosted | Refusal. The source gate messages are in this class. | Read the detail. Change the file. Run `./forshor check`. |
-| `Rejected:` and then the text of a Python error, for example `'utf-8' codec can't decode byte` | Local and hosted | Refusal. The verifier did not accept a part of the file. | Read the text. Change the file. Run `./forshor check`. |
+| `Rejected: submission not accepted` | Local and hosted | Refusal. This includes a refusal by the source gate in a hosted check. | Read the detail. Change the file. Run `./forshor check`. |
+| `ForShor: <python> <path>/policy_source.py failed.` and then the text of the gate | Local | Refusal. The source gate did not accept the file. This is the local form of the hosted gate and encoding refusals. | Read the text. Change the file. Run `./forshor check`. |
+| `Rejected:` and then the text of a Python error, for example `'utf-8' codec can't decode byte` | Hosted | Refusal. The verifier did not accept a part of the file. | Read the text. Change the file. Run `./forshor check`. |
 | `Stopped: memory limit reached.` | Local and hosted | Limit stop | Do not rewrite the policy. See the rules of section H. |
 | `Stopped: time limit reached.` | Local and hosted | Limit stop | Do not rewrite the policy. See the rules of section H. |
 | `Verification could not complete (not a verdict on your policy)` | Local and hosted | Tool stop | Change nothing. Start another check. After a second stop, tell the human to open an issue. |
@@ -497,6 +504,10 @@ Table 14 lists the messages of the harness. A local message comes from `./forsho
 | `Verification out of date` | Hosted | Stale base. It is not a verdict. | Push another commit. |
 | `Not published: you already submitted this policy` | Hosted. The CLI prints `Not published: you already submitted this exact policy`. | Repeat of the same account | Do not submit the same policy again. |
 | `Not published: this policy is already published` | Hosted. The CLI prints `Not published: this exact policy is already published`. | Repeat of another account | Do not submit the same policy again. |
+| `Submission accepted and published` | Hosted | Pass of the publication | Tell the human. The pull request is closed without merging. Use another pull request for the next policy. |
+| `Superseded submission` | Hosted | Stale result. It is not a verdict. | Wait for the checks of the newest commit. Do not act on the old result. |
+| `Publication reporting needs recovery` | Hosted | Publication stop. It is not a verdict. | Change nothing and do not run Lean again. A maintainer runs the publisher again. |
+| `Not run: verification did not pass` | Hosted | Skipped check. It is not a verdict. | Read the verification comment of the pull request. Follow that message. |
 
 **Table 15. Refusal ids**
 
@@ -622,52 +633,52 @@ Table 14 lists the messages of the harness. A local message comes from `./forsho
 
 The harness counts hosted checks for each GitHub account. It does not count local checks.
 
-- **RULE-190** Keep at most one hosted check active for the account.
-- **RULE-191** Start at most 6 hosted checks in one rolling hour. Start at most 20 in one rolling day.
-- **RULE-192** Count every pushed commit and every re-run as one hosted check. A hosted check that fails uses quota.
-- **RULE-193** Advice: count the commits that you pushed in the last hour and in the last day before you push again.
-- **RULE-194** Another commit on a pull request cancels the check of the commit before it. The cancelled check uses quota.
-- **RULE-195** Run `./forshor check` after each change. The harness does not count local checks.
-- **RULE-196** After `Not started: submission limit reached`, read the error message of the run. For an hourly or daily limit, wait for the time in the message. Do not open another account.
-- **RULE-197** After `Not started: submission limit reached` for the one-at-a-time limit, wait for the hosted check that runs to end.
-- **RULE-198** After `Not started: the admission check did not finish`, do not change the policy. Start another check, or ask a maintainer to run it again.
-- **RULE-199** Run `./forshor check` again when the upstream `main` changes. `./forshor submit` checks again when the base or the files change.
-- **RULE-200** Push another commit when the verification rules on `main` change. A re-run uses the old base and cannot remove a stale base.
-- **RULE-201** Run `./forshor submit` only when the human asks you to submit. A submission is public. It uses quota of the human account.
-- **RULE-202** Do not edit a workflow file, a script, or any file outside the two submission files in the pull request.
+- **RULE-195** Keep at most one hosted check active for the account.
+- **RULE-196** Start at most 6 hosted checks in one rolling hour. Start at most 20 in one rolling day.
+- **RULE-197** Count every pushed commit and every re-run as one hosted check. A hosted check that fails uses quota.
+- **RULE-198** Advice: count the commits that you pushed in the last hour and in the last day before you push again.
+- **RULE-199** Another commit on a pull request cancels the check of the commit before it. The cancelled check uses quota.
+- **RULE-200** Run `./forshor check` after each change. The harness does not count local checks.
+- **RULE-201** After `Not started: submission limit reached`, read the error message of the run. For an hourly or daily limit, wait for the time in the message. Do not open another account.
+- **RULE-202** After `Not started: submission limit reached` for the one-at-a-time limit, wait for the hosted check that runs to end.
+- **RULE-203** After `Not started: the admission check did not finish`, do not change the policy. Start another check, or ask a maintainer to run it again.
+- **RULE-204** Run `./forshor check` again when the upstream `main` changes. `./forshor submit` checks again when the base or the files change.
+- **RULE-205** Push another commit when the verification rules on `main` change. A re-run uses the old base and cannot remove a stale base.
+- **RULE-206** Run `./forshor submit` only when the human asks you to submit. A submission is public. It uses quota of the human account.
+- **RULE-207** Do not edit a workflow file, a script, or any file outside the two submission files in the pull request.
 
 ## J. Actions that you must never do
 
 These rules protect the live challenge and the human. Each rule applies for the whole task.
 
-- **RULE-203** Do not run code from a pull request of another account with credentials in the environment. Do not run an artifact of a pull request job with credentials in the environment.
-- **RULE-204** You can run `./forshor check` on the file of the human. Run a policy that you did not write only in a disposable VM or container.
-- **RULE-205** Do not add `pull_request_target` or a step that runs pull request code with credentials.
-- **RULE-206** Do not edit any file under `evaluation/engine/`. A change there changes the model identifier, and the publisher refuses the change.
-- **RULE-207** Do not edit `evaluation/export_v2/evidence-archive/`, `TableGeneration/Policies/Accepted`, `TableGeneration/BestKnown.lean`, `leaderboard/`, or `BENCHMARK.md`. Do not edit the `submission-results` branch.
-- **RULE-208** Do not edit the verifier, the source gate, or any file that the verification identity lists. The harness uses its own trusted copy.
-- **RULE-209** Do not edit a ForShor file other than the template that you submit.
-- **RULE-210** Do not submit bare tables. A submission is a full policy with thresholds.
-- **RULE-211** Say that Lean proves a result only after a Lean check of that exact file passes.
-- **RULE-212** Do not present the local number of a local-only option as a board number.
-- **RULE-213** Do not report the T of a synthesis method as a worst case. It is an expected T. The T of `.catalyticB2` and of the `.uniform` leaf is a fixed worst-case T.
-- **RULE-214** Do not claim a rank. The boards give the rank after publication.
+- **RULE-208** Do not run code from a pull request of another account with credentials in the environment. Do not run an artifact of a pull request job with credentials in the environment.
+- **RULE-209** You can run `./forshor check` on the file of the human. Run a policy that you did not write only in a disposable VM or container.
+- **RULE-210** Do not add `pull_request_target` or a step that runs pull request code with credentials.
+- **RULE-211** Do not edit any file under `evaluation/engine/`. A change there changes the model identifier, and the publisher refuses the change.
+- **RULE-212** Do not edit `evaluation/export_v2/evidence-archive/`, `TableGeneration/Policies/Accepted`, `TableGeneration/BestKnown.lean`, `leaderboard/`, or `BENCHMARK.md`. Do not edit the `submission-results` branch.
+- **RULE-213** Do not edit the verifier, the source gate, or any file that the verification identity lists. The harness uses its own trusted copy.
+- **RULE-214** Do not edit a ForShor file other than the template that you submit.
+- **RULE-215** Do not submit bare tables. A submission is a full policy with thresholds.
+- **RULE-216** Say that Lean proves a result only after a Lean check of that exact file passes.
+- **RULE-217** Do not present the local number of a local-only option as a board number.
+- **RULE-218** Do not report the T of a synthesis method as a worst case. It is an expected T. The T of `.catalyticB2` and of the `.uniform` leaf is a fixed worst-case T.
+- **RULE-219** Do not claim a rank. The boards give the rank after publication.
 
 ## K. Local commands
 
 Table 16 lists the local commands. It gives the input of each command, what it proves, and what it does not prove.
 
-- **RULE-215** Ask the human before the first `./forshor setup`. It builds the pinned Lean and the checker, and it needs much time.
-- **RULE-216** To write a tree file from plain data, run `python harness/tree_to_template.py raw.json > Policy.lean` in the pack. The template is `templates/tree.Policy.lean`.
-- **RULE-217** Run `./forshor setup` to prepare in advance. `./forshor check` prepares by itself, and it prepares again when the upstream `main` changes.
-- **RULE-218** Run `./forshor check` before `./forshor submit`. Pricing and template generation are not proof checks.
-- **RULE-219** To stop at the time budgets of the hosted check, run `./forshor check --hosted-limits`. The default local check has no time limit.
-- **RULE-220** When a check fails, read the failed stage and the reason. Then read `artifacts/forshor/verification/table-generation-summary.md`.
-- **RULE-221** To follow the hosted check of the last submission, run `./forshor status --watch`. `./forshor status` prints one snapshot.
-- **RULE-222** If you do not want to wait for the hosted check, run `./forshor submit --no-wait`.
-- **RULE-223** To price a band policy, run `starter.py price`. It does not price a tree.
-- **RULE-224** `starter.py price` prices the tables under the default design only. It does not price a design option.
-- **RULE-225** To price the document that ForShor prints for a design, run `starter.py forshor-doc`. The pack does not price the streamed comparator.
+- **RULE-220** Ask the human before the first `./forshor setup`. It builds the pinned Lean and the checker, and it needs much time.
+- **RULE-221** To write a tree file from plain data, run `python harness/tree_to_template.py raw.json > Policy.lean` in the pack. The template is `templates/tree.Policy.lean`.
+- **RULE-222** Run `./forshor setup` to prepare in advance. `./forshor check` prepares by itself, and it prepares again when the upstream `main` changes.
+- **RULE-223** Run `./forshor check` before `./forshor submit`. Pricing and template generation are not proof checks.
+- **RULE-224** To stop at the time budgets of the hosted check, run `./forshor check --hosted-limits`. The default local check has no time limit.
+- **RULE-225** When a check fails, read the failed stage and the reason. Then read `artifacts/forshor/verification/table-generation-summary.md`.
+- **RULE-226** To follow the hosted check of the last submission, run `./forshor status --watch`. `./forshor status` prints one snapshot.
+- **RULE-227** If you do not want to wait for the hosted check, run `./forshor submit --no-wait`.
+- **RULE-228** To price a band policy, run `starter.py price`. It does not price a tree.
+- **RULE-229** `starter.py price` prices the tables under the default design only. It does not price a design option.
+- **RULE-230** To price the document that ForShor prints for a design, run `starter.py forshor-doc`. The pack does not price the streamed comparator.
 
 **Table 16. Local commands**
 
@@ -687,26 +698,26 @@ Table 16 lists the local commands. It gives the input of each command, what it p
 
 Report the actual result of each check. Do not report a result as better than it is.
 
-- **RULE-226** Give the human the policy file, the exact commands that you ran, and the exact output of each command.
-- **RULE-227** Give the build date of the starter pack. It is the key `built` in `MANIFEST.json`.
-- **RULE-228** Tell the human which checks you ran. Tell the human which checks you did not run.
-- **RULE-229** Say that `starter.py price` runs Python only and does not check the policy in Lean.
-- **RULE-230** Say that `./forshor check` runs the checks that the hosted check runs.
-- **RULE-231** Say that a pass of the hosted check is not yet a publication. Watch the publication check until it ends.
-- **RULE-232** Give the failure message in the exact words of the harness. Name the class: refusal, limit stop, tool stop, or deterministic stop.
-- **RULE-233** Use the trust words of Table 13 exactly.
-- **RULE-234** Tell the human if a number is an expected T. Tell the human if Lean does not prove a result.
-- **RULE-235** Tell the human which policy, table, or leaderboard entry you copied.
-- **RULE-236** Tell the human that the board price can be different from the local price. An example is a file with the `slicedAdd` line.
-- **RULE-237** Ask the human to check the challenge dates on the challenge page before you submit.
-- **RULE-238** If a document of the `forshor-submissions` repository differs from this document, tell the human. Follow the message of `./forshor check`. If there is no message, follow that document.
+- **RULE-231** Give the human the policy file, the exact commands that you ran, and the exact output of each command.
+- **RULE-232** Give the build date of the starter pack. It is the key `built` in `MANIFEST.json`.
+- **RULE-233** Tell the human which checks you ran. Tell the human which checks you did not run.
+- **RULE-234** Say that `starter.py price` runs Python only and does not check the policy in Lean.
+- **RULE-235** Say that `./forshor check` runs the checks that the hosted check runs.
+- **RULE-236** Say that a pass of the hosted check is not yet a publication. Watch the publication check until it ends.
+- **RULE-237** Give the failure message in the exact words of the harness. Name the class: refusal, limit stop, tool stop, or deterministic stop.
+- **RULE-238** Use the trust words of Table 13 exactly.
+- **RULE-239** Tell the human if a number is an expected T. Tell the human if Lean does not prove a result.
+- **RULE-240** Tell the human which policy, table, or leaderboard entry you copied.
+- **RULE-241** Tell the human that the board price can be different from the local price. An example is a file with the `slicedAdd` line.
+- **RULE-242** Ask the human to check the challenge dates on the challenge page before you submit.
+- **RULE-243** If a document of the `forshor-submissions` repository differs from this document, tell the human. Follow the message of `./forshor check`. If there is no message, follow the document of the repository. If two documents of the repository differ from each other, ask the human.
 
 ## Before you submit
 
 Do the steps in order.
 
 1. Finish the setup of the section Setup.
-2. Ask the human to check the challenge dates on the challenge page (RULE-237).
+2. Ask the human to check the challenge dates on the challenge page (RULE-242).
 3. Run `starter.py price` for a band policy. Read the exact ladder (RULE-039).
 4. Put the file at `TableGeneration/Submission/Policy.lean` in the checkout. Add `summary.tex` if the human wants it.
 5. Check that the working tree changes only `Policy.lean` and `summary.tex`, and that both are regular files (RULE-004).
@@ -722,10 +733,10 @@ Do the steps in order.
 15. Check that the policy is not a repeat of a submission that the account made before (RULE-018).
 16. Check the order-finding rule (RULE-027).
 17. Check that every price uses δ = 0.01 and no flat 11 T per rotation (RULE-161).
-18. Run `./forshor check`. Read the whole result (RULE-218).
-19. Count the hosted checks of the account in the last hour and in the last day. Make sure that one more is inside Table 12 (RULE-191).
-20. Ask the human if you can submit. Tell the human the effects of `./forshor submit` (RULE-201).
-21. Run `./forshor submit` only after the human asks (RULE-201).
+18. Run `./forshor check`. Read the whole result (RULE-223).
+19. Count the hosted checks of the account in the last hour and in the last day. Make sure that one more is inside Table 12 (RULE-196).
+20. Ask the human if you can submit. Tell the human the effects of `./forshor submit` (RULE-206).
+21. Run `./forshor submit` only after the human asks (RULE-206).
 22. Check that the pull request changes only the two submission files (RULE-004).
-23. Run `./forshor status --watch` until the check ends (RULE-221).
-24. Tell the human the outcome, the exact message, and the checks that you did not run (RULE-228).
+23. Run `./forshor status --watch` until the check ends (RULE-226).
+24. Tell the human the outcome, the exact message, and the checks that you did not run (RULE-233).

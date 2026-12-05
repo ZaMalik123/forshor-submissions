@@ -114,9 +114,10 @@ def table_cells(text, title):
 #: request comment, and the publication notices. A message is a family: the text after the first words varies.
 MESSAGE = re.compile(
     r"(Stopped: (?:memory|time) limit reached\.|Verification could not complete \(not a verdict on your policy\)|Verification stopped \(deterministic\)"
-    r"|Rejected: (?:proof check failed|submission not accepted)|Local verification passed\.|Waiting for a maintainer to approve the run"
+    r"|Rejected: (?:proof check failed|submission not accepted)|Local verification passed\.|Waiting for a maintainer to approve the (?:GitHub Actions )?run"
     r"|Not published: (?:you already submitted this (?:exact )?policy|this (?:exact )?policy is already published)"
     r"|Not started: (?:submission limit reached|the admission check did not finish)|Publication refused|Publication could not complete|Verification out of date"
+    r"|Submission accepted and published|Superseded submission|Publication reporting needs recovery|Not run: verification did not pass"
     r"|Verification passed|Verifying|Queued)")
 MESSAGE_FILES = ("forshor", "scripts/ci/notify_submitters.js", "scripts/ci/pr_publication.js")
 #: The class that the document gives each message. The class is a judgment, so this table is the test's own: it fails when the document
@@ -130,9 +131,13 @@ MESSAGE_CLASS = {
     "Publication refused": "Publisher refusal", "Publication could not complete": "Publication stop", "Verification out of date": "Stale base",
     "Not published: you already submitted this policy": "Repeat of the same account", "Not published: this policy is already published": "Repeat of another account",
     "Rejected: and then the text of a Python error": "Refusal",
+    "ForShor: <python> <path>/policy_source.py failed.": "Refusal",
+    "Submission accepted and published": "Pass of the publication", "Superseded submission": "Stale result",
+    "Publication reporting needs recovery": "Publication stop", "Not run: verification did not pass": "Skipped check",
 }
 #: The code spells two messages in a second way (the CLI says `this exact policy`). The document must carry both spellings, in the cell of the first.
-MESSAGE_ALIAS = {"Not published: you already submitted this exact policy": "Not published: you already submitted this policy",
+MESSAGE_ALIAS = {"Waiting for a maintainer to approve the GitHub Actions run": "Waiting for a maintainer to approve the run",
+                 "Not published: you already submitted this exact policy": "Not published: you already submitted this policy",
                  "Not published: this exact policy is already published": "Not published: this policy is already published"}
 
 
@@ -237,8 +242,11 @@ def message_problems(text, root=REPO):
     verifier = _read(root, "scripts/policy_verifier.py")
     if 'VERDICT_PREFIX = "Rejected: "' not in verifier or 'unreadable = ("verdict", str(error))' not in verifier:
         out.append("the verifier no longer refuses a declaration or a byte that it cannot read with `Rejected:` and the Python text; check the messages table")
-    if "gives a refusal. It starts with `Rejected:`" not in text:
-        out.append("the rule on a file in another encoding must say that the harness refuses it with `Rejected:` and the Python text")
+    if "The hosted message starts with `Rejected:`" not in text or "The local message of `./forshor check` starts with `ForShor: <python> <path>/policy_source.py failed.`" not in text:
+        out.append("the rule on a file in another encoding must give the hosted form (`Rejected:` and the Python text) and the local form (`ForShor: <python> <path>/policy_source.py failed.`)")
+    wrapper = _read(root, "forshor")
+    if "failed. {detail}" not in wrapper or "scripts/ci/policy_source.py', root / POLICY" not in wrapper or "print(f'ForShor: {error}'" not in wrapper:
+        out.append("`./forshor` no longer shows a local gate failure as `ForShor: <python> <path>/policy_source.py failed.`; check the messages table and the rule on the encoding")
     if len(found) < 15:
         out.append(f"the message search found only {len(found)} messages in the code")
     return out
