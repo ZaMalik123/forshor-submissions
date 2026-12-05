@@ -311,6 +311,11 @@ def read_source(path: Optional[Path]) -> Optional[str]:
         raise StarterError(f"cannot read {path}: {e.strerror}") from None
 
 
+LEAF_EXPORT_REFUSAL = ("the export carries a PhaseProduct leaf (submitted_phase_leaf), and this pack's local pricing does not "
+                       "price one (it would price the export without it). Check the file with `./forshor check` and read its "
+                       "price on the boards")
+
+
 def check_source_binding(path: Path, source: Optional[str], doc: Dict[str, Any]) -> None:
     """With the submitted Policy.lean: hosted intake's check that the export names a full-run design exactly when the file
     declares one (and the source gate's rules for that declaration)."""
@@ -407,6 +412,8 @@ def measured_doc(path: Path, doc: Dict[str, Any], delta: Optional[float], source
     try:
         if intake_v2.PRIMITIVE_KEY in doc:
             raise ValueError(intake_v2.PRIMITIVE_EXPORT_REFUSAL)
+        if "submitted_phase_leaf" in doc:     # `export_v2.phase_leaf.LEAF_KEY`, which this pack does not vendor
+            raise ValueError(LEAF_EXPORT_REFUSAL)
         check_measured_full_run_export(doc)
         check_source_binding(path, source, doc)
         from export_v2 import fallback_overlay

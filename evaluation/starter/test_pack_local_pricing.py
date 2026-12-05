@@ -343,6 +343,19 @@ def main():
             fail(f"misspelt leaf declaration: not refused by the gate's words: rc {result.returncode}, {result.stderr[-400:]!r}")
         else:
             print("refused with the source gate's words: a misspelt submittedPhaseLeaf declaration")
+    # an export that carries the leaf key is refused whether or not a source is given
+    doc_leaf = tmp / "leaf-export.json"
+    leaf_doc = json.loads(doc_d.read_text())
+    leaf_doc["submitted_phase_leaf"] = {"schema": "forshor.phase-leaf/v1", "form": "rotations", "method": "fallback"}
+    doc_leaf.write_text(json.dumps(leaf_doc))
+    for extra in ([], ["--source", src_d]):
+        out = tmp / "leaf-export.out.json"
+        result = pack_run("forshor-doc", doc_leaf, *extra, "--json", out)
+        if result.returncode != 1 or result.stdout or out.exists() or "Traceback" in result.stderr \
+                or "submitted_phase_leaf" not in result.stderr:
+            fail(f"export with a leaf{' (--source)' if extra else ''}: not a clean refusal: rc {result.returncode}, {result.stderr[-400:]!r}")
+        else:
+            print(f"refused by name, not priced without its leaf: an export that carries submitted_phase_leaf{' (--source)' if extra else ''}")
     print(f"{len(bad)} failures")
     return 1 if bad else 0
 
