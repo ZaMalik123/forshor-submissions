@@ -98,6 +98,83 @@ def limits(root=REPO):
     }
 
 
+def table_cells(text, title):
+    """Every row of the table with this title, as a list of cells (the bold line `**Table N. title**`)."""
+    lines = text.split("\n")
+    start = next(i for i, line in enumerate(lines) if re.fullmatch(rf"\*\*Table \d+\. {re.escape(title)}\*\*", line))
+    rows = []
+    for line in lines[start + 4:]:
+        if not line.startswith("|"):
+            break
+        rows.append([c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]])
+    return rows
+
+
+#: The words of every message that a participant can see, as the code builds them: `./forshor` (local, and the status it prints), the pull
+#: request comment, and the publication notices. A message is a family: the text after the first words varies.
+MESSAGE = re.compile(
+    r"(Stopped: (?:memory|time) limit reached\.|Verification could not complete \(not a verdict on your policy\)|Verification stopped \(deterministic\)"
+    r"|Rejected: (?:proof check failed|submission not accepted)|Local verification passed\.|Waiting for a maintainer to approve the run"
+    r"|Not published: (?:you already submitted this (?:exact )?policy|this (?:exact )?policy is already published)"
+    r"|Not started: (?:submission limit reached|the admission check did not finish)|Publication refused|Publication could not complete|Verification out of date"
+    r"|Verification passed|Verifying|Queued)")
+MESSAGE_FILES = ("forshor", "scripts/ci/notify_submitters.js", "scripts/ci/pr_publication.js")
+#: The class that the document gives each message. The class is a judgment, so this table is the test's own: it fails when the document
+#: and the table differ, and it fails when the code has a message that the table does not list.
+MESSAGE_CLASS = {
+    "Local verification passed.": "Pass of the local check", "Queued": "Waiting", "Verifying": "Waiting", "Verification passed": "Pass of the proof check",
+    "Waiting for a maintainer to approve the run": "Waiting", "Rejected: proof check failed": "Refusal", "Rejected: submission not accepted": "Refusal",
+    "Stopped: memory limit reached.": "Limit stop", "Stopped: time limit reached.": "Limit stop",
+    "Verification could not complete (not a verdict on your policy)": "Tool stop", "Verification stopped (deterministic)": "Deterministic stop",
+    "Not started: submission limit reached": "Quota", "Not started: the admission check did not finish": "Platform fault",
+    "Publication refused": "Publisher refusal", "Publication could not complete": "Publication stop", "Verification out of date": "Stale base",
+    "Not published: you already submitted this policy": "Repeat of the same account", "Not published: this policy is already published": "Repeat of another account",
+    "Rejected: and then the text of a Python error": "Refusal",
+}
+#: The code spells two messages in a second way (the CLI says `this exact policy`). The document must carry both spellings, in the cell of the first.
+MESSAGE_ALIAS = {"Not published: you already submitted this exact policy": "Not published: you already submitted this policy",
+                 "Not published: this exact policy is already published": "Not published: this policy is already published"}
+
+
+def message_texts(root=REPO):
+    found = set()
+    for path in MESSAGE_FILES:
+        found.update(MESSAGE.findall(_read(root, path)))
+    return found
+
+
+def trust_quotes(root=REPO):
+    """The quoted sentences of the trust wording in `SKILL.md`: each must be in the document, word for word."""
+    section = _read(root, "evaluation/starter/pack/SKILL.md").split("## Trust Wording")[1].split("\n## ")[0]
+    return sorted(set(q for q in re.findall(r'"([^"\n]{15,}?)"', section) if q[0].isupper()))
+
+
+def numbers(root=REPO):
+    """`(label, regex over the document, expected groups)`: a number that a rule states and that the code (or a pack document) holds as a constant."""
+    quota = json.loads(_read(root, "scripts/ci/submission-limits.json"))
+    workflow = ".github/workflows/table-generation-submission.yml"
+    stage = _first(root, workflow, r"POLICY_STAGE_TIMEOUT: [^\n]*?\|\| .(\d+).")
+    pack = "evaluation/starter/pack/SUBMISSION_FORMAT.md"
+    return [
+        ("Policy.lean bytes", r"Keep `Policy\.lean` at ([\d,]+) bytes or less", (f"{int(_number(root, 'scripts/ci/policy_source.py', 'MAX_BYTES')):,}",)),
+        ("summary.tex bytes", r"Keep `summary\.tex` at ([\d,]+) bytes or less", (f"{int(_number(root, 'evaluation/summary_tex.py', 'MAX_BYTES')):,}",)),
+        ("bands", r"Use from 1 to (\d+) bands", (str(int(_number(root, "evaluation/intake_v2.py", "MAX_POLICY_BANDS"))),)),
+        ("k", r"Give each band a `k` from 2 to (\d+)", (str(int(_number(root, "evaluation/intake_v2.py", "MAX_FORSHOR_K"))),)),
+        ("openers", r"Use at most (\d+) `@\[` openers", (str(int(_number(root, "scripts/ci/policy_source.py", "MAX_ATTRIBUTE_OPENERS"))),)),
+        ("hour and day", r"Start at most (\d+) hosted checks in one rolling hour\. Start at most (\d+) in one rolling day", (str(quota["perHour"]), str(quota["perDay"]))),
+        ("active", r"Keep at most (one|\d+) hosted check active", ("one" if quota["active"] == 1 else str(quota["active"]),)),
+        ("tree budget", r"share one time budget of (\d+) seconds", (stage,)),
+        ("slot wait", r"waits up to (\d+) seconds for a free slot", (str(int(_number(root, "scripts/memcap.py", "SLOT_WAIT_DEFAULT"))),)),
+        ("catalytic step width", r"selects the register width `W` from (\d+) to (\d+) qubits", tuple(re.search(r"^W_RANGE = \((\d+), (\d+)\)", _read(root, "evaluation/export_v2/phase_overlay.py"), re.M).groups())),
+        ("cma width", r"register width `W` of a `\.cma` leaf from (\d+) to (\d+)", (str(int(_number(root, "evaluation/export_v2/pp_cma.py", "B_MIN"))), re.search(r"^PP_W_RANGE = \(B_MIN, (\d+)\)", _read(root, "evaluation/export_v2/pp_cma.py"), re.M).group(1))),
+        ("report stage hours", r"needs ([\d.]+) hours in the report stage", (_first(root, "evaluation/INTAKE_FOR_CI.md", r"takes about ([\d.]+) hours in the report stage"),)),
+        ("tree proof seconds", r"A tree of (\d+) nodes needed (\d+) seconds", (_first(root, "evaluation/tree_route/workload.py", r"with (\d+) nodes"), _first(root, "evaluation/tree_route/workload.py", r"took (\d+) s on the hosted runner"))),
+        ("tables file", r"Keep a tables file at ([\d,]+) bytes or less", (_first(root, pack, r"One JSON object \(UTF-8, at most ([\d,]+) bytes\)"),)),
+        ("tables per file", r"Put at most (\d+) policies in a tables file", (_first(root, pack, r"\(at most (\d+) policies per file\)"),)),
+        ("name length", r"Use a policy name of at most (\d+) characters", (_first(root, pack, r"Optional, at most (\d+) characters"),)),
+    ]
+
+
 def table_rows(text, title):
     """`{first cell: second cell}` of the table with this title (the bold line `**Table N. title**`)."""
     lines = text.split("\n")
@@ -123,4 +200,53 @@ def problems(text, root=REPO):
             out.append(f"the limits table has no row {label!r}")
         elif not table[label].startswith(value):
             out.append(f"the limits table says {table[label]!r} for {label!r}; the code says {value!r}")
+    out += number_problems(text, root) + message_problems(text, root) + trust_problems(text, root)
+    return out
+
+
+def number_problems(text, root=REPO):
+    out = []
+    for label, pattern, expected in numbers(root):
+        match = re.search(pattern, text)
+        if match is None:
+            out.append(f"no rule states {label!r} in the form the check reads: {pattern}")
+        elif match.groups() != expected:
+            out.append(f"the rule on {label!r} says {match.groups()}; the code says {expected}")
+    return out
+
+
+def message_problems(text, root=REPO):
+    out = []
+    rows = table_cells(text, "Messages")
+    by_start = {re.sub(r"`", "", row[0]): row for row in rows}
+    found = message_texts(root)
+    for message in sorted(found):
+        key = MESSAGE_ALIAS.get(message, message)
+        if key not in MESSAGE_CLASS:
+            out.append(f"the code has the message {message!r}, and the check has no class for it")
+        elif not any(key in start for start in by_start):
+            out.append(f"the code has the message {message!r}, and the messages table has no row for it")
+        elif message != key and not any(message in " ".join(row) for row in rows):
+            out.append(f"the messages table does not carry the second spelling {message!r}")
+    for message, cls in MESSAGE_CLASS.items():
+        row = next((r for start, r in by_start.items() if start.startswith(message)), None)
+        if row is None:
+            out.append(f"the messages table has no row {message!r}")
+        elif not row[2].startswith(cls):
+            out.append(f"the messages table says {row[2]!r} for {message!r}; the class is {cls!r}")
+    verifier = _read(root, "scripts/policy_verifier.py")
+    if 'VERDICT_PREFIX = "Rejected: "' not in verifier or 'unreadable = ("verdict", str(error))' not in verifier:
+        out.append("the verifier no longer refuses a declaration or a byte that it cannot read with `Rejected:` and the Python text; check the messages table")
+    if "gives a refusal. It starts with `Rejected:`" not in text:
+        out.append("the rule on a file in another encoding must say that the harness refuses it with `Rejected:` and the Python text")
+    if len(found) < 15:
+        out.append(f"the message search found only {len(found)} messages in the code")
+    return out
+
+
+def trust_problems(text, root=REPO):
+    quotes = trust_quotes(root)
+    out = [f"the trust wording of SKILL.md is not in the document: {q!r}" for q in quotes if q not in text]
+    if len(quotes) < 10:
+        out.append(f"the trust wording search found only {len(quotes)} sentences in SKILL.md")
     return out
