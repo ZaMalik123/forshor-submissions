@@ -3,8 +3,7 @@
 
 Stdlib only, no Lean. Run: python3 -I scripts/test_ptp_peak_qubits.py
 
-Oracles (numbers computed by ForShor, not here): the six PTP board rows (scripts/tests/ptp_peak_oracle.json, from
-swap-002 shard S5c), `policies/ref_ptp_2048.json` (ForShor `Peak/Numerals.lean`: scan ws 1352 peak 7497, exact ws 638
+Oracles (numbers computed by ForShor, not here): the six PTP board rows (scripts/tests/ptp_peak_oracle.json), `policies/ref_ptp_2048.json` (ForShor `Peak/Numerals.lean`: scan ws 1352 peak 7497, exact ws 638
 peak 6783, no `negate` in any table) and the same policy with `negate x1; negate x1` appended to the top table
 (`refNeg_peak_*`: oneQubit 7497 / 6783, scratch 7895 / 7158 with clean 399 / 376).
 """

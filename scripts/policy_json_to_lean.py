@@ -14,7 +14,7 @@ Input (the sto_site `reference_policies.json` band shape, one policy):
 `point_order` is the order the program's phaseProduct checkpoints consume the
 points (STO `generatePointsInOrder`), which is what the table check needs.
 
-Optional top-level `"negation": "oneQubit" | "scratch"` (ForShor `Shor.NegationMethod`; swap-002). Absent or
+Optional top-level `"negation": "oneQubit" | "scratch"` (ForShor `Shor.NegationMethod`). Absent or
 `"oneQubit"` (the default) generates exactly the Lean it did before the key existed. `"scratch"` adds
 `negation := .scratch` to `def policy : BandedPolicy` (data part); `toShorPolicySubmission` copies it, so
 `forshorSubmission` carries it too. Needs a ForShor pin that has `NegationMethod` (`21e129aeefc0fd1bbb8fa63402f5799af2490788`).

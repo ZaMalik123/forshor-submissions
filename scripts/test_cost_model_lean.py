@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Lean-only checks on the recursive cost model.
 
-These compare Lean against Lean, and no theorem covers them. They used to live
-in the JavaScript mirror's test alongside a Lean/JS differential; the mirror was
-deleted in Phase 2 and the differential went with it, but these did not, because
-nothing else performs them.
+These compare Lean against Lean, and no theorem covers them; nothing else
+performs them.
 
 What is kept, and why each one is not implied by a proof:
 
@@ -18,8 +16,8 @@ What is kept, and why each one is not implied by a proof:
 - default mode     two golden plan lines, so a silent change in the plan format
                    or in the costs is caught.
 
-Negation method (swap 002). The oracle takes `--negation=oneQubit|scratch` (default `oneQubit`, ForShor's
-real charge: complement plus Gidney's one-clean-ancilla increment). `scratch` is the pre-swap Cuccaro charge
+Negation method. The oracle takes `--negation=oneQubit|scratch` (default `oneQubit`, ForShor's
+real charge: complement plus Gidney's one-clean-ancilla increment). `scratch` is the Cuccaro negation charge
 of ForShor 6d55ad9 and is the REGRESSION ORACLE: under `scratch` the oracle must reproduce byte for byte
 `scripts/tests/companion-cost-model.scratch.tsv` (the pinned transcript of 6d55ad9) and the published
 plans of RECURSIVE_COST_MODEL.md. Under `oneQubit` it must reproduce `companion-cost-model.tsv`. The
@@ -54,9 +52,8 @@ REFERENCE_WIDTHS = [str(w) for w in range(0, 65)]
 # RECURSIVE_COST_MODEL.md actually recurse through. The planner evaluates
 # `nextBalancedSignedWidth`; the width theorems are about `nextSignedWidth`.
 # Nothing in the type system ties the two together, so this list is the only
-# thing holding them in step -- and before the plan widths were added it
-# covered just 1024 and 2048 of the 24 widths those plans visit, missing every
-# interior one. Regenerate after a table is accepted that moves a plan:
+# thing holding them in step, and it includes the interior widths the plans
+# visit, not only 1024 and 2048. Regenerate after a table is accepted that moves a plan:
 #   lake env lean --run scripts/tests/RecursiveCostOracle.lean \
 #     --best-known 1024 2048 4096 8192 16384
 WIDTH_SCAN_BOUNDARIES = ["0", "1", "2", "8", "16", "63", "64", "65", "128"]

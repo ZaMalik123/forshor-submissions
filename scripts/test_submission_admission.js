@@ -146,7 +146,7 @@ test('the integration preserves read-only verification, global slots and PR canc
   assert.ok(gate.includes('ref: main') && gate.includes('group: forshor-submission-admission') && gate.includes('cancel-in-progress: false'));
 });
 
-// ---- cluster 5 (docs/SUBMISSION_LIMITS.md, "Admission failures"): the handshake race, typed stops, refunds
+// ---- Admission failures (docs/SUBMISSION_LIMITS.md): the handshake race, typed stops, refunds
 // assert.rejects(promise, /^.../) would test "Error: <message>"; the message itself is what a reader sees.
 const rejectsWith = (promise, pattern) => assert.rejects(promise, (error) => { assert.match(error.message, pattern); return true; });
 const prWait = (r, options = {}) => wait({ github: r.github, core: r.core, context: { ...r.context, eventName: 'pull_request', runId: 10 }, attempt: 1, ...options });
@@ -159,7 +159,7 @@ function lagging(r, appearsAfterMs, finish = {}) {
   return { sleep: async (ms) => { clock += ms; }, clockMs: () => clock, polls: () => polls };
 }
 
-test('D-01/B-06: an admission event delivered 656 s late (and 11 minutes late) is still approved; the old 600 s window gave up', async () => {
+test('an admission event delivered 656 s late (and 11 minutes late) is still approved', async () => {
   for (const lateMs of [170_000, 215_000, 656_000, 11 * 60_000]) {
     const r = rig(), t = lagging(r, lateMs);
     await prWait(r, { sleep: t.sleep });
@@ -167,7 +167,7 @@ test('D-01/B-06: an admission event delivered 656 s late (and 11 minutes late) i
   }
 });
 
-test('D-01: with no admission at all the step stops with the unavailable code after about 25 minutes and no more than 120 requests', async () => {
+test('with no admission at all the step stops with the unavailable code after about 25 minutes and no more than 120 requests', async () => {
   const r = rig(), t = lagging(r, Infinity);
   await assert.rejects(prWait(r, { sleep: t.sleep }), (error) => {
     assert.match(error.message, /^\[admission:unavailable\] Admission decision is unavailable after \d+ s/);
@@ -179,12 +179,12 @@ test('D-01: with no admission at all the step stops with the unavailable code af
   assert.ok(t.polls() <= 120, `${t.polls()} polls`);
 });
 
-test('D-01: an admission run seen but never finished is named in the unavailable message', async () => {
+test('an admission run seen but never finished is named in the unavailable message', async () => {
   const r = rig(), t = lagging(r, 0, { status: 'in_progress', conclusion: null });
   await assert.rejects(prWait(r, { sleep: t.sleep, tries: 3 }), /\[admission:unavailable\].*seen but had not finished \(in_progress\): https:\/\/github\.com\//);
 });
 
-test('D-02: an admission run that ended cancelled (steps passed or not) fails at once with the cancelled code instead of polling to the deadline', async () => {
+test('an admission run that ended cancelled (steps passed or not) fails at once with the cancelled code instead of polling to the deadline', async () => {
   for (const conclusion of ['cancelled', 'timed_out', 'skipped']) {
     const r = rig(), t = lagging(r, 0, { conclusion });
     await rejectsWith(prWait(r, { sleep: t.sleep }), /^\[admission:cancelled\] The admission run ended .* without a decision/);
@@ -192,7 +192,7 @@ test('D-02: an admission run that ended cancelled (steps passed or not) fails at
   }
 });
 
-test('D-06: transient API errors while polling cost one poll each; a long run of them is the api_error code', async () => {
+test('transient API errors while polling cost one poll each; a long run of them is the api_error code', async () => {
   const r = rig(), t = lagging(r, 0);
   const real = r.github.rest.actions.listWorkflowRuns;
   let failures = 3;
@@ -204,7 +204,7 @@ test('D-06: transient API errors while polling cost one poll each; a long run of
   await rejectsWith(prWait(r, { sleep: t.sleep }), /^\[admission:api_error\] .*before the admission decision could be read.*ECONNRESET/);
 });
 
-test('A-04: every admission stop carries a code: refusals by decision, busy history, stale source, API errors and anything else', async () => {
+test('every admission stop carries a code: refusals by decision, busy history, stale source, API errors and anything else', async () => {
   const quota = rig();
   quota.runs.push(...Array.from({ length: 6 }, (_, i) => record(20 + i, NOW - 1000 * (i + 1))));
   for (let i = 0; i < 6; i++) quota.byId.set(20 + i, { status: 'completed', run_attempt: 1, html_url: 'https://github.com/s' });
@@ -226,7 +226,7 @@ test('A-04: every admission stop carries a code: refusals by decision, busy hist
   await rejectsWith(identity.call(), /^\[admission:refused\] GitHub account or admission workflow identity/);
 });
 
-test('A-04/D-03: the PR step passes a refusal code through, and an uncoded refusal text is coded as refused', async () => {
+test('the PR step passes a refusal code through, and an uncoded refusal text is coded as refused', async () => {
   const r = rig(), t = lagging(r, 0, { conclusion: 'failure' });
   const coded = '[admission:quota_hour] Six attempts/hour: retry after 19:00 UTC.';
   r.github.rest.checks.listAnnotations = async () => ({ data: [{ annotation_level: 'failure', message: coded }] });
@@ -247,14 +247,14 @@ function ledger(outcomes, extra = {}) {
   return r;
 }
 
-test('D-04/A-38: admitted attempts that never passed the quota step are given back, so infrastructure faults do not burn the hourly limit', async () => {
+test('admitted attempts that never passed the quota step are given back, so infrastructure faults do not burn the hourly limit', async () => {
   const r = ledger(['failure', 'failure', 'cancelled', 'skipped', 'success', 'success']);   // six records in the hour; four never got past the gate
   const result = await r.call();
   assert.equal(result.allowed, true, JSON.stringify(result));
   assert.equal(r.failed.length, 0);
 });
 
-test('D-04: a refund rests on evidence: passed gates, unreadable jobs, unfinished jobs and a missing quota step all stay charged', async () => {
+test('a refund rests on evidence: passed gates, unreadable jobs, unfinished jobs and a missing quota step all stay charged', async () => {
   for (const [name, outcomes, extra] of [
     ['all passed the gate', ['success', 'success', 'success', 'success', 'success', 'success'], {}],
     ['jobs unreadable', [new Error('502'), new Error('502'), new Error('502'), new Error('502'), new Error('502'), new Error('502')], {}],
@@ -269,7 +269,7 @@ test('D-04: a refund rests on evidence: passed gates, unreadable jobs, unfinishe
   }
 });
 
-test('D-04: refunds are looked up only when the account would be refused (no extra requests on the normal path)', async () => {
+test('refunds are looked up only when the account would be refused (no extra requests on the normal path)', async () => {
   const r = ledger(['success', 'success']);
   let lookups = 0; const real = r.github.rest.actions.listJobsForWorkflowRunAttempt;
   r.github.rest.actions.listJobsForWorkflowRunAttempt = async (a) => { lookups++; return real(a); };
@@ -277,7 +277,7 @@ test('D-04: refunds are looked up only when the account would be refused (no ext
   assert.equal(lookups, 0);
 });
 
-test('D-04: a refunded attempt is not an "active" verification either', async () => {
+test('a refunded attempt is not an "active" verification either', async () => {
   const r = rig(); r.runs.push(record(11)); r.byId.set(11, { status: 'in_progress', run_attempt: 1, html_url: 'https://github.com/active/11' });
   r.github.rest.actions.listJobsForWorkflowRunAttempt = async () => jobsOf('failure');
   assert.equal((await r.call()).allowed, true);
@@ -287,7 +287,7 @@ test('D-04: a refunded attempt is not an "active" verification either', async ()
   assert.match(r.failed[0], /^\[admission:quota_active\]/);
 });
 
-test('D-32: the step and job names the notifier and the refund read are the names in the workflow file; the notifier knows every code', () => {
+test('the step and job names the notifier and the refund read are the names in the workflow file; the notifier knows every code', () => {
   const workflow = readFileSync('.github/workflows/table-generation-submission.yml', 'utf8');
   const notify = readFileSync('scripts/ci/notify_submitters.js', 'utf8');
   const { GATE_STEP, VERIFY_JOB, CODES } = require('./ci/submission_admission.js');

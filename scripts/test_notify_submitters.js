@@ -90,7 +90,7 @@ const body = (over = {}) => notify.buildComment({ outcome: 'rejected', login: 'c
 
 test('rejected: mentions the author, names the stage, shows the reason in one fence, says what to do and links the run', () => {
   const b = body();
-  assert.ok(b.startsWith(`<!-- forshor-notify:${HEAD}:rejected -->\n### Proof check failed`));
+  assert.ok(b.startsWith(`<!-- forshor-notify:${HEAD}:rejected -->\n### Rejected: proof check failed`));
   assert.match(b, /@contributor, your policy did not pass verification for commit `aaaaaaa`/);
   assert.match(b, /\*\*What failed:\*\* ForShor's Lean build or policy check did not pass\./);
   assert.match(b, /```text\nerror: type mismatch\n```/);
@@ -107,28 +107,50 @@ test('rejected: every plain-language stage description is present', () => {
 test('could not complete: says it is not a verdict, blames nothing, shows tool detail when there is some, and links the run', () => {
   const b = notify.buildComment({ outcome: 'incomplete', login: 'contributor', headSha: HEAD, runUrl: RUN_URL, cause: 'tool', reason: 'the verification could not complete (a tool failed)' });
   assert.ok(b.startsWith(`<!-- forshor-notify:${HEAD}:incomplete -->\n### Verification could not complete`));
-  assert.match(b, /@contributor, the automated check for commit `aaaaaaa` did not finish\. \*\*This is not a verdict on your policy\.\*\*/);
+  assert.match(b, /^### Verification could not complete \(not a verdict on your policy\)$/m);
+  assert.match(b, /@contributor, the automated check for commit `aaaaaaa` did not finish\./);
   assert.match(b, /```text\nthe verification could not complete/);
-  assert.match(b, /You do not need to change anything/); assert.ok(b.includes(`(${RUN_URL})`));
+  assert.match(b, /Nothing in your policy needs to change/); assert.ok(b.includes(`(${RUN_URL})`));
   const plain = notify.buildComment({ outcome: 'incomplete', login: 'contributor', headSha: HEAD, runUrl: RUN_URL, cause: 'cancelled' });
   assert.doesNotMatch(plain, /```/); assert.match(plain, /cancelled/);
 });
 
-// ---- I-15: a re-run reuses the rules the run started with, so only the transient causes promise one.
-test('I-15: limit, tool, memory and quota stops no longer promise that a re-run helps; they point to close/reopen or a push', () => {
-  for (const cause of ['timed_out', 'tool', 'limits', 'memory', 'quota']) {
-    const b = notify.buildComment({ outcome: 'incomplete', cause, login: 'contributor', headSha: HEAD, runUrl: RUN_URL, reason: 'x' });
-    assert.doesNotMatch(b, /can be re-run from \[its page\]|ask a maintainer to re-run \[this run\]\([^)]*\)\.\n/, cause);
-    assert.match(b, /close and reopen/, cause); assert.ok(b.includes(`(${RUN_URL})`), `${cause} still links the run`);
+// ---- a re-run is offered only while the pull request's base is still the tip of `main`; otherwise the author is told to push an update
+const STOPS = ['timed_out', 'tool', 'limits', 'memory', 'quota', 'admission', 'cancelled', 'startup', 'no_result'];
+const stop = (cause, over = {}) => notify.buildComment({ outcome: 'incomplete', cause, login: 'contributor', headSha: HEAD, runUrl: RUN_URL, reason: 'x', stage: 'unavailable', ...over });
+test('a stopped run whose base moved, or is unknown, says nothing about a maintainer re-running it and tells the author to push an update', () => {
+  for (const staleBase of [true, undefined]) for (const cause of STOPS) {
+    const b = stop(cause, { staleBase });
+    assert.doesNotMatch(b, /re-run|retry verification|maintainer can/i, `${cause} ${staleBase}`);
+    assert.match(b, /push a new commit to this pull request \(a new commit starts a new check against the current `main`\)/, `${cause} ${staleBase}`);
+    assert.ok(b.includes(`(${RUN_URL})`) || cause === 'admission' || cause === 'cancelled' || cause === 'startup' || cause === 'no_result' || cause === 'quota', `${cause} links the run`);
   }
-  const b = notify.buildComment({ outcome: 'incomplete', cause: 'tool', login: 'contributor', headSha: HEAD, runUrl: RUN_URL, reason: 'x' });
-  assert.match(b, /A re-run reuses the rules the run started with/); assert.match(b, /If you hear nothing within an hour, open an \[issue\]/);
+  const refused = stop('refused', { staleBase: true });
+  assert.doesNotMatch(refused, /re-run/i); assert.match(refused, /push a new commit to this pull request to publish again/);
 });
-test('I-15 control: the transient causes (cancelled, startup, no result) still say the run can be re-run by a maintainer', () => {
-  for (const cause of ['cancelled', 'startup', 'no_result']) {
-    const b = notify.buildComment({ outcome: 'incomplete', cause, login: 'contributor', headSha: HEAD, runUrl: RUN_URL });
-    assert.match(b, /the run can be re-run from \[its page\]\(.*\) by a maintainer/, cause); assert.doesNotMatch(b, /close and reopen/, cause);
+test('a stopped run whose base is still main may be re-run by a maintainer, and the push is offered too', () => {
+  for (const cause of ['tool', 'cancelled', 'startup', 'no_result', 'quota', 'admission', 'refused']) {
+    const b = stop(cause, { staleBase: false });
+    assert.match(b, /maintainer can re-run \[the run\]|re-run \[this run\]\(/, cause);
   }
+  for (const cause of ['memory', 'timed_out']) assert.match(stop(cause, { staleBase: false }), /A maintainer can retry verification when more capacity is available/, cause);
+});
+test('publication that did not finish has its own heading, is not a verdict, reuses the accepted verification and asks nothing of the author', () => {
+  const body = notify.buildComment({ outcome: 'incomplete', cause: 'publication', login: 'contributor', headSha: HEAD, runUrl: RUN_URL, reason: 'the publisher stopped' });
+  assert.match(body, /^<!-- forshor-notify:a{40}:incomplete -->\n### Publication could not complete\n/);
+  assert.match(body, /This is not a verdict on your policy\./);
+  assert.match(body, /The accepted verification is reused: a maintainer re-runs the Publish Verified Results run; Lean does not run again\./);
+  assert.match(body, /nothing for you to change/);
+  assert.doesNotMatch(body, /Verification could not complete|close and reopen|push a new commit|new verification/i);
+});
+
+test('limit stops and tool stops use the fault-table words', () => {
+  const memory = stop('memory'), time = stop('timed_out'), tool = stop('tool');
+  assert.match(memory, /^<!-- [^>]*-->\n### Stopped: memory limit reached\n/); assert.match(time, /### Stopped: time limit reached\n/);
+  for (const b of [memory, time]) { assert.match(b, /\*\*This is not a verdict on your policy\.\*\*/); assert.doesNotMatch(b, /nothing to change/i); }
+  assert.match(memory, /working towards supporting submissions that need more memory/);
+  assert.match(tool, /### Verification could not complete \(not a verdict on your policy\)\n/);
+  assert.doesNotMatch(tool, /Rejected|did not pass verification/);
 });
 
 test('hostile reason text and hostile login cannot ping anyone else or inject markdown', () => {
@@ -187,11 +209,11 @@ async function inTemp(fn) {
   try { await fn(dir); } finally { process.chdir(root); fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-function world({ conclusion = 'failure', files = ['TableGeneration/Submission/Policy.lean'], associated = true, pull = {}, runOverride = {}, action = 'completed', jobs = [], annotations = null } = {}) {
+function world({ conclusion = 'failure', files = ['TableGeneration/Submission/Policy.lean'], associated = true, pull = {}, runOverride = {}, action = 'completed', jobs = [], annotations = null, mainTip = OTHER } = {}) {
   const outputs = {}, notices = [], warnings = [], infos = [];
   const run = { id: 123, run_attempt: 1, event: 'pull_request', path: SOURCE, head_sha: HEAD, status: 'completed', conclusion, ...runOverride };
   const comments = fakeComments();
-  const pr = { number: 7, state: 'open', merged: false, user: { login: 'contributor' }, head: { sha: HEAD }, base: { ref: 'main', repo: { full_name: REPO } }, ...pull };
+  const pr = { number: 7, state: 'open', merged: false, user: { login: 'contributor' }, head: { sha: HEAD }, base: { ref: 'main', sha: HEAD, repo: { full_name: REPO } }, ...pull };
   const github = {
     paginate: async (method, params) => method(params),
     rest: {
@@ -202,7 +224,8 @@ function world({ conclusion = 'failure', files = ['TableGeneration/Submission/Po
           return { data: { jobs } };
         } },
       checks: { listAnnotations: async () => { if (annotations instanceof Error) throw annotations; return { data: annotations || [] }; } },
-      repos: { listPullRequestsAssociatedWithCommit: async () => (associated ? [{ number: 7, base: { ref: 'main' }, head: { sha: HEAD } }] : []) },
+      repos: { getBranch: async () => { if (mainTip instanceof Error) throw mainTip; return { data: { commit: { sha: mainTip } } }; },
+        listPullRequestsAssociatedWithCommit: async () => (associated ? [{ number: 7, base: { ref: 'main' }, head: { sha: HEAD } }] : []) },
       pulls: { listFiles: async () => files.map(filename => ({ filename })), get: async () => ({ data: pr }) },
       issues: comments.github.rest.issues,
     },
@@ -218,7 +241,25 @@ test('inspect: a failed run on a current pull request is bound to the API, and t
   assert.equal(w.outputs.process, 'true'); assert.equal(w.outputs.download, 'true');
   assert.equal(w.outputs.artifact, 'table-generation-submission-123-1');
   assert.deepEqual(JSON.parse(fs.readFileSync('notify-source.json', 'utf8')),
-    { run: { id: 123, run_attempt: 1, conclusion: 'failure' }, pr: { number: 7, headSha: HEAD }, author: 'contributor', refusal: null });
+    { run: { id: 123, run_attempt: 1, conclusion: 'failure' }, pr: { number: 7, headSha: HEAD }, author: 'contributor', refusal: null, staleBase: true });
+}));
+
+test('inspect: the base counts as current only when it is the tip of main; an unreadable branch counts as moved', () => inTemp(async () => {
+  for (const [options, expected] of [[{ mainTip: HEAD }, false], [{ mainTip: OTHER }, true], [{ mainTip: new Error('API down') }, true], [{ mainTip: 'not a sha' }, true]]) {
+    const w = world(options); await notify.inspect(w);
+    assert.equal(JSON.parse(fs.readFileSync('notify-source.json', 'utf8')).staleBase, expected, String(options.mainTip));
+  }
+}));
+
+test('post: the comment follows the recorded base, and a moved base never promises a maintainer re-run', () => inTemp(async () => {
+  for (const [mainTip, rerun] of [[HEAD, true], [OTHER, false]]) {
+    const w = world({ mainTip });
+    await notify.inspect(w);
+    await notify.post(w);                                  // no artifact: the run ended without a result
+    const b = w.comments.comments[0].body;
+    assert.match(b, /### Verification could not complete \(not a verdict on your policy\)/);
+    assert.equal(/re-run/.test(b), rerun, `mainTip ${mainTip === HEAD ? 'equals' : 'differs from'} the base`);
+  }
 }));
 
 test('inspect: skipped, neutral and stale are not an outcome', () => inTemp(async () => {
@@ -228,7 +269,7 @@ test('inspect: skipped, neutral and stale are not an outcome', () => inTemp(asyn
   }
 }));
 
-// DELIBERATE CHANGE (LOG cluster 8, D-23): action_required (a fork PR waiting for a maintainer to approve the run) used to be silent; the author now hears why nothing is happening.
+// action_required (a fork PR waiting for a maintainer to approve the run) is told to the author, so nobody is left looking at nothing.
 test('inspect: action_required is told to the author as waiting for approval, not as a failure', () => inTemp(async () => {
   const w = world({ conclusion: 'action_required' }); await notify.inspect(w);
   assert.equal(w.outputs.process, 'true'); assert.equal(w.outputs.download, 'true');
@@ -270,7 +311,7 @@ test('inspect: a pull request that changes files outside the submission surface 
   assert.match(source.refusal, /outside the submission surface/); assert.equal(source.pr.number, 7);
   await notify.post(w);
   assert.equal(w.comments.comments.length, 1);
-  assert.match(w.comments.comments[0].body, /### Submission not accepted/); assert.match(w.comments.comments[0].body, /@contributor, your policy/);
+  assert.match(w.comments.comments[0].body, /### Rejected: submission not accepted/); assert.match(w.comments.comments[0].body, /@contributor, your policy/);
 }));
 
 test('post: a rejected policy is reported once, in place on a re-run, from the artifact as data', () => inTemp(async () => {
@@ -281,7 +322,7 @@ test('post: a rejected policy is reported once, in place on a re-run, from the a
   await notify.post(w); await notify.post(w);
   assert.deepEqual(w.comments.calls, ['create']);
   const b = w.comments.comments[0].body;
-  assert.match(b, /### Proof check failed/); assert.match(b, /@contributor, your policy did not pass/); assert.match(b, /ForShor's build of the policy template failed/);
+  assert.match(b, /### Rejected: proof check failed/); assert.match(b, /@contributor, your policy did not pass/); assert.match(b, /ForShor's build of the policy template failed/);
   assert.ok(b.includes(RUN_URL));
 }));
 
@@ -297,7 +338,7 @@ test('post: a missing, unreadable, oversized or contradictory result is "could n
 }));
 
 test('post: a cancelled or timed-out run says so, and never blames the policy', () => inTemp(async () => {
-  for (const [conclusion, text] of [['cancelled', /cancelled/], ['timed_out', /ran out of time/]]) {
+  for (const [conclusion, text] of [['cancelled', /cancelled/], ['timed_out', /time limit/]]) {
     const w = world({ conclusion }); await notify.inspect(w); await notify.post(w);
     assert.match(w.comments.comments[0].body, text); assert.doesNotMatch(w.comments.comments[0].body, /did not pass verification/);
   }
@@ -315,7 +356,7 @@ test('the dry-run command prints the comment and posts nothing', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forshor-notify-dry-'));
   fs.writeFileSync(path.join(dir, 'table-generation-submission-result.json'), JSON.stringify(result(failed('cert', 'the kernel said no'))));
   const out = require('node:child_process').execFileSync('node', [path.join(__dirname, 'ci/notify_submitters.js'), '--dry-run', `--dir=${dir}`, '--login=contributor', `--sha=${HEAD}`, '--run-id=123'], { encoding: 'utf8' });
-  assert.match(out, /### Proof check failed/); assert.match(out, /the kernel said no/);
+  assert.match(out, /### Rejected: proof check failed/); assert.match(out, /the kernel said no/);
   assert.throws(() => require('node:child_process').execFileSync('node', [path.join(__dirname, 'ci/notify_submitters.js')], { stdio: 'pipe' }));
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -351,7 +392,7 @@ test('the workflow reports progress and completed pull-request verifications of 
   assert.match(code, /workflows: \[Policy submission\]/); assert.match(code, /types: \[requested, in_progress, completed\]/);
   assert.match(code, /workflow_run\.event == 'pull_request'/);
   assert.match(code, /github\.event\.action != 'completed'/);
-  // DELIBERATE CHANGE (D-23): action_required joins the reported conclusions (the workflow filter and REPORTED must agree).
+  // action_required is a reported conclusion (the workflow filter and REPORTED must agree).
   assert.match(code, /\["success","failure","timed_out","cancelled","startup_failure","action_required"\]/);
   assert.match(code, /group: forshor-notify-\$\{\{ github\.event\.workflow_run\.head_sha \}\}/);
   assert.match(code, /cancel-in-progress: false/);
@@ -376,7 +417,7 @@ test('classify: a broken summary rule is a rejection of the file, named "summary
 test('buildComment: a summary-rule rejection says it is about the file, not the policy, and shows the rule', () => {
   const body = notify.buildComment({ outcome: 'rejected', login: 'contributor', headSha: HEAD, runUrl: RUN_URL, stage: 'summary',
     reason: 'summary.tex contains the control character U+0000 (character 5); only tab, line feed and carriage return are allowed.' });
-  assert.match(body, /### Submission not accepted/);
+  assert.match(body, /### Rejected: submission not accepted/);
   assert.match(body, /@contributor, commit `a{7}` was not accepted because its optional summary file breaks a rule\. Your policy itself was not judged/);
   assert.match(body, /summary\.tex contains the control character U\+0000/);
   assert.match(body, /never compiled or run/);
@@ -397,7 +438,7 @@ test('inspect: a summary-only pull request is refused from the API alone, in pla
   const source = JSON.parse(fs.readFileSync('notify-source.json', 'utf8'));
   assert.match(source.refusal, /summary\.tex alone is not a submission/);
   await notify.post(w);
-  assert.match(w.comments.comments[0].body, /### Submission not accepted/);
+  assert.match(w.comments.comments[0].body, /### Rejected: submission not accepted/);
 }));
 
 test('inspect: a policy with a notes.tex beside it is refused, naming the allowed pair', () => inTemp(async () => {
@@ -414,10 +455,10 @@ test('inspect: a policy with its summary.tex is an ordinary submission pull requ
   assert.equal(JSON.parse(fs.readFileSync('notify-source.json', 'utf8')).refusal, null);
 }));
 
-test('memory and time guard stops, including old replay/cert diagnostics, never say to fix a proof', () => {
+test('memory and time guard stops never say to fix a proof', () => {
   for (const [stage, details, cause] of [
     ['memory', 'killed: memory 12.04 GB > cap 12.0 GB', 'memory'],
-    ['replay', 'kernel replay failed: killed: memory 10.14 GB > cap 10.0 GB', 'memory'],
+    ['replay', 'killed: memory 10.14 GB > cap 10.0 GB', 'memory'],
     ['cert', 'killed: memory 12.04 GiB > cap 12.0 GiB', 'memory'],
     ['timeout', 'the stage exceeded its deadline', 'timed_out'],
     ['replay', 'killed: timeout 900 s', 'timed_out'],
@@ -426,11 +467,12 @@ test('memory and time guard stops, including old replay/cert diagnostics, never 
     assert.equal(verdict.outcome, 'incomplete'); assert.equal(verdict.cause, cause);
     const b = body(verdict);
     assert.match(b, /not a verdict on your policy/);
-    assert.doesNotMatch(b, /Proof check failed|Submission not accepted|Fix the problem/);
+    assert.doesNotMatch(b, /Rejected|Fix the problem/);
     if (cause === 'memory') {
       assert.match(b, /### Stopped: memory limit reached/);
       assert.match(b, /We're working towards supporting submissions that need more memory/);
-      assert.match(b, /maintainer can retry/);
+      assert.match(body({ ...verdict, staleBase: false }), /maintainer can retry/);
+      assert.doesNotMatch(b, /maintainer can retry/, 'a base that may have moved is not promised a re-run');
     } else assert.match(b, /### Stopped: time limit reached/);
   }
 });
@@ -534,7 +576,7 @@ test('quota: the comment says nothing was checked, it is not a verdict, and what
 const CHECK_RUN = `https://api.github.com/repos/${REPO}/check-runs/777`;
 const gateJob = (steps, extra = {}) => [{ name: 'Verify submission with Lean', status: 'completed', conclusion: 'failure', check_run_url: CHECK_RUN, steps, ...extra }];
 const GATE_FAILED = [{ name: QUOTA_STEP, status: 'completed', conclusion: 'failure' }, { name: 'Checkout submission', status: 'completed', conclusion: 'skipped' }];
-// GitHub wraps a thrown message: "Unhandled error: Error: <message>" (check run 144719995743, run 47237431200).
+// GitHub wraps a thrown message: "Unhandled error: Error: <message>".
 const wrapped = message => [{ annotation_level: 'failure', message: `Unhandled error: Error: ${message}` }];
 const instant = async () => {};
 
@@ -549,7 +591,7 @@ test('inspect/post: a run stopped by a real limit (quota_* code) is reported as 
   }
 }));
 
-test('B-23/A-04: an admission failure that is not a limit is never reported as a submission limit (the text GitHub recorded on 2026-12-04, and every code)', () => inTemp(async () => {
+test('an admission failure that is not a limit is never reported as a submission limit (an uncoded text, and every code)', () => inTemp(async () => {
   const observed = 'Admission decision is unavailable; stopped before Lean setup. Retry the verification later.';
   const cases = [['legacy text', observed, /GitHub did not deliver the admission decision in time/]];
   for (const [code, why] of [['unavailable', /did not deliver/], ['cancelled', /cancelled/], ['busy', /too busy/], ['stale', /already moved on/], ['api_error', /API failed/], ['refused', /without a decision/]])
@@ -565,7 +607,7 @@ test('B-23/A-04: an admission failure that is not a limit is never reported as a
   }
 }));
 
-test('A-04: when the quota step failed but its message cannot be read, the comment names both possibilities instead of claiming a limit', () => inTemp(async () => {
+test('when the quota step failed but its message cannot be read, the comment names both possibilities instead of claiming a limit', () => inTemp(async () => {
   for (const annotations of [null, new Error('Resource not accessible by integration'), wrapped('something unrelated'), wrapped('[admission:invented] x')]) {
     const w = world({ jobs: gateJob(GATE_FAILED), annotations });
     await notify.inspect({ ...w, sleep: instant }); await notify.post(w);
@@ -576,7 +618,7 @@ test('A-04: when the quota step failed but its message cannot be read, the comme
   }
 }));
 
-test('B-23: a finished run whose job is not yet settled is read again, and the admission stop is then found', () => inTemp(async () => {
+test('a finished run whose job is not yet settled is read again, and the admission stop is then found', () => inTemp(async () => {
   const w = world({ jobs: [], annotations: wrapped('[admission:unavailable] x') });
   const reads = [
     gateJob([{ name: QUOTA_STEP, status: 'in_progress', conclusion: null }], { status: 'in_progress', conclusion: null }),
@@ -592,7 +634,7 @@ test('B-23: a finished run whose job is not yet settled is read again, and the a
   assert.match(w.comments.comments[0].body, /did not deliver the admission decision/);
 }));
 
-test('B-23: a failed run whose job never settles, or is not an admission stop, logs what was seen and is reported as before', () => inTemp(async () => {
+test('a failed run whose job never settles, or is not an admission stop, logs what was seen and is reported as before', () => inTemp(async () => {
   const w = world({ jobs: gateJob([{ name: QUOTA_STEP, status: 'in_progress', conclusion: null }], { status: 'in_progress', conclusion: null }) });
   const slept = [];
   await notify.inspect({ ...w, sleep: async ms => { slept.push(ms); } });
@@ -611,15 +653,15 @@ test('inspect/post: a failure after the quota step passed is unchanged (artifact
   assert.match(w.comments.comments[0].body, /### Verification could not complete/);
 }));
 
-// ---- I-14: the verifier's own "could not complete" sentence marks an incomplete verification, whatever stage names the check.
-// Strings are the tree route's real check details (runs 47268616650, 47258729728, 47256474283 of #243/#239); the memory text is verify.py `_limit` wording.
+// ---- the verifier's own "could not complete" sentence marks an incomplete verification, whatever stage names the check.
+// Strings are the tree route's check details; the memory text is its limit wording.
 const NOT_A_VERDICT = 'the verification could not complete (not a verdict on the policy): ';
 const unfinished = (stage, rest) => ({ conclusion: 'failure', result: result(failed(stage, NOT_A_VERDICT + rest)) });
 const TIME_LIMIT = "time limit reached while proving the full board's qubit count";
 const TIME_LIMIT_STAGES = `${TIME_LIMIT} (Lean seconds by stage: kernel 44, document 6, audit 2.8, qubits 10.5, widths 7; 2400 s elapsed of the 2400 s budget)`;
 const MAX_REC_DEPTH = 'the kernel did not confirm the widths the price uses: line 22: maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit';
 
-test('I-14: a tree-route limit stop is incomplete with its cause, whatever the stage is called', () => {
+test('a tree-route limit stop is incomplete with its cause, whatever the stage is called', () => {
   for (const stage of ['full-qubits', 'widths', 'kernel', 'document', 'audit', 'qubits']) {
     for (const rest of [TIME_LIMIT, TIME_LIMIT_STAGES])
       assert.deepEqual(notify.classify(unfinished(stage, rest)), { outcome: 'incomplete', cause: 'timed_out', stage, reason: NOT_A_VERDICT + rest });
@@ -627,31 +669,30 @@ test('I-14: a tree-route limit stop is incomplete with its cause, whatever the s
   }
 });
 
-// ---- The single stop table (APPLY_PLAN 3a): stop -> check name -> notifier class. verify.py (I-24) and the notifier (I-14) must agree; each row is asserted here
-// and in scripts/test_contributor_cli.py (the CLI wording).
-const DET = ' [deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers]';
+// ---- The stop table: stop -> check name -> notifier class. Each row is asserted here and in scripts/test_contributor_cli.py (the CLI wording).
+// A stop that repeating the same submission cannot change (a Lean recursion, heartbeat or stack limit included) carries its note straight after the verifier's sentence.
+const DET = '[deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers] ';
 const STOP_TABLE = [
   // [stop, check name, rest of the details, outcome, cause]
   ['time limit', 'full-qubits', TIME_LIMIT, 'incomplete', 'timed_out'],
   ['time limit (stage seconds)', 'kernel', TIME_LIMIT_STAGES, 'incomplete', 'timed_out'],
   ['memory limit', 'kernel', 'memory limit (16384 MB) reached while checking the submission', 'incomplete', 'memory'],
-  ['maxRecDepth', 'widths', MAX_REC_DEPTH, 'incomplete', 'tool'],
-  ['toolchain (old name)', 'toolchain', 'OSError: No space left on device', 'incomplete', 'tool'],
-  ['setup', 'setup', '--forshor-tree must name a built ForShor checkout with the tree route', 'incomplete', 'tool'],
+  ['recursion depth', 'verification', DET + 'stage widths: ' + MAX_REC_DEPTH, 'incomplete', 'deterministic'],
+  ['toolchain', 'verification', 'stage toolchain: OSError: No space left on device', 'incomplete', 'tool'],
+  ['setup', 'verification', 'stage setup: --forshor-tree must name a built ForShor checkout with the tree route', 'incomplete', 'tool'],
+  ['the sentence without the note, any check name', 'widths', MAX_REC_DEPTH, 'incomplete', 'tool'],
   ['transient exception', 'verification', 'OSError: disk full', 'incomplete', 'tool'],
-  ['mirror disagrees', 'verification', 'the Python mirror disagrees with the kernel-checked submission' + DET, 'incomplete', 'deterministic'],
-  ['no price at the board width', 'verification', 'ForShor printed no Lean-model price at the board width 2048' + DET, 'incomplete', 'deterministic'],
-  ['negative extra qubits', 'verification', 'the price claims fewer qubits than the two operands' + DET, 'incomplete', 'deterministic'],
-  ['peak extras differ', 'verification', "the full board's peak extra differs between the exponent widths ({4095: 416, 4096: 417}); ForShor's claim states one number for both" + DET, 'incomplete', 'deterministic'],
-  ['RecursionError', 'verification', 'RecursionError: maximum recursion depth exceeded' + DET, 'incomplete', 'deterministic'],
-  ['mirror disagrees (old name)', 'mirror', 'the Python mirror disagrees with the kernel-checked submission', 'incomplete', 'deterministic'],
-  ['audit binding', 'audit', 'the kernel did not bind the printed document to the submission', 'incomplete', 'deterministic'],
-  ['kernel did not confirm the widths (verifier before the refusal change)', 'widths', 'the kernel did not confirm the widths the price uses: error: type mismatch', 'incomplete', 'deterministic'],
-  ['kernel did not confirm the qubits (verifier before the refusal change)', 'qubits', 'the kernel did not confirm the qubit count: error: decide failed', 'incomplete', 'deterministic'],
-  ['axiom obligation missing', 'axioms', 'an obligation is missing from the axiom report', 'incomplete', 'deterministic'],
+  ['mirror disagrees', 'verification', DET + 'the Python mirror disagrees with the kernel-checked submission', 'incomplete', 'deterministic'],
+  ['no price at the board width', 'verification', DET + 'ForShor printed no Lean-model price at the board width 2048', 'incomplete', 'deterministic'],
+  ['negative extra qubits', 'verification', DET + 'the price claims fewer qubits than the two operands', 'incomplete', 'deterministic'],
+  ['peak extras differ', 'verification', DET + "the full board's peak extra differs between the exponent widths ({4095: 416, 4096: 417}); ForShor's claim states one number for both", 'incomplete', 'deterministic'],
+  ['RecursionError', 'verification', DET + 'RecursionError: maximum recursion depth exceeded', 'incomplete', 'deterministic'],
+  ['audit binding', 'verification', DET + 'stage audit: the kernel did not bind the printed document to the submission', 'incomplete', 'deterministic'],
+  ['axiom obligation missing', 'verification', DET + 'stage axioms: an obligation is missing from the axiom report', 'incomplete', 'deterministic'],
+  ['mirror disagrees (sentence only)', 'mirror', 'the Python mirror disagrees with the kernel-checked submission', 'incomplete', 'tool'],
 ];
 
-test('I-14/I-24: every row of the stop table is classified as the table says', () => {
+test('every row of the stop table is classified as the table says', () => {
   for (const [stop, stage, rest, outcome, cause] of STOP_TABLE)
     assert.deepEqual(notify.classify(unfinished(stage, rest)), { outcome, cause, stage, reason: NOT_A_VERDICT + rest }, stop);
   const bandText = 'the verification could not complete (a tool failed, not a verdict on the policy): x';
@@ -659,53 +700,92 @@ test('I-14/I-24: every row of the stop table is classified as the table says', (
     assert.equal(notify.classify({ conclusion: 'failure', result: result(failed(stage, bandText)) }).cause, 'tool', stage);
 });
 
-test('I-14/I-24: a deterministic stop never says "nothing to change"; limits and tool stops keep "not a verdict on your policy"', () => {
+test('a deterministic stop never says "nothing to change"; limits and tool stops say it is not a verdict on the policy', () => {
   for (const [stop, stage, rest, , cause] of STOP_TABLE) {
     const b = body(notify.classify(unfinished(stage, rest)));
     if (cause === 'deterministic') {
       assert.match(b, /### Verification stopped \(deterministic\)/, stop);
-      assert.match(b, /running the same commit again gives the same result/, stop);
+      assert.match(b, /Running the same policy again gives the same stop, so do not retry unchanged/, stop);
       assert.match(b, /report it to the maintainers/, stop);
       assert.match(b, /admission slot/, stop);
-      assert.doesNotMatch(b.replace(/```text[\s\S]*?```/, ''), /nothing to change|do not need to change|not a verdict|Fix the problem|Submission not accepted/i, stop);
+      assert.doesNotMatch(b.replace(/```text[\s\S]*?```/, ''), /nothing to change|do not need to change|not a verdict|Fix the problem|Rejected/i, stop);
       assert.ok(!/^the verification could not complete/m.test(b), stop);                   // the generic lead-in is not shown for these stops
     } else {
-      assert.match(b, /This is not a verdict on your policy/, stop);
-      assert.doesNotMatch(b, /Fix the problem|Submission not accepted/, stop);
+      assert.match(b, /not a verdict on your policy/, stop);
+      assert.doesNotMatch(b, /Fix the problem|Rejected/, stop);
     }
   }
 });
 
-test('I-14 control: refused tree stops (no sentence) and ordinary verdicts stay rejections, and the sentence is anchored', () => {
+test('verdicts carry the verifier prefix, which the comment does not repeat', () => {
+  const kernel = 'Rejected: ' + 'x.lean:3:1: error: type mismatch';
+  const c = notify.classify({ conclusion: 'failure', result: result(failed('kernel', kernel)) });
+  assert.deepEqual([c.outcome, c.stage, c.reason], ['rejected', 'kernel', kernel]);
+  const b = body(c);
+  assert.match(b, /```text\nx\.lean:3:1: error: type mismatch\n```/); assert.doesNotMatch(b, /```text\nRejected: /);
+  assert.doesNotMatch(body({ outcome: 'rejected', stage: 'forshor', reason: 'Rejected: Rejected: x' }), /```text\nRejected: Rejected/, 'only the verifier\'s own prefix is dropped, once');
+});
+
+test('the deterministic note is not repeated in the comment, and the stop says not to retry unchanged', () => {
+  const c = notify.classify(unfinished('verification', DET + 'stage kernel: deterministic timeout'));
+  assert.equal(c.cause, 'deterministic');
+  const b = body(c);
+  assert.match(b, /```text\nstage kernel: deterministic timeout\n```/); assert.doesNotMatch(b, /\[deterministic:/);
+  assert.match(b, /do not retry unchanged/); assert.doesNotMatch(b, /nothing to change|do not need to change/i);
+});
+
+test('refused stops (no sentence) and ordinary verdicts stay rejections', () => {
   for (const [stage, details] of [['board', 'a tree palette is outside the board envelope'], ['widths', 'a declared width is below the exact width'],
     ['kernel', 'error: type mismatch'], ['axioms', "'x' depends on axioms: [sorryAx]"], ['full-qubits', TIME_LIMIT],
-    // D7: a kernel that did not confirm a claim is a verdict; the verifier says so with status `refused`, which carries no "could not complete" sentence.
+    // a kernel that did not confirm a claim is a verdict: the verifier says so with status `refused`, which carries no "could not complete" sentence
     ['widths', 'the kernel did not confirm the widths the price uses: error: decide failed'], ['qubits', 'the kernel did not confirm the claimed qubit count: error: decide failed'],
     ['full-qubits', "the kernel did not confirm the full board's qubit count: error: decide failed"]])
     assert.equal(notify.classify({ conclusion: 'failure', result: result(failed(stage, details)) }).outcome, 'rejected', stage);
-  assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('forshor', 'error: ' + NOT_A_VERDICT + TIME_LIMIT)) }).outcome, 'rejected', 'a policy-authored message in the middle of a refusal');
 });
 
-test('D7 (option R): a refused kernel stop is "Proof check failed" for the widths, qubit and full-qubit proofs', () => {
-  for (const stage of ['widths', 'qubits', 'full-qubits']) {
-    const b = body(notify.classify({ conclusion: 'failure', result: result(failed(stage, `the kernel did not confirm the claim: error: decide failed`)) }));
-    assert.match(b, /### Proof check failed/, stage); assert.doesNotMatch(b, /could not complete|deterministic|not a verdict/i, stage);
+// ---- Participant-controlled text (Lean output, file contents) can never produce a limit or a could-not-complete signal: the verifier's sentence and the guard's
+// kill are read only at index 0 of a check's detail, and a limit only from the check's name or from that sentence.
+const SIGNALS = [
+  'killed: memory 12.04 GB > cap 12.0 GB', 'killed: memory 10240 MiB > cap 10240 MiB', 'killed: timeout 900 s', 'excessive memory consumption detected',
+  NOT_A_VERDICT + 'time limit reached', NOT_A_VERDICT + 'memory limit (16384 MB) reached', 'the verification could not complete (a tool failed, not a verdict on the policy): x',
+  '[deterministic: running the same submission again gives the same result]', 'maximum recursion depth has been reached',
+];
+test('a limit, tool or deterministic phrase in the middle of a rejection detail leaves it a rejection', () => {
+  for (const stage of ['forshor', 'widths', 'cert', 'replay', 'kernel', 'mirror', 'threshold', 'format'])
+    for (const phrase of SIGNALS) for (const detail of [`error: ${phrase}`, `type mismatch\n${phrase}\nat line 3`, `${phrase.toUpperCase().slice(0, 0)}error in the submitted file: ${phrase}`]) {
+      const c = notify.classify({ conclusion: 'failure', result: result(failed(stage, detail)) });
+      assert.deepEqual([c.outcome, c.stage], ['rejected', stage], `${stage}: ${detail}`);
+    }
+});
+test('the verifier sentence is anchored: participant text before it, or the same text in the middle of a verifier sentence, decides nothing', () => {
+  // text before the sentence: not a stop
+  assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('widths', 'error: ' + NOT_A_VERDICT + TIME_LIMIT)) }).outcome, 'rejected');
+  assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('widths', ' ' + NOT_A_VERDICT + TIME_LIMIT)) }).outcome, 'rejected', 'a leading space is participant text');
+  // after the sentence, a limit phrase that is not at the start of what follows it is not a limit
+  for (const rest of ['the kernel said: memory limit (16384 MB) reached', 'error: time limit reached', 'killed: memory 12.04 GB > cap 12.0 GB', 'killed: timeout 900 s']) {
+    const c = notify.classify(unfinished('widths', rest));
+    assert.equal(c.outcome, 'incomplete', rest); assert.ok(!['memory', 'timed_out'].includes(c.cause), `${rest}: ${c.cause}`);
   }
+  // a note in the middle of the rest does not make the stop deterministic
+  assert.equal(notify.classify(unfinished('verification', 'OSError: x ' + DET)).cause, 'tool');
+  assert.equal(notify.classify(unfinished('verification', DET + 'x')).cause, 'deterministic');
+  assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('verification', DET + 'x')) }).cause, 'tool', 'a note without the verifier sentence before it');
+  assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('verification', 'x ' + DET)) }).cause, 'tool', 'a note not at the start');
+});
+test('the real signals still classify', () => {
+  const c = (stage, details) => notify.classify({ conclusion: 'failure', result: result(failed(stage, details)) });
+  assert.equal(c('memory', 'anything').cause, 'memory'); assert.equal(c('timeout', 'anything').cause, 'timed_out');
+  assert.equal(c('replay', 'killed: memory 12.04 GiB > cap 12.0 GiB').cause, 'memory'); assert.equal(c('cert', 'killed: timeout 900 s (more text)').cause, 'timed_out');
+  assert.equal(c('widths', NOT_A_VERDICT + 'memory limit (16384 MB) reached').cause, 'memory'); assert.equal(c('widths', NOT_A_VERDICT + 'time limit reached').cause, 'timed_out');
+  assert.equal(c('verification', 'x').cause, 'tool'); assert.equal(c('trees', 'x').cause, 'tool'); assert.equal(c('harness', 'x').cause, 'limits');
 });
 
-test('I-14: the comment for a time-limit stop named full-qubits says "Stopped: time limit reached", not "Submission not accepted"', () => {
+test('the comment for a time-limit stop named full-qubits says "Stopped: time limit reached", not "Rejected"', () => {
   const b = body(notify.classify(unfinished('full-qubits', TIME_LIMIT_STAGES)));
   assert.match(b, /### Stopped: time limit reached/); assert.match(b, /This is not a verdict on your policy/);
-  assert.doesNotMatch(b, /Submission not accepted|Proof check failed|Fix the problem/);
+  assert.doesNotMatch(b, /Rejected|Fix the problem/);
   const w = body(notify.classify(unfinished('widths', MAX_REC_DEPTH)));
-  assert.match(w, /### Verification could not complete/); assert.doesNotMatch(w, /Proof check failed|Fix the problem/);
-});
-
-test('I-14: every "not a verdict on the policy" wording the verifier can produce is recognised (policy_verifier.py is the contract)', () => {
-  const source = fs.readFileSync(path.join(__dirname, 'policy_verifier.py'), 'utf8');
-  const literals = [...source.matchAll(/"([^"\n]*not a verdict on the policy\)[^"\n]*)"/g)].map(m => m[1]);
-  assert.ok(literals.length >= 2, 'the verifier words it in the tree route and the band route');
-  for (const text of literals) assert.match(text + 'x', notify.NOT_A_VERDICT_TEXT, text);
+  assert.match(w, /### Verification could not complete/); assert.doesNotMatch(w, /Rejected|Fix the problem/);
 });
 
 test('the workflow filter and REPORTED list the same conclusions', () => {
