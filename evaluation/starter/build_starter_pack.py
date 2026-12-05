@@ -6,7 +6,7 @@
 The pack is a participant's local copy of what prices a policy on the results boards. It starts from the Kahanamoku-Meyer and Yao (2024) tables
 and nothing else: NO archive table, DP-library table, seeded planner policy or STO reference policy is in it.
 
-  * pack/ (hand-written, kept as they are): README.md, SUBMISSION_FORMAT.md, SKILL.md, requirements.txt, starter.py,
+  * pack/ (hand-written, kept as they are): README.md, SUBMISSION_FORMAT.md, SKILL.md, AGENT_RULES.md, requirements.txt, starter.py,
     harness/{LEAN_CHECKS.md,policy_to_template.py}, templates/{Policy.lean,LICENSE.forshor}, examples/{README.md,examples.json,summary.tex,forshor_*.policy.json}
     (examples/summary.tex is the template of the optional TableGeneration/Submission/summary.tex: standard LaTeX, never compiled by anything in the pack);
   * engine/: `evaluation/engine` minus tests/, cache/, bytecode AND minus every archive table (`data/` keeps only `kmy_tables/`; the library's

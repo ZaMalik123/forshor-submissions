@@ -10,6 +10,8 @@ n = 2048, δ = 0.01, three boards. Once installed, run `starter.py` commands off
 (`starter.py`, `engine/`, `templates/`, `examples/`, `harness/`, `SUBMISSION_FORMAT.md`). In contrast, `./forshor check` and
 `./forshor submit` run from the submissions checkout and use GitHub sign-in. `check` fetches the trusted base and checks locally; it does not submit anything.
 
+`AGENT_RULES.md` lists every rule and limit of the harness, with a checklist to run before you submit.
+
 A submission is a **full policy**: Toom-Cook tables plus the width thresholds that choose among them. A bare table,
 or tables without thresholds, is not a submission. Read `SUBMISSION_FORMAT.md` before writing anything. Its rules are
 strict, and a single violation is a rejection.
