@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-table entry point of the STO policy mirror (PLAN_v2 Stage 12, decision A): every table the site trusts only at
+"""Per-table entry point of the STO policy mirror: every table the site trusts only at
 level `replay` or `ci` is run through the Lean mirror's kernel-checked `PolicyTable.check`, as a ONE-BAND policy.
 
     ./run.sh sto-table --list                     # the tables that would be checked (level replay or ci)

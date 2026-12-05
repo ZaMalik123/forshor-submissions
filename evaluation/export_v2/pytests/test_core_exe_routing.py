@@ -28,7 +28,7 @@ HYBRID = "namespace PolicySubmission\ndef submittedComparator : Shor.ComparatorC
 
 
 def as_guard(fn):
-    """ForShor's `lake` commands run under `tree_route.guard.run` (I-09) and `_guarded_lake` reads its record; this stands a
+    """ForShor's `lake` commands run under `tree_route.guard.run` and `_guarded_lake` reads its record; this stands a
     `subprocess.run`-style stub in for it (stdout goes to `stdout_path` when the caller asks for a log, as the guard does)."""
     def run(args, *, stdout_path=None, merge_stderr=False, **kw):
         done = fn(args, **kw)

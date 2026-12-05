@@ -31,13 +31,13 @@ Stages (each timed; the first failure stops the run and is recorded):
            or the site entry's `ladder` -- must never declare a working width
            below STO's scan (`BandedPolicy.declOK`); otherwise rejected here
   audit    `accepted`, `correct`, `correct_reg` (register-width soundness),
-           `capacity`, `chain_contracts` (scan mode; exact mode: the threshold-rule theorems), plus `bands_contract` (F6, emitted when
+           `capacity`, `chain_contracts` (scan mode; exact mode: the threshold-rule theorems), plus `bands_contract` (band contraction, emitted when
            the report finds it true; advisory otherwise) and `declared_widths` /
            `declared_correct` (when a ladder is declared): axioms within
            {propext, Classical.choice, Quot.sound}, no sorryAx, and the types of
            `correct` and `correct_reg` equal to the pinned statements
 
-Width rule (`--widths`, default `scan`, which keeps the 2026-10-28 records as they were):
+Width rule (`--widths`, default `scan`):
 
   scan     the declared ladder is checked against STO's scan (`declOK`), as above
   exact    the declared ladder -- or, if none is declared, the exact ladder the report
@@ -60,7 +60,7 @@ Width rule (`--widths`, default `scan`, which keeps the 2026-10-28 records as th
            `correct_at_target` (`evalPhaseRegTight N φ xs = φ * ∏ xs` on operands fitting N) and
            `exact_ladder_at_target` (`ladderTight N = exactLadder ∧ chainContractsTight N = true`).
            A declared ladder must obey the same rule (`declThresholdOK`, theorem `declared_thresholds`):
-           otherwise rejected at `threshold` (HG7 T1).
+           otherwise rejected at `threshold`.
 
 --fast (exact mode only): skip the `report` stage. That stage is Lean's INTERPRETER evaluating each band's `check` (State is a
 function, so every operation adds a closure that the interpreter never memoises: the cost doubles every ~10 operations, hours for
@@ -106,7 +106,7 @@ FULL_LIBRARY = [f"{B}.Interp", f"{B}.Defs", f"{B}.Semantics", f"{B}.Submission",
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 HEADLINE = ("accepted", "correct", "correct_reg", "capacity")
 SCAN_CHAIN = ("chain_contracts",)
-# Emitted only when they hold / apply: F6 band contraction, and the declared-ladder width check.
+# Emitted only when they hold / apply: band contraction, and the declared-ladder width check.
 OPTIONAL = ("bands_contract", "declared_widths", "declared_correct")
 EXACT = ("correct_tight", "exact_ladder", "declared_tight_widths", "declared_tight_correct",
          "chain_contracts_tight", "thresholds_at_target", "correct_at_target", "exact_ladder_at_target")

@@ -71,7 +71,7 @@ def test_a_non_default_selection_is_sent_to_the_dedicated_route_and_names_the_va
     # Production change that would fail this: dropping intake_v2._selector_cause from
     # refuse_unqualified_design / refuse_unqualified_primitive. A non-default selection is a VALID
     # request on the wrong route; the participant must be sent to the qualification harness, not
-    # told to rewrite a declaration that is already well formed. Census C15.
+    # told to rewrite a declaration that is already well formed.
     type_name = "SubmissionDesign" if selector == "submittedDesign" else "PrimitiveSynthesis"
     reason = refusal(refuse, f"{NAMESPACE}def {selector} : Shor.{type_name} := {value}\nend PolicySubmission\n").reason
     assert classes(reason) == {"UNSUPPORTED"}, reason
@@ -152,7 +152,7 @@ def test_the_canonical_explicit_default_is_still_accepted(refuse, selector, defa
 def test_the_namespace_refusal_says_whether_it_saw_both_or_neither(source, seen):
     # Production change that would fail this: dropping the "declares both/neither" clause from
     # intake_v2.lean_kind. Zero namespaces is a missing declaration, two is a duplicated one -- the
-    # participant edits a different line for each. Census C14.
+    # participant edits a different line for each.
     reason = refusal(intake_v2.lean_kind, source).reason
     assert reason.startswith("the Lean file must declare exactly one of `namespace PolicySubmission`"), reason
     assert reason.rstrip(".").endswith(seen), reason
@@ -171,7 +171,7 @@ def test_the_readout_qualification_board_refusal_says_which_entry_refused(tmp_pa
     # Production change that would fail this: reverting either parenthetical on the two
     # "readout qualification only supports PhaseProduct" refusals (intake_v2.py's ForShor-build
     # entry and its intake entry). They were byte-identical, so an operator reading a refused run
-    # could not tell whether the board was wrong at the build or at intake. Census C11.
+    # could not tell whether the board was wrong at the build or at intake.
     # The anchor stays the PREFIX; test_readout_overlay.py matches on it.
     ANCHOR = "readout qualification only supports PhaseProduct"
     at_intake = refusal(lambda: intake_v2.policy_from_lean(None, "namespace PTPPolicySubmission\n", tmp_path,
