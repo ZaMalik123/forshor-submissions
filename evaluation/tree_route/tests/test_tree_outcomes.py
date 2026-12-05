@@ -101,6 +101,19 @@ def cases():
         ("exe: the stack abort", record(-6, stderr="Stack overflow detected. Aborting.\n"), "exe", (), D, (D, None)),
         ("exe: clean", record(0, "{}"), "exe", (), D, None),
     ]
+    # A limit wording counts at the START of the message only: after other words it is part of an error about the submission.
+    for wording in ("maximum recursion depth has been reached", "(kernel) deep recursion detected", "excessive memory consumption detected",
+                    "(kernel) deterministic timeout", "(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been reached"):
+        table += [
+            (f"mid-message in a JSON error: {wording[:30]}", record(1, message(f"type mismatch: {wording}")), "json", WIDTHS, V, (V, None)),
+            (f"mid-message in a build error: {wording[:30]}", record(1, built(f"type mismatch: {wording}")), "build", classify.BUILD_FILES, V, (V, None)),
+            (f"mid-message after a leading space: {wording[:30]}", record(1, built(f"unsolved goals {wording}")), "build", classify.BUILD_FILES, V, (V, None)),
+        ]
+    table += [
+        ("a bare heartbeat message at the start", record(1, built("maximum number of heartbeats (200000) has been reached")), "build", classify.BUILD_FILES, V, (D, None)),
+        ("a timeout at a tactic at the start", record(1, built("(deterministic) timeout at `elaborator`, maximum number of heartbeats")), "build", classify.BUILD_FILES, V, (D, None)),
+        ("a prefixed memory message at the start", record(1, built("(deterministic) excessive memory consumption detected")), "build", classify.BUILD_FILES, V, (L, "memory")),
+    ]
     # Text the submission can print, around a genuine error: still a rejection. Around a real limit: still that limit.
     for phrase in PHRASES:
         quoted = message(f"type mismatch\n  \"{phrase}\"\nhas type String")
@@ -144,8 +157,28 @@ def test_mutation_limit_wordings_are_read_from_nowhere(monkeypatch):
     assert mutation_fails(monkeypatch, lambda m: m.setattr(classify, "_LIMIT_WORDINGS", ()))
 
 
+def test_mutation_limit_wordings_are_searched_for_anywhere_in_the_first_line(monkeypatch):
+    class Searching:
+        def __init__(self, pattern):
+            self.pattern = pattern
+
+        def match(self, text):
+            return self.pattern.search(text)
+    assert mutation_fails(monkeypatch, lambda m: m.setattr(classify, "_LIMIT_WORDINGS", tuple((Searching(p), f, l) for p, f, l in classify._LIMIT_WORDINGS)))
+
+
 def test_mutation_limit_wordings_are_read_from_the_whole_message_not_its_first_line(monkeypatch):
-    assert mutation_fails(monkeypatch, lambda m: m.setattr(classify.Diagnostic, "first_line", property(lambda self: self.text)))
+    class Searching:
+        def __init__(self, pattern):
+            self.pattern = pattern
+
+        def match(self, text):
+            return self.pattern.search(text)
+
+    def patch(m):
+        m.setattr(classify.Diagnostic, "first_line", property(lambda self: self.text))
+        m.setattr(classify, "_LIMIT_WORDINGS", tuple((Searching(p), f, l) for p, f, l in classify._LIMIT_WORDINGS))
+    assert mutation_fails(monkeypatch, patch)
 
 
 def test_mutation_errors_are_attributed_without_looking_at_the_file(monkeypatch):
