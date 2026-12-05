@@ -524,6 +524,10 @@ uniform leaf, or `submittedPrimitive := .catalyticB2`, beside an explicit `stepN
 beside a driver on the reference multiplication (`R:leaf-aqft`); any other spelling of the declaration, a second
 declaration, or the leaf named anywhere else.
 
+This pack's local pricing does not price a leaf: `starter.py forshor-doc --source` refuses a Policy.lean that declares one,
+by name, rather than print the price of the file without it. Check the file with `./forshor check` and read its price on the
+boards.
+
 #### The bit-sliced adder
 
 A PhaseProduct policy may declare, as the last declaration of `namespace PolicySubmission`, one line:

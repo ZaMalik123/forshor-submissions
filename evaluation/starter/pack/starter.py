@@ -316,6 +316,17 @@ def check_source_binding(path: Path, source: Optional[str], doc: Dict[str, Any])
     declares one (and the source gate's rules for that declaration)."""
     if source is None:
         return
+    from scripts.ci.policy_source import declared_leaf
+    try:
+        leaf = declared_leaf(source)
+    except ValueError as error:          # a leaf declaration the source gate refuses, named as the gate names it
+        raise StarterError(f"{path}: {error}") from None
+    if leaf is not None:
+        # Local pricing has no PhaseProduct leaf (no `phase_leaf` or `full_leaf_overlay` in this pack): pricing the
+        # export without it would print a number that is not the submission's price.
+        raise StarterError(f"{path}: submittedPhaseLeaf is declared, and this pack's local pricing does not price a "
+                           "PhaseProduct leaf (it would price the file without it). Check the file with `./forshor check` "
+                           "and read its price on the boards")
     import intake_v2
     try:
         intake_v2.check_full_run_binding(source, doc)

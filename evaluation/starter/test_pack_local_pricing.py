@@ -318,6 +318,31 @@ def main():
                 print(f"refused, as hosted intake refuses it: {label}: {message[:110]}")
             if out.exists():
                 out.unlink()
+    # 4. a Policy.lean that declares a PhaseProduct leaf: the pack has no leaf pricing, so it refuses by name rather than
+    #    print the price of the file without the leaf (hosted intake prices the leaf; `./forshor check` runs the build)
+    leaf_src = tmp / "leaf.Policy.lean"
+    text = src_d.read_text()
+    marker = "def submittedDesign"
+    if marker not in text:
+        fail("recorded-design source has no `def submittedDesign` to put a leaf declaration before")
+    else:
+        leaf_src.write_text(text.replace(marker, "def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .fallback\n\n" + marker, 1))
+        out = tmp / "leaf.out.json"
+        result = pack_run("forshor-doc", doc_d, "--source", leaf_src, "--json", out)
+        if result.returncode != 1 or result.stdout or out.exists() or "Traceback" in result.stderr:
+            fail(f"leaf declaration: not a clean refusal: rc {result.returncode}, stdout {result.stdout[:200]!r}, {result.stderr[-400:]!r}")
+        elif "submittedPhaseLeaf is declared" not in result.stderr:
+            fail(f"leaf declaration: the pack says {result.stderr.strip()[-400:]!r}")
+        else:
+            print("refused by name, not priced without its leaf: a Policy.lean that declares submittedPhaseLeaf")
+        # a spelling the source gate does not accept is refused with the gate's own words, not priced without the leaf
+        leaf_src.write_text(text.replace(marker, "def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .fallbak\n\n" + marker, 1))
+        result = pack_run("forshor-doc", doc_d, "--source", leaf_src, "--json", out)
+        if result.returncode != 1 or result.stdout or out.exists() or "Traceback" in result.stderr \
+                or "submittedPhaseLeaf is not accepted as written" not in result.stderr:
+            fail(f"misspelt leaf declaration: not refused by the gate's words: rc {result.returncode}, {result.stderr[-400:]!r}")
+        else:
+            print("refused with the source gate's words: a misspelt submittedPhaseLeaf declaration")
     print(f"{len(bad)} failures")
     return 1 if bad else 0
 
