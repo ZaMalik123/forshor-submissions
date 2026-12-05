@@ -162,7 +162,11 @@ def test_a_process_table_that_cannot_be_read_fails_closed(tmp_path, pidfile, mon
     """`ps` missing (or failing) for five polls in a row: the command is killed, not left running without a cap."""
     log = tmp_path / "m.json"
 
+    real = memcap._rows
+
     def no_ps():
+        if not pidfile.exists():            # let the command start its grandchild before the process table goes away
+            return real()
         raise FileNotFoundError("ps")
     monkeypatch.setattr(memcap, "_rows", no_ps)
     with pytest.raises(SystemExit) as stop:
