@@ -4,11 +4,11 @@ How submissions are queued and limited, and how a slow, rejected or failed publi
 
 ## Queues and recovery
 
-The detailed receipt/catalog paths below describe the original table-generator route. Policy evidence is archived separately with its trusted `ciVerification` receipt; [POLICY_CI.md](POLICY_CI.md) describes the v2 route.
+The receipt and catalog paths below describe the table-generator route. Policy evidence is archived separately with its trusted `ciVerification` receipt; [POLICY_CI.md](POLICY_CI.md) describes the v2 route.
 
 Allow **up to four active verification jobs and one active publication job**.
 The CLI assigns new submission branches across four fixed verification queues;
-each allows one active job and up to 100 waiting jobs. Older/manual branch names
+each allows one active job and up to 100 waiting jobs. Manual branch names
 use the first queue. A busy queue can wait while another is idle: these are four
 independent queues, not a scheduler that moves work between them. Publication
 uses a separate single queue with up to 100 waiting jobs. Waiting does not hold
@@ -22,18 +22,30 @@ for reruns; while a rerun waits, use `./forshor status --watch` or its Actions p
 These views report the state, not a queue position or ETA. Delayed notifications recheck
 the current PR head, run and attempt before updating the comment.
 
-A memory guard stop is reported as **Stopped: memory limit reached**, with the explanation
-**We're working towards supporting submissions that need more memory.** It is not a proof
-failure. Both policy checkers preserve the guard's memory/timeout reason before compiler
-diagnostics are truncated. A runner death without a readable result remains an unknown
-verification failure. Publication success and failure keep their separate publisher comment.
+A verification that does not pass is one of four classes, worded the same on every route, in the PR comment, the CLI and the run summary (see [CLI.md](CLI.md)):
+a **rejection** (the submission is shown invalid), a **limit** (**Stopped: memory limit reached.** or **Stopped: time limit reached.**, "This is not a verdict on your policy"),
+a **tool stop** (**Verification could not complete**: the toolchain, a Lean process or the runner failed) and a **deterministic stop** (**Verification stopped (deterministic)**: running the same
+submission again gives the same stop). A memory stop adds **We're working towards supporting submissions that need more memory.** Both policy checkers preserve the guard's memory/timeout
+reason before compiler diagnostics are truncated. A runner death without a readable result is a tool stop. Publication success and failure keep their separate publisher comment.
 
-Verification has a **90-minute job timeout**, shared by setup, ForShor, and
-the STO mirror. The mirror also has a 10-minute overall limit. The
-trusted Qualtran/archive/publication job has a **40-minute job timeout**.
-Timeouts report a failure, not a mathematical rejection. Trusted cache warming
-is separate and may take longer on a cold build. An updated PR cancels only its
-older verification run. It never cancels another PR or an active publication.
+What to do for each: a rejection needs a change to the policy (the author pushes a new commit). A limit or a tool stop needs no change; a maintainer re-runs the verification (**Re-run failed jobs** on the
+**Policy submission** run) or the author pushes a new commit. **A re-run is only for a pull request whose base is still the tip of `main`:** a re-run keeps the workflow file and verifier checkout the run
+started with, and the restart tool refuses a verification re-run once a verification input (a file of the verification identity, see AGENTS.md) changed on `main` since the base: it names the author to push a new commit, and a maintainer can override the check
+with `allow_stale_base`. The PR comment offers the re-run only while the base is the tip of `main`. A deterministic stop is not re-run unchanged. A **publication** stop never re-runs verification: the maintainer
+re-runs the **Publish Verified Results** run, which reuses the accepted verification (see below).
+
+Verification has a **90-minute job timeout** under one deadline: `JOB_DEADLINE_EPOCH` = job start + 5400 s - a 420 s reserve for reporting, so that setup, ForShor and the STO mirror together can never keep the job from
+writing its result. Every Lean and lake cap is taken from what is left until that deadline; `POLICY_STAGE_TIMEOUT` is `min(2400 s, time left)` and `POLICY_MIRROR_TIMEOUT` is `min(600 s, stage)`. A stage that would start
+with less than its minimum left (60 s on the band route) stops as a time limit and names itself; under 120 s left at the budget step, Lean is not started. The verifier is also killed 180 s after the deadline if it has not stopped
+itself, and the same time-limit result is written. Details and the other step limits are in [POLICY_CI.md](POLICY_CI.md) ("The job deadline"). The trusted Qualtran/archive/publication job has a **40-minute job timeout** under the
+same rule (a 300 s reserve). Timeouts report a limit, not a mathematical rejection. Trusted cache warming is separate and may take longer on a cold build. An updated PR cancels only its older verification run. It never cancels
+another PR or an active publication.
+
+No Lean or lake process outlives its supervisor: the commands run in their own session, and any exit of the supervisor (timeout, signal, exception, SIGKILL on the band route) kills the session and its descendants. If a
+runner or a local machine is found with stray `lean` processes of a finished run, the supervisor did not finish: report it. On a machine that is not a hosted runner the band checkers wait for a free Lean slot (fewer than two
+`lean` processes running): `FORSHOR_LEAN_SLOT_WAIT` seconds in total (default 300, at most 3600, `0` switches the wait off; a non-numeric, `nan` or `inf` value is the default). A hosted runner does not wait.
+
+The memory cap `POLICY_GUARD_CAP_MB` is optional and unset on hosted runs; it is not what protects a run. See [POLICY_CI.md](POLICY_CI.md).
 
 An accepted verification gets a trusted receipt on `submission-results` at
 `results/evaluations/<key>.json`. The key includes the submitted commit and
@@ -53,11 +65,11 @@ verification reuse, successful publication and an already-published result.
 
 **Repeated policies.** A policy is identified by its digest (mode and bands; comments, formatting and `summary.tex` do not change it). When the archive
 already holds that digest, `evaluation/archive_policy.py` applies `DUPLICATE_RULES`: by default the **same participant** (same GitHub login, case-insensitive)
-is refused with stage `duplicate`, no row, and a pull-request comment naming the earlier submission, while **another participant** is published normally and the
+is refused with stage `duplicate`, no row, and a pull-request comment naming the first submission, while **another participant** is published normally and the
 repeat is only identified (the `duplicates` of the archive result in `publication-result.json`, and a `duplicate-policy:` line in the publish log). To refuse
-other participants as well, set `DUPLICATE_RULES["other_participant"] = "refuse"`. Your own earlier copies first go through `plan_readout_variant`: the same
+other participants as well, set `DUPLICATE_RULES["other_participant"] = "refuse"`. Your own copies first go through `plan_readout_variant`: the same
 readout design is the repeat just described, while the **other** readout design is a variant of that submission, archived with `readout` and `boards: ["full"]`
-and keeping the earlier entry's primitive result (legacy entries carry neither key and mean coherent readout; nothing is backfilled). Only policies the publisher has actually published count (the archive is written first, so an archived head whose publication failed does not block a retry); a rerun of the same head commit is never a repeat. To list repeats already
+and keeping the first entry's primitive result (an entry without the `readout` and `boards` keys means coherent readout). Only policies the publisher has actually published count (the archive is written first, so an archived head whose publication failed does not block a retry); a rerun of the same head commit is never a repeat. To list repeats already
 published, group `leaderboard/policy-submissions.json` on the `submission-results` branch by `digest`; rows published before this rule stay.
 
 Archive writes rebuild the index from the exact current parent on every
@@ -74,10 +86,8 @@ This reruns only trusted publication; do not rerun **Policy submission**.
 The source run and original attempt are fixed, and artifacts are named by both.
 Once verification is archived, recovery reads the trusted receipt and accepted
 files directly; it does not require the original run artifact. This matters
-because rerunning a GitHub workflow can remove earlier-attempt artifacts.
-For older frozen publication workflows that still contain an unconditional
-download step, a surviving later-attempt artifact is downloaded only as unused
-data; the trusted archive remains the sole source of accepted verification.
+because rerunning a GitHub workflow can remove the artifacts of an earlier attempt.
+The trusted archive is the sole source of accepted verification; a surviving artifact is never used in its place.
 Recovery also works after the submission PR closes, provided its head is still
 the verified commit and the branch still identifies the PR. A PR that has moved
 to a newer head is superseded and skipped. GitHub API outages/rate limits fail
