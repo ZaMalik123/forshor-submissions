@@ -135,7 +135,7 @@ by listing it in `pp_provider.TREE_SELECTORS_AWAITING_PROOFS`, which is empty.
   `QubitCount.TreeReferenceBalancedPeakIs`, both 2048-bit exponent widths), and the check always generates that module. The
   ranked Q is labelled kernel-checked, and the panel carries the module's sha256 as `tree.fullQubitsProof`, only when the
   panel prices that circuit. A tree that prices a design (a readout, a QFT design, catalytic steps, the hybrid, the driver,
-  catalyticB2, a synthesis method) prices another circuit: its Q is labelled evaluated, as a band policy's is, and the panel
+  catalyticB2, a synthesis method, a leaf other than the default) prices another circuit: its Q is labelled evaluated, as a band policy's is, and the panel
   names no proof. The site refuses a tree panel that names the proof beside a design, or that prices the plain circuit
   without it.
 - **Archive.** The entry records `"route": "tree"` and the same readout, design, synthesis, full-board primitive,
