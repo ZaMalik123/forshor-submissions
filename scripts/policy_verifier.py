@@ -40,19 +40,24 @@ from export_v2.attempt import AttemptBusy, exclusive_attempt  # noqa: E402
 SUMMARY = summary_tex.SUMMARY_PATH
 CHALLENGE = "forshor-policy"
 
-_NAMESPACES = (re.compile(r"^\s*namespace\s+PolicySubmission\b", re.M), re.compile(r"^\s*namespace\s+PTPPolicySubmission\b", re.M))
-#: A tree submission (`TreePolicySubmission.policy : ShorTreeSubmission`): checked by `evaluation/tree_route/verify.py`, not by the policy intake.
-_TREE_NAMESPACE = re.compile(r"^\s*namespace\s+TreePolicySubmission\b", re.M)
+
+def declared_boards(text: str) -> set:
+    """The policy namespaces `text` opens, comments ignored: `scripts/ci/policy_source.declared_boards`, the one reading the source gate,
+    the intake and the CLI all route by (a comment line that begins `namespace TreePolicySubmission` is not a declaration)."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_boards as read
+    return read(text)
 
 
 def is_policy_file(text: str) -> bool:
     """True when the file declares one of the policy namespaces: the policy format. (A table-generator `Policy.lean` declares `TableGeneration.Submission.Policy`.)"""
-    return any(p.search(text) for p in (*_NAMESPACES, _TREE_NAMESPACE))
+    return bool(declared_boards(text))
 
 
 def is_tree_file(text: str) -> bool:
-    """True when the file declares `namespace TreePolicySubmission`: the tree route."""
-    return _TREE_NAMESPACE.search(text) is not None
+    """True when the file declares `namespace TreePolicySubmission`: the tree route. A tree submission (`TreePolicySubmission.policy : ShorTreeSubmission`) is
+    checked by `evaluation/tree_route/verify.py`, not by the policy intake."""
+    return "TreePolicySubmission" in declared_boards(text)
 
 
 def applies(repo: Path) -> bool:

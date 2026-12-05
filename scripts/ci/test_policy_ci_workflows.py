@@ -138,6 +138,9 @@ class StoSkipTests(unittest.TestCase):
         self.assertEqual(self._route(b"namespace PTPPolicySubmission\nend PTPPolicySubmission\n"), {"kind": "policy", "route": "band"})
         # a mention in a comment or string is not a namespace declaration (the verifier's own rule)
         self.assertEqual(self._route(b"-- namespace TreePolicySubmission\n")["route"], "band")
+        # nor is a line of a block comment that begins with it, and a declaration after a block comment on its line is one
+        self.assertEqual(self._route(b"/-\nnamespace TreePolicySubmission\n-/\nnamespace PolicySubmission\nend PolicySubmission\n")["route"], "band")
+        self.assertEqual(self._route(b"/- x -/ namespace TreePolicySubmission\ndef policy := 1\nend TreePolicySubmission\n")["route"], "tree")
 
     def test_every_doubt_resolves_to_band(self):
         self.assertEqual(self._route(None)["route"], "band")                                # unreadable submission

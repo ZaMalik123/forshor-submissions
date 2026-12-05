@@ -236,7 +236,20 @@ def check_summary(root, paths):
 def policy_format(root):
     """True when the submission file is a ForShor policy (`namespace PolicySubmission`, `PTPPolicySubmission`, or a tree's `TreePolicySubmission`): the policy format, in which that file (and the optional summary.tex beside it) is the whole submission."""
     path = Path(root) / POLICY
-    return path.is_file() and not path.is_symlink() and bool(POLICY_NAMESPACE.search(path.read_text(errors='replace')))
+    return path.is_file() and not path.is_symlink() and bool(POLICY_NAMESPACE.search(without_comments(path.read_text(errors='replace'))))
+
+
+def without_comments(text):
+    """`text` with its Lean comments removed, by the lexer the hosted checks use (`scripts/ci/policy_source.py`, next to this script), so a comment line that
+    begins `namespace ...` does not make this file a policy or a tree here when the hosted check reads it as neither. A checkout without it reads the raw text."""
+    import importlib.util
+    path = Path(__file__).resolve().parent / 'scripts' / 'ci' / 'policy_source.py'
+    if not path.is_file():
+        return text
+    spec = importlib.util.spec_from_file_location('forshor_policy_source', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.strip_lean_comments(text)
 
 
 def validate_changes(root, base):

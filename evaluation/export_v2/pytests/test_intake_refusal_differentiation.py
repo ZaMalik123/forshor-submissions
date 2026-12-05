@@ -164,6 +164,17 @@ def test_exactly_one_namespace_is_still_accepted():
     assert intake_v2.lean_kind("namespace PTPPolicySubmission\n") == "ptp"
 
 
+def test_a_comment_line_that_begins_with_a_namespace_does_not_declare_it():
+    # Production change that would fail this: reading the board from the raw text instead of the comment-stripped text the source
+    # gate reads. These are gate-clean PhaseProduct / PhaseTripleProduct files that were refused as "declares both" because a block
+    # comment's line began with the other namespace.
+    assert intake_v2.lean_kind("/-\nnamespace PTPPolicySubmission\n-/\nnamespace PolicySubmission\n") == "pp"
+    assert intake_v2.lean_kind("/-\nnamespace PolicySubmission\n-/\nnamespace PTPPolicySubmission\n") == "ptp"
+    assert intake_v2.lean_kind("-- namespace PTPPolicySubmission\nnamespace PolicySubmission\n") == "pp"
+    assert intake_v2.lean_kind("/- x -/ namespace PTPPolicySubmission\n") == "ptp"      # a declaration after a comment on its line is one
+    assert refusal(intake_v2.lean_kind, "/-\nnamespace PolicySubmission\n-/\n").reason.rstrip(".").endswith("neither")
+
+
 # --- C11: `readout qualification only supports PhaseProduct` came from two sites ----------------
 
 def test_the_readout_qualification_board_refusal_says_which_entry_refused(tmp_path):

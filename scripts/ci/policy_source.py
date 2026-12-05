@@ -1160,6 +1160,19 @@ def is_tree_source(source):
     return _TREE_NAMESPACE_LINE.search(strip_lean_comments(source)) is not None
 
 
+#: A line that opens one of the three ForShor policy namespaces. The one pattern every router uses (the verifier's policy/tree
+#: dispatch, the intake's PhaseProduct/PhaseTripleProduct choice, the contributor CLI), applied to comment-stripped text only.
+_BOARD_NAMESPACE = re.compile(r'^\s*namespace\s+(PTPPolicySubmission|PolicySubmission|TreePolicySubmission)\b', re.M)
+
+
+def declared_boards(source):
+    """The set of policy namespaces (`PolicySubmission`, `PTPPolicySubmission`, `TreePolicySubmission`) that `source` opens,
+    read from the comment-stripped text, which is what Lean compiles and what `validate` checks. Routing on the raw text
+    instead lets a block-comment line that begins `namespace ...` (Lean ignores it) send a clean file down another
+    route, or make it declare two boards, and be refused for it."""
+    return set(_BOARD_NAMESPACE.findall(strip_lean_comments(source)))
+
+
 def _tree_line(text, offset):
     return text.count('\n', 0, offset) + 1
 

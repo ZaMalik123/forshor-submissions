@@ -273,8 +273,10 @@ FORSHOR_KINDS = {
 
 def lean_kind(lean_text: str) -> str:
     """`"pp"` or `"ptp"`: the board a submitted `Policy.lean` is for, from the namespace it declares (exactly one of the two)."""
-    pp = re.search(r"^\s*namespace\s+PolicySubmission\b", lean_text, re.M)
-    ptp = re.search(r"^\s*namespace\s+PTPPolicySubmission\b", lean_text, re.M)
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_boards
+    boards = declared_boards(lean_text)      # comment-stripped, as the source gate reads it
+    pp, ptp = "PolicySubmission" in boards, "PTPPolicySubmission" in boards
     if bool(pp) == bool(ptp):
         # Which of the two mistakes it is decides the edit: a file with neither is missing the declaration, a file with
         # both has to drop one. One message for the two sent half the participants to the wrong line.

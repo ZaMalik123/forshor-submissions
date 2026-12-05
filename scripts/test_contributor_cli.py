@@ -211,6 +211,16 @@ class WorkingFiles(unittest.TestCase):
         (self.root / cli.POLICY).symlink_to(self.root / 'protected.lean')
         self.assertFalse(cli.policy_format(self.root))
 
+    def test_a_comment_is_not_a_namespace_declaration(self):
+        """The same reading as the hosted verifier's: a block comment's line that begins `namespace ...` does not make a file a policy, and a
+        declaration after a comment on its line does."""
+        for text, expected in (('/-\nnamespace TreePolicySubmission\n-/\ndef x := 1\n', False),
+                               ('-- namespace PolicySubmission\n', False),
+                               ('/- x -/ namespace PTPPolicySubmission\nend PTPPolicySubmission\n', True),
+                               ('/-\nnamespace TreePolicySubmission\n-/\nnamespace PolicySubmission\nend PolicySubmission\n', True)):
+            (self.root / cli.POLICY).write_text(text)
+            self.assertEqual(cli.policy_format(self.root), expected, text)
+
     def test_the_trusted_toolchain_may_be_a_pinned_release_or_release_candidate_and_nothing_else(self):
         for good in ('leanprover/lean4:v4.28.0', 'leanprover/lean4:v4.36.0-rc1'):
             self.assertTrue(cli.supported_toolchain(good), good)
