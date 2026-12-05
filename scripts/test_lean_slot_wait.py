@@ -11,6 +11,7 @@ Everything here uses a fake `pgrep`, a fake clock and a fake sleep: no Lean, no 
 
 Run: python3 -m unittest scripts/test_lean_slot_wait.py   (or pytest)
 """
+import re
 import contextlib
 import io
 import json
@@ -254,8 +255,9 @@ class DeadlineUnit(unittest.TestCase):
 
     def test_the_default_reserve_and_limit_are_the_workflows(self):
         workflow = (ROOT / ".github" / "workflows" / "table-generation-submission.yml").read_text()
-        self.assertIn(f"left=$(( {int(memcap.JOB_LIMIT_S)} - (now - started) - {int(memcap.REPORT_RESERVE_S)} ))", workflow,
-                      "the budget step and `memcap.Deadline` must agree on the job's limit and the reporting reserve")
+        limit, reserve = (int(re.search(rf"(?m)^\s*{name}=(\d+)$", workflow).group(1)) for name in ("LIMIT", "RESERVE"))
+        self.assertEqual((limit, reserve), (int(memcap.JOB_LIMIT_S), int(memcap.REPORT_RESERVE_S)),
+                         "the workflow's first step and `memcap.Deadline` must agree on the job's limit and the reporting reserve")
 
 
 class CheckerRun(unittest.TestCase):
