@@ -99,6 +99,8 @@ class Stop(Exception):
         super().__init__(f"{status} at {stage}: {detail}")
         self.status, self.stage, self.detail, self.deterministic = status, stage, detail, deterministic
         self.check = check or ("verification" if status == "tool-failure" else None)
+        if status == "unverified" and self.check not in ("memory", "timeout"):
+            raise ValueError("an `unverified` stop is a limit and names `memory` or `timeout`")
         if status == "refused":
             self.fault = classify.VERDICT
         elif self.check in ("memory", "timeout"):
@@ -316,11 +318,11 @@ def _prepare(forshor_tree: Path, workdir: Path, source: bytes) -> Path:
 def _document(record: Dict[str, Any]) -> dict:
     lines = [line for line in record["stdout"].splitlines() if line.startswith('{"schema"')]
     if record["returncode"] != 0 or len(lines) != 1:
-        raise Stop("unverified", "document", "nothing was printed: " + (record["stderr"] or record["stdout"])[-1200:])
+        raise Stop("tool-failure", "document", "nothing was printed: " + (record["stderr"] or record["stdout"])[-1200:], deterministic=True)
     try:
         return lean_modules.validate_document(json.loads(lines[0]))
     except (ValueError, mirror.BadDocument) as error:
-        raise Stop("unverified", "document", f"printed document rejected: {error}") from None
+        raise Stop("tool-failure", "document", f"printed document rejected: {error}", deterministic=True) from None
 
 
 def bands_evidence(policy_json: Dict[str, Any], *, sto_tree: Optional[Path], workdir: Path, mirror_fn=None,
@@ -344,10 +346,13 @@ def bands_evidence(policy_json: Dict[str, Any], *, sto_tree: Optional[Path], wor
     if forshor_commit != VERIFIER_PIN:
         raise _pin_stop(forshor_commit, VERIFIER_PIN)
     try:
-        kernel = point_rule.tree_kernel_block((document or {}).get("board_tables"), forshor_commit, widths_sha256,
-                                              point_rule.policy_rule(policy_json))
-    except point_rule.PointRuleError as error:
+        rule = point_rule.policy_rule(policy_json)
+    except point_rule.PointRuleError as error:                  # a point the palette itself cannot be read from: the submission's
         raise Stop("refused", "points", str(error)) from None
+    try:
+        kernel = point_rule.tree_kernel_block((document or {}).get("board_tables"), forshor_commit, widths_sha256, rule)
+    except point_rule.PointRuleError as error:                  # the kernel's printed fields disagree with what the verifier computes: the platform's
+        raise Stop("tool-failure", "points", str(error), deterministic=True) from None
     return tree_general_envelope(policy_json, Path(sto_tree), out, kernel)
 
 
@@ -471,7 +476,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         _py("source", _source_gate, source)
         record["leanSource"] = source
         if board not in boards.BOARDS:
-            raise Stop("refused", "board", f"unknown board {board!r}; the tree route ranks on {sorted(boards.BOARDS)}")
+            raise Stop("tool-failure", "setup", f"unknown board {board!r}; the tree route ranks on {sorted(boards.BOARDS)}", deterministic=True)
         rules = boards.BOARDS[board]
         if lake is None:
             if not forshor_tree or not Path(forshor_tree).is_dir():
@@ -621,7 +626,9 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
 
         problems = check_axioms(axioms, required)
         if problems:
-            raise Stop("refused" if any("depends on" in p for p in problems) else "unverified", "axioms", "; ".join(problems))
+            if any("depends on" in p for p in problems):
+                raise Stop("refused", "axioms", "; ".join(problems))
+            raise Stop("tool-failure", "axioms", "; ".join(problems), deterministic=True)       # a missing axiom report is the platform's, not the submission's
 
         claim = {"kind": "tree", "board": board, "n": rules["n"], "model": priced["model"], "rule": priced["rule"],
                  "qubits": priced["qubits"], "qubitsProved": qubit_proof is not None,

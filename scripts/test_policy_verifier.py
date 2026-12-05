@@ -652,6 +652,95 @@ class ReadoutQualification(unittest.TestCase):
         self.assertTrue(caught.exception.reason.startswith("R:exclusive:"))
 
 
+class EveryCheckHasAFault(unittest.TestCase):
+    """Audit: every failing check this module writes is a verdict (it starts with VERDICT_PREFIX, because the submission's own content is positively at fault) or a
+    stop (it starts with the sentence of its class, at index 0). The one exception is a verdict of `changed files`, which starts with a fixed sentence of the verifier
+    that the consumers recognise at the start of the detail."""
+
+    setUp, tearDown, write, run_pv = PolicyVerifier.setUp, PolicyVerifier.tearDown, PolicyVerifier.write, PolicyVerifier.run_pv
+    CHANGED_FILES_VERDICTS = ("only TableGeneration/Submission/Policy.lean", "a submission needs a policy")
+
+    def failing(self, **kw):
+        code, result = self.run_pv(**kw)
+        self.assertEqual(code, 1, result["checks"])
+        return [c for c in result["checks"] if c["status"] != "success"][-1]
+
+    def assertFault(self, check, fault):
+        start = pv.FAULT_SENTENCES[fault]
+        self.assertTrue(check["details"].startswith(start), (check["name"], check["details"]))
+        if fault == "verdict":
+            self.assertFalse(check["details"][len(start):].startswith(pv.NOT_A_VERDICT))
+
+    def test_changed_files(self):
+        self.write(PP)
+        check = self.failing(ok=False)
+        self.assertEqual(check["name"], "changed files")
+        self.assertFault(check, "tool")
+        for files in ([pv.SUBMISSION, "other.txt"], [pv.SUMMARY]):
+            check = self.failing(files=files)
+            self.assertTrue(check["details"].startswith(self.CHANGED_FILES_VERDICTS), check)
+
+    def test_summary(self):
+        self.write(PP)
+        (self.repo / pv.SUMMARY).write_bytes(b"a\x00b")
+        check = self.failing(files=[pv.SUBMISSION, pv.SUMMARY])
+        self.assertEqual(check["name"], "summary")
+        self.assertFault(check, "verdict")
+        (self.repo / pv.SUMMARY).unlink()
+        check = self.failing(files=[pv.SUBMISSION, pv.SUMMARY])
+        self.assertEqual(check["name"], "summary")
+        self.assertFault(check, "verdict")
+
+    def test_an_unprepared_environment_is_a_tool_stop_on_both_routes(self):
+        for text in (PP, "namespace TreePolicySubmission\nend TreePolicySubmission\n"):
+            self.write(text)
+            check = self.failing(env={})
+            self.assertEqual(check["name"], "trees")
+            self.assertFault(check, "tool")
+
+    def test_policy_source(self):
+        self.write(PP)
+        with patch.object(pv, "submitted_readout", side_effect=ValueError("an unrecognised declaration")):
+            check = self.failing()
+        self.assertEqual(check["name"], "policy-source")
+        self.assertFault(check, "verdict")
+        with patch.object(pv, "submitted_readout", side_effect=OSError("input/output error")):
+            check = self.failing()
+        self.assertEqual(check["name"], "verification")
+        self.assertFault(check, "tool")
+        self.assertIn("stage policy-source", check["details"])
+
+    def test_the_band_route(self):
+        self.write(PP)
+        for outcome, name, fault in (({"refused": True, "stage": "lexical", "reason": "x"}, "lexical", "verdict"),
+                                     ({"failed": True, "stage": "memory", "error": "memory: x. This is not a verdict on the policy."}, "memory", "limit"),
+                                     ({"failed": True, "stage": "timeout", "error": "timeout: x"}, "timeout", "limit"),
+                                     ({"failed": True, "error": "OSError: x"}, "verification", "tool"),
+                                     ({"verified": True}, "verification", "tool")):             # success without a policy or a receipt
+            check = self.failing(outcome=outcome)
+            self.assertEqual(check["name"], name, outcome)
+            self.assertFault(check, fault)
+        check = self.failing(outcome={"failed": True, "stage": "memory", "error": "memory: x. This is not a verdict on the policy."})
+        self.assertEqual(check["details"].count("not a verdict on the policy"), 1, "the sentence is not repeated")
+
+    def test_the_tree_route_with_a_summary_that_the_verification_does_not_carry(self):
+        (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
+        (self.repo / pv.SUMMARY).write_text("hello\n")
+        script = self.tmp / "wrong.py"
+        script.write_text("import json, sys\n"
+                          "a = sys.argv\n"
+                          "open(a[a.index('--out') + 1], 'w').write(json.dumps({'verified': True, 'status': 'success', 'claim': {}}))\n"
+                          "open(a[a.index('--verification-out') + 1], 'w').write(json.dumps({'digest': 'd', 'summarySha256': 'x', 'printed': {'raw': {'bands': []}}}))\n")
+        wrapper = self.tmp / "wrong.sh"
+        wrapper.write_text(f"#!/bin/sh\nshift 2\nexec {sys.executable} {script} \"$@\"\n")
+        wrapper.chmod(0o755)
+        check = self.failing(files=[pv.SUBMISSION, pv.SUMMARY], env={"FORSHOR_TREE": str(self.tmp / "forshor"), "ENGINE_PYTHON": str(wrapper)})
+        self.assertEqual(check["name"], "verification", "never `tree`: a check of that name with no sentence reads as a rejection")
+        self.assertFault(check, "tool")
+        self.assertIn("does not carry the summary that was checked", check["details"])
+        self.assertIn("stage tree", check["details"])
+
+
 class RefusalDetails(unittest.TestCase):
     """The multi-cause audit: the check keeps every cause of a multi-cause build failure, and every other refusal as before."""
 

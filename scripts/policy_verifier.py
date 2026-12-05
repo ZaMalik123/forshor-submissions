@@ -166,6 +166,9 @@ FAULT_SENTENCES = {"limit": NOT_A_VERDICT, "tool": TOOL_FAILED, "deterministic":
 DETAIL_CHARS = 900                  # what a check keeps of the text that follows the sentence
 
 
+NO_TRUSTED_ENVIRONMENT = "FORSHOR_TREE must name a built ForShor checkout (the trusted environment is not prepared)"
+
+
 def stop_detail(fault: str, text: str) -> str:
     """A check's detail for a fault: its sentence (`FAULT_SENTENCES`) first, then at most DETAIL_CHARS of `text`."""
     return FAULT_SENTENCES[fault] + str(text or "")[:DETAIL_CHARS]
@@ -198,8 +201,8 @@ def changed_files_and_list(get_changed_files: Callable[[Path], Tuple[bool, List[
     """Only the submission file and its optional summary may change, and a summary alone is not a submission. An unavailable comparison is a failure, never a pass; a
     skipped one (a local run with no base) says so. Returns the check and the changed paths."""
     ok, files, detail = get_changed_files(repo)
-    if not ok:
-        return check("changed files", False, detail), []
+    if not ok:                                               # the comparison could not be made: nothing is known about the submission
+        return check("changed files", False, stop_detail("tool", f"stage changed files: {detail}")), []
     extra = sorted(f for f in files if f not in (SUBMISSION, SUMMARY))
     if extra:
         return check("changed files", False, f"only {SUBMISSION} (and the optional {SUMMARY}) may change; also changed: " + ", ".join(extra)), files
@@ -217,9 +220,9 @@ def summary_check(repo: Path, files: List[str]) -> Tuple[Dict[str, str], Optiona
     bytes (None when there is no file or it was refused); the caller reports the check only when there is a file or a refusal."""
     data, why = summary_tex.inspect_file(repo / SUMMARY)
     if why:
-        return check("summary", False, why), None
+        return check("summary", False, VERDICT_PREFIX + why), None
     if data is None and SUMMARY in files:
-        return check("summary", False, "summary.tex was deleted or renamed; a submission may only add it or edit it."), None
+        return check("summary", False, VERDICT_PREFIX + "summary.tex was deleted or renamed; a submission may only add it or edit it."), None
     if data is None:
         return check("summary", True, "no summary.tex (optional)"), None
     return check("summary", True, f"summary.tex: {len(data):,} bytes, sha256 {summary_tex.sha256(data)[:12]}; kept as text, never compiled or run"), data
@@ -255,7 +258,7 @@ def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[
     path and its record must carry exactly that file: the publisher refuses a head commit with a summary whose record carries none."""
     forshor = env.get("FORSHOR_TREE")
     if not forshor or not Path(forshor).is_dir():
-        checks.append(check("trees", False, "FORSHOR_TREE must name a built ForShor checkout (the trusted environment is not prepared)"))
+        checks.append(check("trees", False, stop_detail("tool", NO_TRUSTED_ENVIRONMENT)))
         return None
     result_path, receipt_path = out_dir / "intake-result.json", out_dir / "verification.json"
     cmd = [env.get("ENGINE_PYTHON") or sys.executable, "-m", "tree_route.verify", "--lean-policy", str(repo / SUBMISSION), "--forshor-tree", forshor,
@@ -288,7 +291,7 @@ def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[
             checks.append(check("verification", False, stop_detail("tool", f"the tree check's verification could not be read ({type(error).__name__})")))
             return None
         if summary_data is not None and record.get("summarySha256") != summary_tex.sha256(summary_data):
-            checks.append(check("tree", False, "the verification does not carry the summary that was checked"))
+            checks.append(check("verification", False, stop_detail("tool", "stage tree: the verification does not carry the summary that was checked")))
             return None
         claim = got.get("claim") or {}
         q = f"Q {claim.get('qubits')} ({'kernel-checked live peak' if claim.get('qubitsProved') else 'evaluated'})"
@@ -343,16 +346,16 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
             coherent_design = submitted_coherent_design(repo)
             primitive = submitted_full_board_primitive(repo)
             leaf = submitted_phase_leaf(repo)
-        except ValueError as error:
-            unreadable = str(error)
-        except OSError as error:
-            unreadable = f"the submitted {SUBMISSION} could not be read: {error}"
+        except ValueError as error:                          # a declaration the file makes and the verifier does not accept: the submission's
+            unreadable = ("verdict", str(error))
+        except OSError as error:                             # the file could not be read at all: the runner's
+            unreadable = ("tool", f"stage policy-source: the submitted {SUBMISSION} could not be read: {error}")
         if not forshor or not Path(forshor).is_dir():
-            checks.append(check("trees", False, "FORSHOR_TREE must name a built ForShor checkout (the trusted environment is not prepared)"))
+            checks.append(check("trees", False, stop_detail("tool", NO_TRUSTED_ENVIRONMENT)))
         elif unreadable is not None:
             # An unrecognised `submittedDesign` has no build: the coherent build would ignore a declaration the
             # participant wrote, and the measured build would compile one they did not write. Refuse, before Lean.
-            checks.append(check("policy-source", False, unreadable))
+            checks.append(check("policy-source" if unreadable[0] == "verdict" else "verification", False, stop_detail(*unreadable)))
         else:
             cmd = intake or [env.get("ENGINE_PYTHON") or sys.executable, str(HERE.parent / "evaluation" / "intake_v2.py")]
             cmd = cmd + ["--lean-policy", str(repo / SUBMISSION), "--login", env.get("TABLE_GEN_LOGIN") or "local-check", "--no-publish", "--tree", sto, "--forshor-tree", forshor,
@@ -402,7 +405,8 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
             elif got.get("refused"):
                 checks.append(check(str(got.get("stage") or "refused"), False, VERDICT_PREFIX + refusal_details(str(got.get("reason") or "refused"))))
             elif got.get("failed") and got.get("stage") in ("memory", "timeout"):
-                checks.append(check(got["stage"], False, str(got.get("error") or "verification could not complete")[:900]))
+                reason = str(got.get("error") or "verification could not complete").removesuffix(" This is not a verdict on the policy.")
+                checks.append(check(got["stage"], False, stop_detail("limit", reason)))
             else:
                 checks.append(check("verification", False, TOOL_FAILED + str(got.get("error") or "")[:DETAIL_CHARS]))
     ok = all(c["status"] == "success" for c in checks)

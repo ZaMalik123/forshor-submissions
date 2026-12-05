@@ -225,3 +225,48 @@ def test_the_kernel_stage_reads_leans_own_limits_as_stops(tmp_path, text, fault,
         assert result["check"] == "memory" and "memory limit" in result["detail"]
     else:
         assert result["check"] == "verification" and "stage kernel:" in result["detail"] and text in result["detail"]
+
+
+# ---------------------------------------------------------------- every stop of the route has a class
+
+
+def test_an_unverified_stop_is_a_limit_and_names_its_limit():
+    with pytest.raises(ValueError):
+        verify.Stop("unverified", "audit", "no limit named")
+    assert verify.Stop("unverified", "audit", "x", check="timeout").fault == "limit"
+
+
+def test_every_stop_written_in_verify_py_is_a_verdict_a_limit_or_a_stop_of_the_verification():
+    """A literal `refused` stop is one of the stages where the submission's own content is positively at fault; a literal `unverified` stop names its limit; the
+    rest are `tool-failure` stops (never a rejection)."""
+    import ast
+    tree = ast.parse(Path(verify.__file__).read_text(encoding="utf-8"))
+    refused, stops = set(), 0
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "Stop" and call.args and isinstance(call.args[0], ast.Constant):
+            stops += 1
+            status = call.args[0].value
+            if status == "unverified":
+                assert any(k.arg == "check" for k in call.keywords), f"line {call.lineno}: an unverified stop names its limit"
+            elif status == "refused" and isinstance(call.args[1], ast.Constant):
+                refused.add(call.args[1].value)
+            else:
+                assert status in ("refused", "tool-failure"), f"line {call.lineno}: {status}"
+    assert stops >= 20
+    assert refused <= {"source", "summary", "board", "points", "mirror", "axioms"}, refused
+
+
+def test_a_document_that_cannot_be_read_back_is_a_deterministic_stop(tmp_path):
+    for rec in ({"returncode": 0, "stdout": "nothing\n", "stderr": ""}, {"returncode": 0, "stdout": '{"schema": "x"}\n', "stderr": ""}):
+        with pytest.raises(verify.Stop) as caught:
+            verify._document(rec)
+        assert (caught.value.status, caught.value.fault, caught.value.deterministic) == ("tool-failure", "deterministic", True)
+
+
+def test_an_unknown_board_is_a_stop_of_the_setup_not_a_rejection(tmp_path):
+    result = verify.verify(b"namespace TreePolicySubmission\n", forshor_tree=None, workdir=tmp_path, board="nope")
+    assert result["phase"] == "source", "the source gate comes first"
+    from tree_route import starter
+    source = starter.template(starter.EXAMPLES["mixed"]()).encode()
+    result = verify.verify(source, forshor_tree=None, workdir=tmp_path / "w", board="nope")
+    assert (result["status"], result["phase"], result["fault"]) == ("tool-failure", "setup", "deterministic")

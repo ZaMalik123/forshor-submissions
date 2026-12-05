@@ -60,9 +60,10 @@ def run(tmp_path, doc, monkeypatch, commit="pin", **kw):
     return result, fake
 
 
-def test_a_palette_the_board_refuses_stops_before_the_expensive_lean_stages(tmp_path, monkeypatch):
-    result, fake = run(tmp_path, document(fixture("anneal_free_min_qt")["raw"]), monkeypatch)       # no `board_tables` in the printed document
-    assert (result["status"], result["phase"]) == ("refused", "points"), result["detail"]
+def test_a_document_the_kernels_board_fields_do_not_match_stops_before_the_expensive_lean_stages(tmp_path, monkeypatch):
+    """The printed document has no `board_tables` (the platform's verifier did not print them): a stop of the verification, never a rejection."""
+    result, fake = run(tmp_path, document(fixture("anneal_free_min_qt")["raw"]), monkeypatch)
+    assert (result["status"], result["phase"], result["fault"], result["deterministic"]) == ("tool-failure", "points", "deterministic", True), result["detail"]
     assert fake.calls == EARLY, "the qubit, widths and full-qubit proofs must not run for a palette the gate will refuse"
     assert "envelope" not in result and not (tmp_path / "work" / "evidence").exists()
 
