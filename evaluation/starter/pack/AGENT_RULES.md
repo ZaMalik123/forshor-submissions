@@ -23,7 +23,7 @@ CAUTION: A stop is not a refusal, and a stop is not a pass (RULE-178).
 
 CAUTION: A local price can be different from the board price (RULE-161).
 
-CAUTION: The `slicedAdd` line changes the price (RULE-080).
+CAUTION: The `slicedAdd` line changes the price (RULE-081).
 
 ## Glossary
 
@@ -151,20 +151,21 @@ The harness ranks each board by the score `Q times T`. Lower is better. Q is the
 The namespace tells the harness which board the file is for. The entry point is the `def policy`.
 
 - **RULE-046** Declare exactly one of the three namespaces of Table 2. Do not declare two of them.
-- **RULE-047** Do not write a line that starts with `namespace PolicySubmission`, `namespace PTPPolicySubmission`, or `namespace TreePolicySubmission` in a comment. The harness reads these lines in comments too.
-- **RULE-048** Name the entry point of a PhaseProduct policy `def policy : ShorPolicySubmission`.
-- **RULE-049** Name the entry point of a PhaseTripleProduct policy `def policy : PTP.PTPPolicy`.
-- **RULE-050** Name the entry point of a tree `def policy : ShorTreeSubmission`. Write it once, at column 0.
-- **RULE-051** Put every `import` in the header, before the first command.
-- **RULE-052** Give each `import` a module name.
-- **RULE-053** Copy the imports of the shipped template for your file type. Add an import of Table 3 only when its condition is true.
-- **RULE-054** Start the first command after the imports with `namespace`, `open`, `section`, `end`, `def`, `abbrev`, `theorem`, `lemma`, `example`, `variable`, or `universe`.
-- **RULE-055** Open the tree namespace directly after the imports. Open no other namespace in a tree file.
-- **RULE-056** End a tree file with one `end TreePolicySubmission`. Write nothing after it.
-- **RULE-057** Import `ForShor.ShorVerification.Framework.Policy` in a tree file. Import each module once.
-- **RULE-058** Do not use `_root_`, `private`, `mutual`, `include`, `local`, or `scoped` in a tree file.
-- **RULE-059** Do not use `@[` in a tree file.
-- **RULE-060** Do not declare a name that starts with `policy.` in a tree file.
+- **RULE-047** A comment never changes the board of a file. The harness reads the namespace lines from the text with the comments removed.
+- **RULE-048** Do not write a line that starts with `namespace PolicySubmission` or `namespace PTPPolicySubmission` inside a string literal. The harness keeps strings as code, so it counts the line as a declaration. A file with both lines gets a refusal that says `this file declares both`.
+- **RULE-049** Name the entry point of a PhaseProduct policy `def policy : ShorPolicySubmission`.
+- **RULE-050** Name the entry point of a PhaseTripleProduct policy `def policy : PTP.PTPPolicy`.
+- **RULE-051** Name the entry point of a tree `def policy : ShorTreeSubmission`. Write it once, at column 0.
+- **RULE-052** Put every `import` in the header, before the first command.
+- **RULE-053** Give each `import` a module name.
+- **RULE-054** Copy the imports of the shipped template for your file type. Add an import of Table 3 only when its condition is true.
+- **RULE-055** Start the first command after the imports with `namespace`, `open`, `section`, `end`, `def`, `abbrev`, `theorem`, `lemma`, `example`, `variable`, or `universe`.
+- **RULE-056** Open the tree namespace directly after the imports. Open no other namespace in a tree file.
+- **RULE-057** End a tree file with one `end TreePolicySubmission`. Write nothing after it.
+- **RULE-058** Import `ForShor.ShorVerification.Framework.Policy` in a tree file. Import each module once.
+- **RULE-059** Do not use `_root_`, `private`, `mutual`, `include`, `local`, or `scoped` in a tree file.
+- **RULE-060** Do not use `@[` in a tree file.
+- **RULE-061** Do not declare a name that starts with `policy.` in a tree file.
 
 **Table 3. Imports**
 
@@ -184,22 +185,22 @@ The namespace tells the harness which board the file is for. The entry point is 
 
 The source gate reads the file before Lean builds it. The refusal text starts with `Policy.lean line N:` or with a selector name. The gate reads the file as text. It does not run it.
 
-- **RULE-061** Do not write a word of Table 4 in code. The refusal text is `Policy.lean line N: WORD is outside the policy source rules`.
-- **RULE-062** The gate matches a word of Table 4 as a whole word. It matches the word in code, in a string, and after a dot.
-- **RULE-063** The gate removes comments before it tests a word, a `#`, a guillemet, or an interpolated string. A word of Table 4 in a comment passes this gate.
-- **RULE-064** The ForShor build has a second gate. Its message starts with `ForShor's lexical gate refused the file:`. It blanks comments. It scans strings as code.
-- **RULE-065** The second gate refuses `unsafe`, `run_cmd`, `initialize`, `elab`, `macro`, `syntax`, `notation`, `import Lean`, and `set_option debug`, in code and in strings.
-- **RULE-066** Do not use `#`, except in the array literal `#[...]`. The refusal text says that the file contains build-time commands.
-- **RULE-067** Do not use the escaped identifier marks « and ».
-- **RULE-068** Do not use an interpolated string such as `s!"..."`.
-- **RULE-069** Use at most 32 `@[` openers in the whole file. The gate counts `@[` and `attribute [` in comments and strings too.
-- **RULE-070** The word `attribute` is in Table 4. The gate refuses a line `attribute [...]` before the limit of 32 matters.
-- **RULE-071** Write each selector as one `def` at column 0, in the board namespace. Use the type that Table 5 names. Write the value on the same line.
-- **RULE-072** Write the value of a `where` form of `submittedDesign` on the next line.
-- **RULE-073** Put no modifier line and no attribute line directly before a selector.
-- **RULE-074** Declare each selector once. A second declaration gives a refusal. The text can contain `is declared twice` or `not in the shipped form`.
-- **RULE-075** Do not write the name of a selector outside its declaration. The refusal for most selectors contains `the name is used here but does not declare a selector`.
-- **RULE-076** Do not use `abbrev` or an indented `def` for a selector.
+- **RULE-062** Do not write a word of Table 4 in code. The refusal text is `Policy.lean line N: WORD is outside the policy source rules`.
+- **RULE-063** The gate matches a word of Table 4 as a whole word. It matches the word in code, in a string, and after a dot.
+- **RULE-064** The gate removes comments before it tests a word, a `#`, a guillemet, or an interpolated string. A word of Table 4 in a comment passes this gate.
+- **RULE-065** The ForShor build has a second gate. Its message starts with `ForShor's lexical gate refused the file:`. It blanks comments. It scans strings as code.
+- **RULE-066** The second gate refuses `unsafe`, `run_cmd`, `initialize`, `elab`, `macro`, `syntax`, `notation`, `import Lean`, and `set_option debug`, in code and in strings.
+- **RULE-067** Do not use `#`, except in the array literal `#[...]`. The refusal text says that the file contains build-time commands.
+- **RULE-068** Do not use the escaped identifier marks « and ».
+- **RULE-069** Do not use an interpolated string such as `s!"..."`.
+- **RULE-070** Use at most 32 `@[` openers in the whole file. The gate counts `@[` and `attribute [` in comments and strings too.
+- **RULE-071** The word `attribute` is in Table 4. The gate refuses a line `attribute [...]` before the limit of 32 matters.
+- **RULE-072** Write each selector as one `def` at column 0, in the board namespace. Use the type that Table 5 names. Write the value on the same line.
+- **RULE-073** Write the value of a `where` form of `submittedDesign` on the next line.
+- **RULE-074** Put no modifier line and no attribute line directly before a selector.
+- **RULE-075** Declare each selector once. A second declaration gives a refusal. The text can contain `is declared twice` or `not in the shipped form`.
+- **RULE-076** Do not write the name of a selector outside its declaration. The refusal for most selectors contains `the name is used here but does not declare a selector`.
+- **RULE-077** Do not use `abbrev` or an indented `def` for a selector.
 
 **Table 4. Forbidden words**
 
@@ -217,14 +218,13 @@ The source gate reads the file before Lean builds it. The refusal text starts wi
 
 A design option changes the circuit that the harness prices. Declare an option in `Policy.lean` only. The default design needs no declaration. Write `.m` as one method name of Table 6.
 
-- **RULE-077** Do not declare a selector for the default design. Leaving it out has the same effect.
-- **RULE-078** Do not put a design key in a tables file. The refusal text is `table policy JSON cannot select circuit design options`.
-- **RULE-079** Write an explicit default selector only in the exact form of Table 5. The gate then treats it as if the file had no declaration.
-- **RULE-080** `slicedAdd` is not a default. The line `def slicedAdd : Bool := true` changes the price. It does not change the circuit, the printed document, or a proof.
-- **RULE-081** With the `slicedAdd` line, the board prices each shifted add as one adder of width `w2 - sh`. Without the line, the board prices the adder at the child width.
-- **RULE-082** `starter.py template` writes `def slicedAdd : Bool := true` at the end of every PhaseProduct file. A PhaseTripleProduct file and a tree file do not get the line.
-- **RULE-083** `starter.py price` prices a policy without the `slicedAdd` line. A file with the line has another board price. Tell the human.
-- **RULE-084** Delete the `slicedAdd` line before you declare an option of Table 10. The gate refuses the pair with the listed id.
+- **RULE-078** Do not declare a selector for the default design. Leaving it out has the same effect.
+- **RULE-079** Do not put a design key in a tables file. The refusal text is `table policy JSON cannot select circuit design options`.
+- **RULE-080** Write an explicit default selector only in the exact form of Table 5. The gate then treats it as if the file had no declaration.
+- **RULE-081** `starter.py template` writes `def slicedAdd : Bool := true` at the end of every PhaseProduct file. This line is the default of the template. A PhaseTripleProduct file and a tree file get no line.
+- **RULE-082** With the `slicedAdd` line, the board prices each shifted add as one adder of width `w2 - sh`. Without the line, the board prices the adder at the child width. The line does not change the circuit, the printed document, or a proof.
+- **RULE-083** `starter.py price` prints the price without the `slicedAdd` line. For a file with the line, the printed T is 0.02 to 0.06 percent above the board T. Q is the same. Tell the human.
+- **RULE-084** When you add one of the options of Table 10, delete the `def slicedAdd` line from the file. The gate refuses each pair with the id in the table.
 - **RULE-085** Declare `slicedAdd` only as `def slicedAdd : Bool := true`, once, in `namespace PolicySubmission`. Another form gives `R:sliced-form`.
 - **RULE-086** Do not declare `slicedAdd` in a PhaseTripleProduct file or in a tree. The ids are `R:sliced-ptp` and `R:sliced-tree`.
 - **RULE-087** Do not declare `slicedAdd` twice. The id is `R:sliced-twice`.
@@ -301,7 +301,7 @@ A design option changes the circuit that the harness prices. Declare an option i
 | `submittedHybridStep3` | `Shor.HybridStep3` | `.borrowedHelper` | `.flagCarry`, with the HRS comparator | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
 | `submittedAqftDriver` | `Shor.AqftDriver` | `{ }` | One literal of the roles `work`, `dataCarry`, `scratch` | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
 | `submittedPhaseLeaf` | `Shor.PhaseLeaf` | `.rotations .rossSelinger` | A form of Table 9 | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
-| `slicedAdd` | `Bool` | None. It is not a default. | `def slicedAdd : Bool := true`. Only that form. | Not applicable | `PolicySubmission` |
+| `slicedAdd` | `Bool` | None in the gate. `starter.py template` writes the line in a PhaseProduct file. | `def slicedAdd : Bool := true`. Only that form. | Not applicable | `PolicySubmission` |
 
 **Table 6. Synthesis methods**
 
@@ -340,12 +340,10 @@ A design option changes the circuit that the harness prices. Declare an option i
 | `.cma ⟨u, s, by decide, by decide, by decide⟩` | A `.cma` leaf with the ceiling `u` times 10 to the power of minus `s`. Here `u` and `s` are whole numbers. |
 | `.cma ⟨...⟩ (some k)` or `.cma ⟨...⟩ none`, with an optional method after it | `k` is `maxLeafBits`. The optional method is the rest method for the leaves wider than `k`. It needs `(some k)`. |
 
-**Table 10. Options that the gate refuses with `slicedAdd`**
+**Table 10. Options that the gate refuses with the `slicedAdd` line**
 
 | Option in the same file | Id |
 |---|---|
-| `namespace PTPPolicySubmission` | `R:sliced-ptp` |
-| `namespace TreePolicySubmission` | `R:sliced-tree` |
 | The HRS comparator | `R:sliced-hybrid` |
 | `submittedAqftDriver` | `R:sliced-aqft` |
 | `submittedPrimitive`, in any form | `R:sliced-primitive` |
@@ -643,7 +641,7 @@ Table 15 lists the local commands. It gives the input of each command, what it p
 | Command | Input | What it proves | What it does not prove |
 |---|---|---|---|
 | `python starter.py examples --check` | None | The pack installs and its engine reproduces the shipped examples. | Nothing about your policy. |
-| `python starter.py price FILE` | A tables file | The Python price: T, Q, Q times T, and the exact widths. | It does not check the policy in Lean. It prices band policies only, under the default design, and without the `slicedAdd` line. |
+| `python starter.py price FILE` | A tables file | The Python price: T, Q, Q times T, and the exact widths. | It does not check the policy in Lean. It prices the default design only. It ignores the `slicedAdd` line: see RULE-083. |
 | `python starter.py template FILE --out Policy.lean` | A tables file | Nothing. It writes a `Policy.lean`. | It is not a proof check. It adds the `slicedAdd` line to a PhaseProduct file. |
 | `python starter.py forshor-doc FILE` | The document that ForShor printed | The price of that document. | It does not check the file in Lean. It does not price the streamed comparator. |
 | `./forshor setup` | None | The pinned Lean and the trusted checker build. | Nothing about your policy. |
@@ -680,11 +678,11 @@ Do the steps in order.
 4. Put the file at `TableGeneration/Submission/Policy.lean` in the checkout. Add `summary.tex` if the human wants it.
 5. Check that the working tree changes only `Policy.lean` and `summary.tex`, and that both are regular files (RULE-004).
 6. Check the file sizes against Table 11 (RULE-008).
-7. Check that the file declares one namespace of Table 2 (RULE-046). Check that no comment line starts with a namespace line (RULE-047).
-8. Check the imports against Table 3 (RULE-053).
-9. Check that the code has no word of Table 4 (RULE-061).
-10. Check that every selector is in a form of Table 5 (RULE-071). Check that the file has one declaration for each selector (RULE-074).
-11. Check that the file has no `slicedAdd` line if it declares an option of Table 10 (RULE-084).
+7. Check that the file declares one namespace of Table 2 (RULE-046). Check that no string literal has a line that starts with a namespace declaration (RULE-048).
+8. Check the imports against Table 3 (RULE-054).
+9. Check that the code has no word of Table 4 (RULE-062).
+10. Check that every selector is in a form of Table 5 (RULE-072). Check that the file has one declaration for each selector (RULE-075).
+11. If the file declares an option of Table 10, check that it has no `def slicedAdd` line (RULE-084).
 12. Check that each band has `k` from 2 to 8 (RULE-034). Check that the thresholds strictly decrease (RULE-036).
 13. Check that the ladder shrinks at every arrow (RULE-037).
 14. Check that a band policy has no `widthRule := .scan` (RULE-030) and no `negation := .scratch` (RULE-032). In a tree, check that `widthRule := .exact` stays (RULE-031).
