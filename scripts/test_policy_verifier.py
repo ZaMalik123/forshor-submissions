@@ -54,7 +54,7 @@ class PolicyVerifier(unittest.TestCase):
         code = pv.run(self.repo, self.out, get_changed_files=changed, env=env, intake=stub(self.tmp, outcome or {"verified": True, "policy": {"digest": "a" * 64, "mode": "PhaseProduct", "bands": 1, "forshorPolicy": True}}), preflight=preflight)
         return code, json.loads((self.out / "table-generation-submission-result.json").read_text())
 
-    def test_the_two_policy_namespaces_are_this_verifiers_and_the_older_file_is_not(self):
+    def test_the_two_policy_namespaces_are_this_verifiers_and_a_table_generator_file_is_not(self):
         for text, expected in ((PP, True), (PTP, True), (OLD, False), ("def x := 1\n", False)):
             self.write(text)
             self.assertEqual(pv.applies(self.repo), expected, text[:40])
@@ -195,8 +195,8 @@ class PolicyVerifier(unittest.TestCase):
         self.assertEqual(result["metadata"]["run_attempt"], "2")
         self.assertEqual(result["metadata"]["pr_number"], "12")
 
-    def test_the_older_syntax_gate_steps_aside_for_a_policy_file_and_only_for_that(self):
-        """CI runs the older syntax-gate script before the verifier, in the submission's directory; it must not fail a policy submission."""
+    def test_the_syntax_gate_for_table_generators_steps_aside_for_a_policy_file_and_only_for_that(self):
+        """CI runs the table-generator syntax-gate script before the verifier, in the submission's directory; it must not fail a policy submission."""
         import subprocess
         script = Path(__file__).parent / "test_submission_syntax_gate.py"
         self.write(PP)
@@ -312,18 +312,20 @@ class OptionalSummary(unittest.TestCase):
         return wrapper
 
     def test_a_tree_stop_names_the_check_it_carries_and_old_results_still_name_the_stage(self):
-        """A tool failure that the tree route tags `verification` must be reported under that name (the notifier and the CLI treat it as "could
-        not complete", not as a rejection), not under the stage it stopped at; a result without the tag (an older verifier) keeps naming the stage."""
+        """A stop that the tree route tags with its fault is reported as that fault (the notifier and the CLI treat it as "could not complete", not as a
+        rejection), under the check the fault names, not under the stage it stopped at; a result without the tag keeps naming the stage."""
         (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
-        for out, name in (({"status": "tool-failure", "stage": "mirror", "check": "verification", "detail": "the Python mirror disagrees [deterministic: x]",
-                            "verified": False, "refused": False, "claim": None}, "verification"),
-                          ({"status": "unverified", "stage": "mirror", "detail": "old shape", "verified": False, "refused": False, "claim": None}, "mirror")):
+        base = {"stage": "mirror", "detail": "the Python mirror disagrees", "verified": False, "refused": False, "claim": None}
+        for out, name, start in (({**base, "status": "tool-failure", "check": "verification", "fault": "deterministic", "deterministic": True}, "verification",
+                                  pv.NOT_A_VERDICT + pv.DETERMINISTIC_NOTE),
+                                 ({**base, "status": "tool-failure", "check": "verification", "fault": "tool"}, "verification", pv.TOOL_FAILED),
+                                 ({**base, "status": "unverified", "detail": "no fault key"}, "mirror", pv.TOOL_FAILED)):
             env = {**self.env, "ENGINE_PYTHON": str(self.stopped_tree_engine(out))}
             code, result = self.run_pv(files=[pv.SUBMISSION], env=env)
             self.assertEqual(code, 1)
             last = result["checks"][-1]
             self.assertEqual((last["name"], last["status"]), (name, "failure"), result["checks"])
-            self.assertTrue(last["details"].startswith("the verification could not complete (not a verdict on the policy): "), last["details"])
+            self.assertTrue(last["details"].startswith(start), last["details"])
 
     def test_a_tree_with_a_summary_passes_the_file_to_the_tree_route_and_its_record_carries_it(self):
         """Regression: the tree route never received the summary, so the record carried none, and the publisher refused every tree that had a summary.tex
@@ -354,7 +356,7 @@ class OptionalSummary(unittest.TestCase):
 
     def test_a_tree_stopped_on_a_limit_names_the_memory_or_timeout_check_and_gets_the_banner(self):
         """The tree route says `check` for a resource stop (its stage stays in `stage`): the check is then `memory` or `timeout`, which `summary()` and the notifier
-        already read as not-a-verdict. An older result without `check` still names the stage."""
+        already read as not-a-verdict. A result without `check` still names the stage."""
         for check in ("memory", "timeout"):
             self.tree_stop = {"status": "unverified", "stage": "full-qubits", "check": check, "detail": "x reached while proving", "verified": False, "refused": False}
             code, result = self.run_tree_stop()
@@ -679,6 +681,114 @@ class RefusalDetails(unittest.TestCase):
         other = "format: " + "y" * 2000
         for reason in (one, other):
             self.assertEqual(pv.refusal_details(reason), reason[:900])
+
+
+class FaultWording(unittest.TestCase):
+    """The words of each fault class (`policy_verifier.FAULT_SENTENCES`), their position, and what a participant's text can and cannot do to them."""
+
+    PHRASES = ["excessive memory consumption detected", "killed: memory 12.04 GB > cap 12.0 GB", "killed: timeout 900 s", "maximum recursion depth has been reached",
+               "error: Lean exited with code 137", pv.NOT_A_VERDICT + "time limit reached", pv.NOT_A_VERDICT + "memory limit (16384 MB) reached",
+               pv.TOOL_FAILED + "x", pv.DETERMINISTIC_NOTE, pv.NOT_A_VERDICT + pv.DETERMINISTIC_NOTE]
+
+    def check(self, **got):
+        return pv.tree_stop_check({"status": "x", "stage": "widths", "detail": "d", **got})
+
+    def test_each_fault_has_its_check_name_and_its_sentence_at_index_zero(self):
+        for got, name, start in (({"fault": "limit", "check": "memory", "detail": "memory limit (16384 MB) reached while checking"}, "memory", pv.NOT_A_VERDICT),
+                                 ({"fault": "limit", "check": "timeout", "detail": "time limit reached while checking"}, "timeout", pv.NOT_A_VERDICT),
+                                 ({"fault": "tool", "check": "verification", "detail": "stage setup: x"}, "verification", pv.TOOL_FAILED),
+                                 ({"fault": "deterministic", "check": "verification", "detail": "stage mirror: x"}, "verification",
+                                  pv.NOT_A_VERDICT + pv.DETERMINISTIC_NOTE),
+                                 ({"fault": "verdict", "refused": True, "detail": "line 3: unsolved goals"}, "widths", pv.VERDICT_PREFIX)):
+            check = self.check(**got)
+            self.assertEqual((check["name"], check["status"]), (name, "failure"), got)
+            self.assertTrue(check["details"].startswith(start), check["details"])
+            self.assertTrue(check["details"].endswith(got["detail"]))
+        self.assertEqual(set(pv.FAULT_SENTENCES), {"limit", "tool", "deterministic", "verdict"})
+
+    def test_the_deterministic_note_sits_right_after_the_sentence_and_starts_a_marker(self):
+        self.assertTrue(pv.DETERMINISTIC_NOTE.strip().startswith("[deterministic: "))
+        self.assertEqual(pv.FAULT_SENTENCES["deterministic"], pv.NOT_A_VERDICT + pv.DETERMINISTIC_NOTE)
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evaluation"))
+        from tree_route import verify
+        self.assertEqual(verify.DETERMINISTIC_NOTE, pv.DETERMINISTIC_NOTE)
+
+    def test_a_refusal_whose_text_is_one_of_our_sentences_is_still_a_rejection_that_starts_with_our_prefix(self):
+        for phrase in self.PHRASES:
+            for lead in ("", "error: ", "type mismatch\n"):
+                check = self.check(fault="verdict", refused=True, detail=lead + phrase)
+                self.assertTrue(check["details"].startswith(pv.VERDICT_PREFIX), phrase)
+                self.assertFalse(check["details"].startswith((pv.NOT_A_VERDICT, pv.TOOL_FAILED)), phrase)
+                self.assertEqual(check["name"], "widths")
+
+    def test_a_stop_keeps_its_sentence_first_whatever_follows_and_however_long(self):
+        for fault, check in (("tool", "verification"), ("deterministic", "verification"), ("limit", "memory")):
+            for detail in [*self.PHRASES, "x" * 5000]:
+                got = self.check(fault=fault, check=check, detail=detail)
+                self.assertTrue(got["details"].startswith(pv.FAULT_SENTENCES[fault]), (fault, detail[:40]))
+                self.assertLessEqual(len(got["details"]), len(pv.FAULT_SENTENCES[fault]) + pv.DETAIL_CHARS)
+
+    def test_a_result_without_a_fault_key_is_read_by_its_refused_flag_and_its_check(self):
+        self.assertEqual(pv.tree_fault({"refused": True}), "verdict")
+        self.assertEqual(pv.tree_fault({"check": "memory"}), "limit")
+        self.assertEqual(pv.tree_fault({"check": "timeout"}), "limit")
+        self.assertEqual(pv.tree_fault({"check": "verification"}), "tool")
+        self.assertEqual(pv.tree_fault({"deterministic": True}), "deterministic")
+        self.assertEqual(pv.tree_fault({"fault": "nonsense", "refused": True}), "verdict", "an unknown class is never trusted over the flag")
+
+    def engine(self, tmp, body):
+        script = tmp / "stub.py"
+        script.write_text("import json, sys\nout = sys.argv[sys.argv.index('--out') + 1]\n" + body)
+        wrapper = tmp / "stub.sh"
+        wrapper.write_text(f"#!/bin/sh\nshift 2\nexec {sys.executable} {script} \"$@\"\n")
+        wrapper.chmod(0o755)
+        return wrapper
+
+    def tree_check(self, body):
+        import tempfile
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            repo, out, forshor = tmp / "repo", tmp / "out", tmp / "forshor"
+            for directory in (repo / "TableGeneration" / "Submission", out, forshor):
+                directory.mkdir(parents=True)
+            (repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
+            checks = []
+            policy = pv._run_tree(repo, out, {"FORSHOR_TREE": str(forshor), "ENGINE_PYTHON": str(self.engine(tmp, body))}, checks, 0)
+            return policy, checks
+
+    def test_a_tree_check_that_leaves_no_usable_result_is_a_tool_failure_naming_how_it_ended(self):
+        for body, ended in (("raise SystemExit(3)\n", "it exited with status 3"),
+                            ("import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n", "it was killed by signal 9"),
+                            ("open(out, 'w').write('[1, 2]')\n", "it exited with status 0"),
+                            ("open(out, 'w').write('{broken')\n", "it exited with status 0")):
+            policy, checks = self.tree_check(body)
+            self.assertIsNone(policy)
+            self.assertEqual(checks[-1]["name"], "verification")
+            self.assertTrue(checks[-1]["details"].startswith(pv.TOOL_FAILED), checks[-1]["details"])
+            self.assertIn(ended, checks[-1]["details"])
+
+    def test_a_tree_check_that_claims_success_without_a_verification_or_with_a_failed_exit_is_not_a_success(self):
+        policy, checks = self.tree_check("open(out, 'w').write(json.dumps({'verified': True, 'status': 'success'}))\n")
+        self.assertIsNone(policy)
+        self.assertTrue(checks[-1]["details"].startswith(pv.TOOL_FAILED) and "wrote no verification" in checks[-1]["details"])
+        policy, checks = self.tree_check("open(out, 'w').write(json.dumps({'verified': True, 'status': 'success'}))\nraise SystemExit(2)\n")
+        self.assertIsNone(policy)
+        self.assertTrue(checks[-1]["details"].startswith(pv.TOOL_FAILED) and "exited with status 2" in checks[-1]["details"])
+
+    def test_a_refusal_of_the_band_route_starts_with_the_rejection_prefix(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            (tmp / "repo").mkdir()
+            (tmp / "forshor").mkdir()
+            (tmp / "repo" / "TableGeneration" / "Submission").mkdir(parents=True)
+            (tmp / "repo" / pv.SUBMISSION).write_text(PP)
+            out = tmp / "out"
+            code = pv.run(tmp / "repo", out, get_changed_files=lambda _: (True, [pv.SUBMISSION], "Compared base...head."), env={"FORSHOR_TREE": str(tmp / "forshor")},
+                          intake=[*stub(tmp, {"refused": True, "stage": "lexical", "reason": pv.NOT_A_VERDICT + "looks like a stop"})])
+            result = json.loads((out / "table-generation-submission-result.json").read_text())
+            self.assertEqual(code, 1)
+            self.assertEqual(result["checks"][-1]["name"], "lexical")
+            self.assertEqual(result["checks"][-1]["details"], pv.VERDICT_PREFIX + pv.NOT_A_VERDICT + "looks like a stop")
 
 
 if __name__ == "__main__":

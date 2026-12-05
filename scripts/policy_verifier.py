@@ -2,7 +2,7 @@
 """The verifier for a policy submission: `TableGeneration/Submission/Policy.lean` holding a ForShor policy (PhaseProduct or PhaseTripleProduct).
 
 `scripts/verifier.py` hands over to this module when the submitted `Policy.lean` declares `namespace PolicySubmission` or `namespace PTPPolicySubmission`; any other file is
-the older table-generator submission and goes through the older checks, unchanged. It is trusted code: it runs from the base checkout (`./forshor check` and the pull-request
+a table-generator submission and goes through that format's checks, unchanged. It is trusted code: it runs from the base checkout (`./forshor check` and the pull-request
 job both run it from a checkout of the base commit with the submitted file copied in) and it never executes anything the submitter wrote, only compiles it with Lean.
 
 What it does (all of it in `evaluation/intake_v2.py --no-publish`, which this file calls):
@@ -46,7 +46,7 @@ _TREE_NAMESPACE = re.compile(r"^\s*namespace\s+TreePolicySubmission\b", re.M)
 
 
 def is_policy_file(text: str) -> bool:
-    """True when the file declares one of the policy namespaces: the new format. (The older `Policy.lean` declares `TableGeneration.Submission.Policy`.)"""
+    """True when the file declares one of the policy namespaces: the policy format. (A table-generator `Policy.lean` declares `TableGeneration.Submission.Policy`.)"""
     return any(p.search(text) for p in (*_NAMESPACES, _TREE_NAMESPACE))
 
 
@@ -145,18 +145,53 @@ def check(name: str, ok: bool, details: str) -> Dict[str, str]:
     return {"name": name, "status": "success" if ok else "failure", "details": details}
 
 
-# How a stop that is not a verdict is worded. THIS IS A CONTRACT: `NOT_A_VERDICT_TEXT` in scripts/ci/notify_submitters.js and `hosted_failure` in `forshor` match these two
-# sentences to tell a stop from a rejection (the CLI is distributed alone, so it cannot import them). `StopContract` in scripts/test_contributor_cli.py builds every stop of
-# the table in APPLY_PLAN 3a from this file and runs it through both, so rewording any one of the three fails CI instead of turning limit stops back into rejections.
+# How a stop that is not a verdict is worded. THIS IS A CONTRACT: the notifier (scripts/ci/notify_submitters.js) and the CLI (`forshor`, distributed alone, so it
+# cannot import this file) tell a stop from a rejection by these sentences, and they read them ONLY at the very start of a check's detail. The verifier's own
+# sentence is always the first thing in the detail; text that comes from the submission (a Lean message, a file's content) can only follow it, so it can never
+# produce, or be mistaken for, a stop. The one class per fault, and how a consumer reads it from the check's name and the start of its detail:
+#
+#   verdict        check named after the stage; the detail starts with VERDICT_PREFIX, then the reason (a rejection). The prefix is ours, so a reason that
+#                  begins with any of the sentences below (Lean prints what the submission tells it to) is still a rejection
+#   limit          check named `memory` or `timeout`; the detail starts with NOT_A_VERDICT, then "memory limit (" or "time limit reached"
+#   tool           check named `verification`; the detail starts with TOOL_FAILED
+#   deterministic  check named `verification`; the detail starts with NOT_A_VERDICT immediately followed by DETERMINISTIC_NOTE
+#
+# A reader decides with `details.startswith(...)` on these constants and on the check name, never by searching the text. `FAULT_SENTENCES` lists them
+# for a test that builds each fault here and runs it through every consumer, so rewording any one of them fails that test instead of turning stops back into rejections.
 NOT_A_VERDICT = "the verification could not complete (not a verdict on the policy): "
 TOOL_FAILED = "the verification could not complete (a tool failed, not a verdict on the policy): "
-DETAIL_CHARS = 900                  # what a check keeps of a stop's detail; `evaluation/tree_route/verify.py` keeps its deterministic note inside it (test_tree_route.py)
+DETERMINISTIC_NOTE = "[deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers] "   # == tree_route.verify.DETERMINISTIC_NOTE
+VERDICT_PREFIX = "Rejected: "
+FAULT_SENTENCES = {"limit": NOT_A_VERDICT, "tool": TOOL_FAILED, "deterministic": NOT_A_VERDICT + DETERMINISTIC_NOTE, "verdict": VERDICT_PREFIX}
+DETAIL_CHARS = 900                  # what a check keeps of the text that follows the sentence
+
+
+def stop_detail(fault: str, text: str) -> str:
+    """A check's detail for a fault: its sentence (`FAULT_SENTENCES`) first, then at most DETAIL_CHARS of `text`."""
+    return FAULT_SENTENCES[fault] + str(text or "")[:DETAIL_CHARS]
+
+
+def tree_fault(got: Dict[str, Any]) -> str:
+    """The fault class of a tree route result that did not verify: its own `fault` when it names one of the four, else (a result without the key)
+    a refusal is a verdict, a `memory` or `timeout` check a limit, and anything else a tool failure unless the result says it is deterministic."""
+    if got.get("fault") in FAULT_SENTENCES:
+        return got["fault"]
+    if got.get("refused"):
+        return "verdict"
+    if got.get("check") in ("memory", "timeout"):
+        return "limit"
+    return "deterministic" if got.get("deterministic") else "tool"
 
 
 def tree_stop_check(got: Dict[str, Any]) -> Dict[str, str]:
-    """The failed check for a tree route result that did not verify: a refusal says what it refused; any other stop carries `NOT_A_VERDICT`."""
-    return check(str(got.get("check") or got.get("stage") or "verification"), False,
-                 ("" if got.get("refused") else NOT_A_VERDICT) + str(got.get("detail") or "")[:DETAIL_CHARS])
+    """The failed check for a tree route result that did not verify. A verdict names its stage and says what it refused; a limit is the `memory` or
+    `timeout` check; every other stop is the `verification` check (the stage is in the text)."""
+    fault = tree_fault(got)
+    if "fault" in got:
+        name = (got.get("check") or got.get("stage")) if fault in ("verdict", "limit") else "verification"
+    else:
+        name = got.get("check") or got.get("stage") or "verification"
+    return check(str(name), False, stop_detail(fault, got.get("detail")))
 
 
 def changed_files_and_list(get_changed_files: Callable[[Path], Tuple[bool, List[str], str]], repo: Path) -> Tuple[Dict[str, str], List[str]]:
@@ -230,23 +265,37 @@ def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[
         cmd += ["--summary", str(repo / SUMMARY)]
     if env.get("POLICY_STAGE_TIMEOUT"):
         cmd += ["--timeout", env["POLICY_STAGE_TIMEOUT"]]
+    exited: Optional[int] = None
     try:
         with open(out_dir / "policy-verifier.log", "w") as log:
-            subprocess.run(cmd, cwd=HERE.parent / "evaluation", env=env, stdout=log, stderr=subprocess.STDOUT, pass_fds=(lock_fd,))
+            exited = subprocess.run(cmd, cwd=HERE.parent / "evaluation", env=env, stdout=log, stderr=subprocess.STDOUT, pass_fds=(lock_fd,)).returncode
         got = json.loads(result_path.read_text())
+        if not isinstance(got, dict):
+            raise ValueError("the result is not a JSON object")
     except (OSError, ValueError) as error:
-        got = {"status": "tool-failure", "stage": "verification", "detail": f"the tree check wrote no usable result: {error}"}
+        status = "" if exited is None else (f"it was killed by signal {-exited}" if exited < 0 else f"it exited with status {exited}")
+        got = {"status": "tool-failure", "fault": "tool", "stage": "verification",
+               "detail": f"the tree check wrote no usable result ({status or 'it could not be started'}): {type(error).__name__}"}
+    if got.get("verified") and exited not in (None, 0):
+        got = {"status": "tool-failure", "fault": "tool", "stage": "verification",
+               "detail": f"the tree check reported success but exited with status {exited}"}
     if got.get("verified") and receipt_path.is_file():
+        try:
+            record = json.loads(receipt_path.read_text())
+            published = {"digest": record["digest"], "mode": "PhaseProduct tree", "bands": len(record["printed"]["raw"]["bands"]), "tree": True,
+                         "publishable": bool(record.get("publishable"))}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            checks.append(check("verification", False, stop_detail("tool", f"the tree check's verification could not be read ({type(error).__name__})")))
+            return None
+        if summary_data is not None and record.get("summarySha256") != summary_tex.sha256(summary_data):
+            checks.append(check("tree", False, "the verification does not carry the summary that was checked"))
+            return None
         claim = got.get("claim") or {}
         q = f"Q {claim.get('qubits')} ({'kernel-checked live peak' if claim.get('qubitsProved') else 'evaluated'})"
         checks.append(check("tree", True, f"ForShor's tree check, the audit binding, the Python mirror and the board rules: accepted; {q}"))
-        record = json.loads(receipt_path.read_text())
-        if summary_data is not None and record.get("summarySha256") != summary_tex.sha256(summary_data):
-            checks.pop()
-            checks.append(check("tree", False, "the verification does not carry the summary that was checked"))
-            return None
-        return {"digest": record["digest"], "mode": "PhaseProduct tree", "bands": len(record["printed"]["raw"]["bands"]), "tree": True,
-                "publishable": bool(record.get("publishable"))}
+        return published
+    if got.get("verified"):
+        got = {"status": "tool-failure", "fault": "tool", "stage": "verification", "detail": "the tree check reported success but wrote no verification"}
     checks.append(tree_stop_check(got))
     return None
 
@@ -351,7 +400,7 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
                         else "the STO mirror at exact widths")
                 checks.append(check("policy", True, f"ForShor's gate and build, {path}: accepted ({policy['mode']}, {policy['bands']} band(s))"))
             elif got.get("refused"):
-                checks.append(check(str(got.get("stage") or "refused"), False, refusal_details(str(got.get("reason") or "refused"))))
+                checks.append(check(str(got.get("stage") or "refused"), False, VERDICT_PREFIX + refusal_details(str(got.get("reason") or "refused"))))
             elif got.get("failed") and got.get("stage") in ("memory", "timeout"):
                 checks.append(check(got["stage"], False, str(got.get("error") or "verification could not complete")[:900]))
             else:
@@ -362,7 +411,7 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
     result = {"schema_version": 1, "challenge": CHALLENGE, "kind": "policy", "phase": "preflight" if preflight else "full", "status": "success" if ok else "failure", "checks": checks,
               "policy": policy, "verification": "verification.json" if ok and not preflight else None,
               "summary": {"sha256": summary_tex.sha256(summary_data), "bytes": len(summary_data)} if summary_data is not None else None}
-    # Bind the same source/run fields as the older verifier. The trusted publisher
+    # Bind the same source/run fields as the table-generator verifier. The trusted publisher
     # checks these against GitHub, never uses them to choose a PR or commit.
     result["metadata"] = {key: env.get(variable, "") for key, variable in {
         "repository": "GITHUB_REPOSITORY", "run_id": "GITHUB_RUN_ID", "run_attempt": "GITHUB_RUN_ATTEMPT",
