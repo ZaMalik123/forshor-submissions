@@ -95,10 +95,30 @@ class Refusals(unittest.TestCase):
         self.refused(source(leaf(f".cma {CEILING} .fallback")), "R:leaf-rest")
         self.refused(source(leaf(f".cma {CEILING} none .fallback")), "R:leaf-rest")
 
-    def test_a_leaf_beside_catalytic_b2_is_refused_by_name(self):
-        # Fails if the legacy spelling of the uniform leaf and a leaf are both admitted (Lean's `leafTwice`).
-        for value in (".uniform", ".rotations .fallback", ".rotations .rossSelinger", f".cma {CEILING}"):
+    def test_a_non_default_leaf_beside_catalytic_b2_is_refused_by_name(self):
+        # Fails if the legacy spelling of the uniform leaf and a leaf that is not the default are both admitted (Lean's
+        # `leafTwice p l = (p == .rossSelinger || l.isDefault)` is false for them).
+        for value in (".uniform", ".rotations .fallback", ".rotations .mixedFallback", ".rotations .direct",
+                      f".cma {CEILING}", f".cma {CEILING} (some 24) .fallback",
+                      "Shor.PhaseLeaf.rotations Shor.RotationBackend.direct"):
             self.refused(source(leaf(value), B2), "R:leaf-twice")
+            self.refused(source(B2, leaf(value)), "R:leaf-twice")
+
+    def test_the_explicit_default_leaf_beside_catalytic_b2_is_omission(self):
+        # Fails if `check_leaf_selector` tests `full_board_b2_declared` before it returns for the explicit default leaf
+        # (the pre-fix order, which refused this pair with R:leaf-twice): Lean accepts it, `leafTwice` is true for a default
+        # leaf (`OptIn.lean`: "The explicit default leaf is omission"), and the route is exactly the one without the line.
+        for value in (".rotations .rossSelinger", "Shor.PhaseLeaf.rotations Shor.RotationBackend.rossSelinger"):
+            for lines in ((leaf(value), B2), (B2, leaf(value))):
+                text = source(*lines)
+                self.assertIsNone(ps.declared_leaf(text), value)
+                ps.validate(text)
+                self.assertEqual(ps.full_board_b2_declared(ps.strip_lean_comments(text)), True)
+        # the pair reads as the B2 file alone, and the default leaf alone, as before
+        self.assertEqual(ps.declared_leaf(source(B2)), ps.declared_leaf(source(leaf(".rotations .rossSelinger"), B2)))
+        # a default leaf is still refused on the PhaseTripleProduct board, and twice
+        self.refused(source(leaf(".rotations .rossSelinger"), board="PTPPolicySubmission"), "R:leaf-ptp")
+        self.refused(source(leaf(".rotations .rossSelinger"), leaf(".uniform"), B2), "declared twice")
 
     def test_the_driver_pairs_are_refused_by_name(self):
         # Fails if a uniform or cma leaf is admitted beside a driver, or a rotations leaf beside the reference

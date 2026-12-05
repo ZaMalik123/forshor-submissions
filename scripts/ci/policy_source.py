@@ -639,11 +639,11 @@ def check_leaf_selector(text):
     if consumed.get(LEAF_SELECTOR_NAME) == 'PTPPolicySubmission':
         raise ValueError(f'{LEAF_REFUSAL}: line {number}, R:leaf-ptp: a PhaseProduct leaf is not offered on the '
                          'PhaseTripleProduct board; remove it')
+    if LEAF_SELECTOR_NAME in defaults:      # Lean's `leafTwice p l = (p == .rossSelinger || l.isDefault)`: the explicit default
+        return None                         # leaf is omission, so it passes beside B2 as it does beside anything
     if full_board_b2_declared(text):
         raise ValueError(f'{LEAF_REFUSAL}: line {number}, R:leaf-twice: `submittedPrimitive := .catalyticB2` is the '
                          'uniform leaf (`submittedPhaseLeaf := .uniform`), and a run has one leaf; declare one of them')
-    if LEAF_SELECTOR_NAME in defaults:
-        return None
     m = _LEAF_PARSE.match(line.rstrip())
     form = m['form']
     if form == 'rotations':
