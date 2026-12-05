@@ -679,9 +679,28 @@ class PublicationIdentity(unittest.TestCase):
         self.assertIn('./forshor check', message)
         self.assertNotIn('Fix the submission', message)
 
+    def test_a_publication_that_did_not_finish_reads_as_the_notifier_words_it(self):
+        self.publisher['conclusion'] = 'failure'
+        with self.assertRaises(cli.UserError) as caught:
+            cli.publication_result(self.publisher, self.source, None, self.submission, self.verifier)
+        message = str(caught.exception)
+        sentence = 'The accepted verification is reused: a maintainer re-runs the Publish Verified Results run; Lean does not run again.'
+        self.assertTrue(message.startswith('Publication could not complete. This is not a verdict on your policy.'), message)
+        self.assertIn(sentence, message)
+        self.assertIn('nothing for you to change', message)
+        for text in ('Rejected', 'Verification could not complete', 'push', 'reopen', 'Publication failed'):
+            self.assertNotIn(text, message)
+        if shutil.which('node'):                                  # the notifier says the same thing in the same words
+            script = "const n = require('./scripts/ci/notify_submitters.js');" \
+                     "console.log(n.buildComment({ outcome: 'incomplete', cause: 'publication', login: 'x', headSha: 'a'.repeat(40), runUrl: 'https://example.test/r', reason: 'stopped' }));"
+            body = subprocess.run(['node', '-e', script], cwd=Path(__file__).parents[1], text=True, capture_output=True, check=True).stdout
+            self.assertIn(sentence, body)
+            self.assertIn('### Publication could not complete', body)
+            self.assertIn('This is not a verdict on your policy.', body)
+
     def test_failed_publication_directs_recovery_to_publisher_not_lean(self):
         self.publisher['conclusion'] = 'failure'
-        with self.assertRaisesRegex(cli.UserError, 'maintainer can rerun its failed publishing job without repeating Lean'):
+        with self.assertRaisesRegex(cli.UserError, 'Publication could not complete. This is not a verdict on your policy.*The accepted verification is reused: a maintainer re-runs the Publish Verified Results run; Lean does not run again'):
             cli.publication_result(self.publisher, self.source, None, self.submission, self.verifier)
 
     def duplicate_receipt(self, **over):
@@ -711,7 +730,7 @@ class PublicationIdentity(unittest.TestCase):
         self.publisher['conclusion'] = 'failure'
         for bad in ({'policyId': 'zz'}, {'pull': 'x'}, {'pull': -1}, {'createdAt': '\x1b[2Jboo'}):
             with self.subTest(bad=bad):
-                with self.assertRaisesRegex(cli.UserError, 'Publication failed'):
+                with self.assertRaisesRegex(cli.UserError, 'Publication could not complete'):
                     cli.publication_result(self.publisher, self.source, self.duplicate_receipt(**bad), self.submission, self.verifier)
 
     def test_completed_replay_is_a_success_without_a_new_snapshot(self):

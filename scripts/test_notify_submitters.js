@@ -135,6 +135,15 @@ test('a stopped run whose base is still main may be re-run by a maintainer, and 
   }
   for (const cause of ['memory', 'timed_out']) assert.match(stop(cause, { staleBase: false }), /A maintainer can retry verification when more capacity is available/, cause);
 });
+test('publication that did not finish has its own heading, is not a verdict, reuses the accepted verification and asks nothing of the author', () => {
+  const body = notify.buildComment({ outcome: 'incomplete', cause: 'publication', login: 'contributor', headSha: HEAD, runUrl: RUN_URL, reason: 'the publisher stopped' });
+  assert.match(body, /^<!-- forshor-notify:a{40}:incomplete -->\n### Publication could not complete\n/);
+  assert.match(body, /This is not a verdict on your policy\./);
+  assert.match(body, /The accepted verification is reused: a maintainer re-runs the Publish Verified Results run; Lean does not run again\./);
+  assert.match(body, /nothing for you to change/);
+  assert.doesNotMatch(body, /Verification could not complete|close and reopen|push a new commit|new verification/i);
+});
+
 test('limit stops and tool stops use the fault-table words', () => {
   const memory = stop('memory'), time = stop('timed_out'), tool = stop('tool');
   assert.match(memory, /^<!-- [^>]*-->\n### Stopped: memory limit reached\n/); assert.match(time, /### Stopped: time limit reached\n/);

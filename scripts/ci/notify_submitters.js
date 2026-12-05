@@ -144,7 +144,6 @@ const CAUSES = {
   no_result: 'The run ended without a result the checker can read.',
   tool: 'A tool or the runner failed while checking your policy.',
   limits: 'A time or resource limit was reached while checking your policy.',
-  publication: 'Your policy passed verification, but publishing the result did not finish.',
 };
 
 // A re-run keeps the platform rules the run started with (its workflow file and verifier checkout), and a maintainer's re-run is refused once `main`'s verification
@@ -295,6 +294,12 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, s
       + 'If it names the platform (a pin, evidence or the publisher), there is nothing for you to change; '
       + (staleBase === false ? `a maintainer can re-run [the run](${runUrl}) once that is fixed. ` : 'once that is fixed, push a new commit to this pull request to publish again. ')
       + `Published results are unchanged.\n\n[Verification run](${runUrl})\n`;
+  }
+  if (cause === 'publication') {
+    return `${marker}\n### Publication could not complete\n\n`
+      + `${hello}commit \`${sha7(headSha)}\` passed Lean verification, but publishing the result did not finish. **This is not a verdict on your policy.**\n`
+      + `${fenced}\nThe accepted verification is reused: a maintainer re-runs the Publish Verified Results run; Lean does not run again. `
+      + `There is nothing for you to change. Published results are unchanged.\n\n[Publication run](${runUrl})\n`;
   }
   if (cause === 'stale') {
     return `${marker}\n### Verification out of date\n\n`
