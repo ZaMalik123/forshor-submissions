@@ -69,7 +69,8 @@ def test_a_palette_the_board_refuses_stops_before_the_expensive_lean_stages(tmp_
 
 def test_a_wrong_verifier_pin_stops_before_any_lean(tmp_path, monkeypatch):
     result, fake = run(tmp_path, doc_with_palette(), monkeypatch, commit="0" * 40)
-    assert (result["status"], result["phase"]) == ("refused", "points") and "000000000" in result["detail"]
+    assert (result["status"], result["phase"], result["fault"], result["deterministic"]) == ("tool-failure", "setup", "deterministic", True)
+    assert "000000000" in result["detail"] and result["status"] != "refused", "a checkout at another commit is never a rejection of the policy"
     assert fake.calls == [], "an environment error costs no Lean second"
     assert "Lean seconds" not in result["detail"]
 

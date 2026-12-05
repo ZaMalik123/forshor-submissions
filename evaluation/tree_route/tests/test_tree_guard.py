@@ -373,7 +373,8 @@ def test_sigint_of_the_verifier_kills_the_command(tmp_path):
     marker = tmp_path / "pid"
     script = tmp_path / "parent.py"
     script.write_text(textwrap.dedent(f'''
-        import sys
+        import signal, sys
+        signal.signal(signal.SIGINT, signal.default_int_handler)      # a job started in the background inherits SIGINT ignored
         from pathlib import Path
         sys.path.insert(0, {str(Path(__file__).resolve().parents[2])!r})
         from tree_route import guard
