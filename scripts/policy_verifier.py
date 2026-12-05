@@ -145,6 +145,20 @@ def check(name: str, ok: bool, details: str) -> Dict[str, str]:
     return {"name": name, "status": "success" if ok else "failure", "details": details}
 
 
+# How a stop that is not a verdict is worded. THIS IS A CONTRACT: `NOT_A_VERDICT_TEXT` in scripts/ci/notify_submitters.js and `hosted_failure` in `forshor` match these two
+# sentences to tell a stop from a rejection (the CLI is distributed alone, so it cannot import them). `StopContract` in scripts/test_contributor_cli.py builds every stop of
+# the table in APPLY_PLAN 3a from this file and runs it through both, so rewording any one of the three fails CI instead of turning limit stops back into rejections.
+NOT_A_VERDICT = "the verification could not complete (not a verdict on the policy): "
+TOOL_FAILED = "the verification could not complete (a tool failed, not a verdict on the policy): "
+DETAIL_CHARS = 900                  # what a check keeps of a stop's detail; `evaluation/tree_route/verify.py` keeps its deterministic note inside it (test_tree_route.py)
+
+
+def tree_stop_check(got: Dict[str, Any]) -> Dict[str, str]:
+    """The failed check for a tree route result that did not verify: a refusal says what it refused; any other stop carries `NOT_A_VERDICT`."""
+    return check(str(got.get("check") or got.get("stage") or "verification"), False,
+                 ("" if got.get("refused") else NOT_A_VERDICT) + str(got.get("detail") or "")[:DETAIL_CHARS])
+
+
 def changed_files_and_list(get_changed_files: Callable[[Path], Tuple[bool, List[str], str]], repo: Path) -> Tuple[Dict[str, str], List[str]]:
     """Only the submission file and its optional summary may change, and a summary alone is not a submission. An unavailable comparison is a failure, never a pass; a
     skipped one (a local run with no base) says so. Returns the check and the changed paths."""
@@ -233,8 +247,7 @@ def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[
             return None
         return {"digest": record["digest"], "mode": "PhaseProduct tree", "bands": len(record["printed"]["raw"]["bands"]), "tree": True,
                 "publishable": bool(record.get("publishable"))}
-    checks.append(check(str(got.get("check") or got.get("stage") or "verification"), False,
-                        ("" if got.get("refused") else "the verification could not complete (not a verdict on the policy): ") + str(got.get("detail") or "")[:900]))
+    checks.append(tree_stop_check(got))
     return None
 
 
@@ -342,7 +355,7 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
             elif got.get("failed") and got.get("stage") in ("memory", "timeout"):
                 checks.append(check(got["stage"], False, str(got.get("error") or "verification could not complete")[:900]))
             else:
-                checks.append(check("verification", False, "the verification could not complete (a tool failed, not a verdict on the policy): " + str(got.get("error") or "")[:900]))
+                checks.append(check("verification", False, TOOL_FAILED + str(got.get("error") or "")[:DETAIL_CHARS]))
     ok = all(c["status"] == "success" for c in checks)
     if not ok:
         receipt_path.unlink(missing_ok=True)

@@ -49,7 +49,9 @@ jobs:
           path: admission-controls
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: scripts/ci/submission_admission.js
+          sparse-checkout: |
+            scripts/ci/submission_admission.js
+            scripts/ci/github_retry.js
       - name: Check submission quota before setup
         if: github.event_name == 'pull_request'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3

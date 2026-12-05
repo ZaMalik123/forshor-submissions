@@ -16,6 +16,14 @@ sys.path.append(str(Path(__file__).resolve().parents[2]))
 from scripts.verifier import strip_lean_comments
 
 MAX_BYTES = 1_000_000
+#: The most attribute openers (`@[`, `attribute [`) a policy file may contain. The shipped policies, templates and
+#: examples carry none, and tree policies may not use attributes at all. The bound exists because ForShor's lexical shell
+#: gate (`scripts/check_template_lexical.sh`, run on this same file by `intake_v2._forshor_build` with no time limit) rescans
+#: from every opener to its closing bracket, so its time is (openers) x (file size): about 55 s for 20,000 unclosed `@[`
+#: and about an hour at 330 KB. Counted on the raw source (comments and strings included), so that no disagreement
+#: between this lexer and that gate's can hide an opener. With 32 openers the gate needs seconds at the 1 MB size limit.
+MAX_ATTRIBUTE_OPENERS = 32
+_ATTRIBUTE_OPENER = re.compile(r'@\[|attribute\s*\[')
 FULL_RUN_IMPORT = 'ForShor.ShorVerification.Framework.FullRunDesign'
 #: The comparator framework (`Shor.ComparatorChoice`, `Shor.HybridApproxCT`, `Shor.ScaledCatalyticRoute`). Imported only
 #: beside one of its declarations in a recognised form: an explicit default (`.scratch`, an approximate CT that cuts
@@ -1212,6 +1220,11 @@ def validate_tree(text):
 def validate(source, *, qualify_full_run=False):
     if len(source.encode('utf-8')) > MAX_BYTES:
         raise ValueError(f'Policy.lean exceeds {MAX_BYTES} bytes')
+    if (openers := len(_ATTRIBUTE_OPENER.findall(source))) > MAX_ATTRIBUTE_OPENERS:
+        raise ValueError(f'Policy.lean has {openers} attribute openers (`@[` or `attribute [`), more than the limit of '
+                         f'{MAX_ATTRIBUTE_OPENERS}; the shipped policies use none. Remove the attributes: '
+                         "ForShor's lexical gate rescans the file from every one, so a file with this many is refused "
+                         'before it is checked, not left to run for hours')
     text = strip_lean_comments(source)
     # #[] array literals are data; every other hash command is outside the
     # policy surface. Escaped names must not hide namespace/command tokens.

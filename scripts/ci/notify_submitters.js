@@ -14,6 +14,7 @@
 
 const fs = require('node:fs');
 const reporting = require('./table_generation_report.js');
+const { retrying, withRetry } = require('./github_retry.js');
 
 const REPOSITORY = 'zapatacomputing/forshor-submissions';
 const SOURCE_WORKFLOW = '.github/workflows/table-generation-submission.yml';
@@ -23,8 +24,9 @@ const RESULT_FILE = 'artifacts/table-generation-submission-result.json';
 const MAX_RESULT_BYTES = 1000000;
 const MAX_REASON_CHARS = 1500;
 const MAX_REASON_LINES = 25;
-// `success` means verification passed, not that publication succeeded. `skipped` and `action_required` are not outcomes.
-const REPORTED = new Set(['success', 'failure', 'timed_out', 'cancelled', 'startup_failure']);
+// `success` means verification passed, not that publication succeeded. `action_required` is a first-time fork pull request waiting for a maintainer to approve the run:
+// the author is told so, not left looking at nothing. `skipped`, `neutral` and `stale` are not outcomes (none seen in 41 days of runs).
+const REPORTED = new Set(['success', 'failure', 'timed_out', 'cancelled', 'startup_failure', 'action_required']);
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const SHA = /^[a-f0-9]{40}$/;
 // How the verifier words a changed-files rule it enforced (a verdict on the pull request). Any other failure of that check is a tool failure.
@@ -42,7 +44,7 @@ const LIMIT_STAGES = new Set(['timeout', 'harness', 'killed', 'epoch', 'publishe
 // verify.py appends this to a stop that repeating the same submission cannot change (DETERMINISTIC_NOTE); such a stop is never "nothing to change".
 const DETERMINISTIC_MARK = /\[deterministic: /;
 const NOT_A_VERDICT_TEXT = /^the verification could not complete \((?:a tool failed, )?not a verdict on the policy\):\s*/;
-const PROOF_STAGES = new Set(['forshor', 'check', 'threshold', 'widths', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies']);
+const PROOF_STAGES = new Set(['forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies']);
 
 // What each check or stage means, in plain words. Anything not listed is shown by its own (sanitised) name.
 const STAGES = {
@@ -57,6 +59,8 @@ const STAGES = {
   check: "A band does not meet STO's table contract.",
   threshold: 'A threshold is too low: a band must shrink the width wherever it is used.',
   widths: 'A declared width is below the exact width.',
+  qubits: "The Lean kernel did not confirm the qubit count the price states.",
+  'full-qubits': "The Lean kernel did not confirm the full board's qubit count.",
   cert: "The Lean kernel certificate could not be built.",
   replay: "The trusted kernel replay did not accept the certificate.",
   audit: 'The axiom or statement audit did not pass.',
@@ -102,6 +106,7 @@ function classify({ conclusion, result }) {
   if (conclusion === 'cancelled') return { outcome: 'incomplete', cause: 'cancelled' };
   if (conclusion === 'timed_out') return { outcome: 'incomplete', cause: 'timed_out' };
   if (conclusion === 'startup_failure') return { outcome: 'incomplete', cause: 'startup' };
+  if (conclusion === 'action_required') return { outcome: 'incomplete', cause: 'approval' };
   if (!result || typeof result !== 'object' || result.status !== 'failure' || !Array.isArray(result.checks)) {
     return { outcome: 'incomplete', cause: 'no_result' };
   }
@@ -122,7 +127,7 @@ function classify({ conclusion, result }) {
   if (unfinished) {
     const rest = details.slice(unfinished[0].length);
     // One table (APPLY_PLAN section 3a): limits (memory, time) and tool/setup/recursion-depth stops are "not a verdict, nothing to change in your policy";
-    // every other stop the verifier cannot complete (the deterministic mirror/price/qubits/peak-extras stops, audit binding, a kernel that did not confirm)
+    // every other stop the verifier cannot complete (the deterministic mirror/price/qubits/peak-extras stops, audit binding, and a kernel that did not confirm as an older verifier worded it: the current one refuses those, D7)
     // is `deterministic`: re-running unchanged gives the same stop and it MAY need a change by the author, so it never says "nothing to change".
     const cause = /^memory limit \(/.test(rest) ? 'memory' : /^time limit reached/.test(rest) ? 'timed_out'
       : DETERMINISTIC_MARK.test(rest) ? 'deterministic'
@@ -159,19 +164,72 @@ async function progressOf(github, context, run) {
     ? 'verifying' : 'queued';
 }
 
-/**
- * True when the run failed because the per-account submission quota step (submission_admission.js `wait`) refused it before any setup.
- * Such a run uploads no result, so without this it reads as "ended without a result" and tells the author nothing needs changing.
- * Decided from this attempt's job steps (API data) only; the refusal text itself is never read here.
- */
-async function quotaStopped(github, context, run) {
-  if (run.status !== 'completed' || run.conclusion !== 'failure') return false;
-  const { data } = await github.rest.actions.listJobsForWorkflowRunAttempt({
-    ...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
-  });
-  return data.jobs.some(j => j.name === 'Verify submission with Lean'
-    && Array.isArray(j.steps) && j.steps.some(s => s.name === QUOTA_STEP && s.conclusion === 'failure'));
+// scripts/ci/submission_admission.js writes "[admission:<code>]" at the start of the quota step's failure message. Only quota_* is a limit on the account;
+// every other code is the admission check failing, and says nothing about the account. Texts of runs from before the codes existed are matched too.
+const ADMISSION_CODES = new Set(['quota_hour', 'quota_day', 'quota_active', 'unavailable', 'cancelled', 'busy', 'stale', 'api_error', 'refused']);
+const LEGACY_ADMISSION_TEXT = [
+  [/Admission decision is unavailable/, 'unavailable'], [/already has \d+ active verification/, 'quota_active'],
+  [/reached \d+ admitted verification attempts per rolling hour/, 'quota_hour'], [/reached \d+ admitted verification attempts per rolling day/, 'quota_day'],
+  [/Admission (?:queue|history) is too busy|pagination limit/, 'busy'], [/Source verification is stale/, 'stale'],
+];
+const ADMISSION_WAIT_MS = [0, 10000, 20000, 30000];
+
+function admissionCodeOf(message) {
+  const coded = /\[admission:([a-z_]+)\]/.exec(message);
+  if (coded) return ADMISSION_CODES.has(coded[1]) ? coded[1] : 'unknown';
+  return (LEGACY_ADMISSION_TEXT.find(([re]) => re.test(message)) || [null, 'unknown'])[1];
 }
+
+/**
+ * Null unless the run failed because the admission step (submission_admission.js `wait`) stopped it before any setup; then why: one of the admission codes
+ * or `unknown` (the step failed and its message could not be read). Such a run uploads no result, so without this it reads as "ended without a result".
+ * Decided from this attempt's job steps and the quota step's own failure annotation (API data); only the code is taken from the text, never the text.
+ * GitHub can report a finished run before its job's steps are final (2026-12-04: runs 47237431200 and 47242084746 read back as an ordinary failure), so an
+ * unsettled job is read again a few times, and what was seen is logged when a failed run turns out not to be an admission stop.
+ */
+async function admissionStop(github, context, core, run, sleep) {
+  if (run.status !== 'completed' || run.conclusion !== 'failure') return null;
+  let job = null, gate = null;
+  for (const delay of ADMISSION_WAIT_MS) {
+    if (delay) await sleep(delay);
+    const { data } = await github.rest.actions.listJobsForWorkflowRunAttempt({
+      ...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
+    });
+    job = data.jobs.find(j => j.name === 'Verify submission with Lean') || null;
+    gate = job && Array.isArray(job.steps) ? job.steps.find(s => s.name === QUOTA_STEP) || null : null;
+    if (!job || (job.status === 'completed' && Array.isArray(job.steps) && !(gate && !gate.conclusion))) break;
+  }
+  if (!gate || gate.conclusion !== 'failure') {
+    // Step names come from the run's own workflow file: shown as plain text only.
+    const plain = text => String(text).replace(/[^A-Za-z0-9 _.\/-]/g, '?').slice(0, 60);
+    core.info?.(`Failed run ${run.id}: not an admission stop. Verify job ${job ? `${plain(job.status)}/${plain(job.conclusion)}` : 'not listed'}; steps not successful: `
+      + `${(job?.steps || []).filter(s => s.conclusion !== 'success' && s.conclusion !== 'skipped').map(s => `${plain(s.name)}=${plain(s.status)}/${plain(s.conclusion)}`).join(', ') || 'none'}.`);
+    return null;
+  }
+  try {
+    const id = Number(String(job.check_run_url || '').split('/').at(-1));
+    if (String(job.check_run_url || '').startsWith(`https://api.github.com/repos/${REPOSITORY}/check-runs/`) && Number.isSafeInteger(id) && id > 0) {
+      const { data } = await github.rest.checks.listAnnotations({ ...context.repo, check_run_id: id, per_page: 20 });
+      for (const a of data) {
+        const code = a.annotation_level === 'failure' ? admissionCodeOf(String(a.message ?? '')) : 'unknown';
+        if (code !== 'unknown') return code;
+      }
+    }
+  } catch (error) {
+    core.info?.(`Could not read the quota step's annotation: ${error.message}`);
+  }
+  return 'unknown';
+}
+
+const ADMISSION_WHY = {
+  unavailable: "GitHub did not deliver the admission decision in time (the event that starts the check arrived very late, or not at all).",
+  cancelled: 'the admission run was cancelled before it decided.',
+  busy: 'the admission queue or history was too busy to check safely.',
+  stale: 'the admission check ran after the verification had already moved on.',
+  api_error: "GitHub's API failed while the admission decision was being read.",
+  refused: 'the admission check stopped without a decision.',
+  unknown: 'the admission check stopped the run before any work, and the reason could not be read.',
+};
 
 /**
  * The comment for a rejected submission or a run that could not complete. Nothing here is taken from the artifact except the
@@ -200,12 +258,29 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
       + `${fenced}\nYou do not need to rewrite your policy solely because of this message. `
       + `A maintainer can retry verification when more capacity is available. ${STALE_RERUN}\n\n[Verification run](${runUrl})\n`;
   }
+  if (cause === 'approval') {
+    return `${marker}\n### Waiting for a maintainer to approve the run\n\n`
+      + `${hello}the automated check for commit \`${sha7(headSha)}\` has not started: GitHub holds the first run of a pull request from a fork until a maintainer approves it. `
+      + 'Nothing was compiled, and **this is not a verdict on your policy.**\n\n'
+      + `Nothing needs to change on your side. A maintainer approves [the run](${runUrl}) and verification starts by itself; this comment then updates. `
+      + `If you hear nothing within a day, open an [issue](https://github.com/${REPOSITORY}/issues).\n`;
+  }
   if (cause === 'quota') {
     return `${marker}\n### Not started: submission limit reached\n\n`
       + `${hello}commit \`${sha7(headSha)}\` was not checked: this GitHub account is at a submission limit (verifications running at once, or admitted attempts per hour or day). `
       + 'Nothing was compiled, and **this is not a verdict on your policy.**\n\n'
       + `The run's error message names the limit and, for an hourly or daily cap, when to retry. If it is the one-at-a-time limit, wait for your earlier verification to finish. `
       + `Then push a new commit to this pull request, close and reopen it, or ask a maintainer to re-run [this run](${runUrl}) (a re-run is refused once \`main\`'s verification rules have changed since it started).\n`;
+  }
+  if (cause === 'admission') {
+    return `${marker}\n### Not started: the admission check did not finish\n\n`
+      + `${hello}commit \`${sha7(headSha)}\` was not checked: ${ADMISSION_WHY[stage] || ADMISSION_WHY.unknown} `
+      + 'Nothing was compiled, and **this is not a verdict on your policy**. '
+      + (stage === 'unknown'
+        ? "Either this account is at a submission limit (the run's error message says so) or the platform's admission check failed.\n\n"
+        : 'This is a fault in the platform\'s admission check, not a sign that your account is at a submission limit, and it should not count against your submission limits.\n\n')
+      + `You do not need to change anything. Push a new commit to this pull request, close and reopen it, or ask a maintainer to re-run [this run](${runUrl}) `
+      + "(a re-run is refused once `main`'s verification rules have changed since it started).\n";
   }
   if (cause === 'refused') {
     const label = cleanName(stage);
@@ -253,7 +328,12 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
 }
 
 /** One comment per head commit and outcome: found by its marker and updated in place, never duplicated; an identical body is left alone. */
-async function upsert({ github, context, prNumber, marker, body, existingOnly = false }) {
+function upsert(args) {
+  // List, then update or create by marker: repeating the whole operation after an unknown outcome (a 5xx on the create) finds the comment it made and updates it.
+  return withRetry(() => upsertOnce(args), { label: 'status comment' });
+}
+
+async function upsertOnce({ github, context, prNumber, marker, body, existingOnly = false }) {
   const comments = await github.paginate(github.rest.issues.listComments, {
     ...context.repo, issue_number: prNumber, per_page: 100,
   });
@@ -273,7 +353,8 @@ const attemptUrl = run => `https://github.com/${REPOSITORY}/actions/runs/${run.i
  * Binds this notification to one verification attempt and one pull request, from the API only. Outputs: `process` (anything to say),
  * `download` (the verifier's result artifact is worth fetching) and `artifact` (its name). Writes notify-source.json for `post`.
  */
-async function inspect({ github, context, core }) {
+async function inspect({ github: client, context, core, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
+  const github = retrying(client, core);
   const event = context.payload.workflow_run;
   if (!event || event.event !== 'pull_request' || event.path !== SOURCE_WORKFLOW
       || !Number.isSafeInteger(event.id) || !Number.isSafeInteger(event.run_attempt) || !SHA.test(event.head_sha || ''))
@@ -314,14 +395,14 @@ async function inspect({ github, context, core }) {
     return;
   }
   const progress = refusal ? null : await progressOf(github, context, run);
-  const quota = refusal || progress ? false : await quotaStopped(github, context, run);
+  const admission = refusal || progress ? null : await admissionStop(github, context, core, run, sleep);
   fs.writeFileSync(SOURCE_FILE, JSON.stringify({
     run: { id: run.id, run_attempt: run.run_attempt, conclusion: run.conclusion }, pr, author: pull.user?.login ?? null, refusal,
     ...(progress ? { progress } : {}),
-    ...(quota ? { quota: true } : {}),
+    ...(admission ? { admission } : {}),
   }));
   core.setOutput('process', 'true');
-  core.setOutput('download', refusal || progress || quota ? 'false' : 'true');
+  core.setOutput('download', refusal || progress || admission ? 'false' : 'true');
   core.setOutput('artifact', `table-generation-submission-${run.id}-${run.run_attempt}`);
 }
 
@@ -340,12 +421,13 @@ function compose({ source, result }) {
   const base = { login: source.author, headSha: source.pr.headSha, runUrl: attemptUrl(source.run) };
   if (source.refusal) return buildComment({ ...base, outcome: 'rejected', stage: 'changed files', reason: source.refusal });
   if (source.progress) return buildComment({ ...base, outcome: source.progress });
-  if (source.quota) return buildComment({ ...base, outcome: 'incomplete', cause: 'quota' });
+  if (source.admission) return buildComment({ ...base, outcome: 'incomplete', cause: source.admission.startsWith('quota_') ? 'quota' : 'admission', stage: source.admission });
   const verdict = classify({ conclusion: source.run.conclusion, result });
   return buildComment({ ...base, ...verdict });
 }
 
-async function post({ github, context, core }) {
+async function post({ github: client, context, core }) {
+  const github = retrying(client, core);
   const source = JSON.parse(fs.readFileSync(SOURCE_FILE, 'utf8'));
   if (!Number.isSafeInteger(source.pr?.number) || !SHA.test(source.pr?.headSha || '')) throw new Error('Invalid notification source');
   // Downloading an artifact can take time. Never report a superseded attempt,
@@ -375,7 +457,7 @@ async function post({ github, context, core }) {
     return;
   }
   const marker = statusMarkerOf(source.pr.headSha);
-  const body = `${marker}\n${compose({ source, result: source.refusal || source.progress || source.quota ? null : readResult(core) })}`;
+  const body = `${marker}\n${compose({ source, result: source.refusal || source.progress || source.admission ? null : readResult(core) })}`;
   const action = await upsert({ github, context, prNumber: source.pr.number, marker, body, existingOnly: pull.state !== 'open' });
   core.info(`Notification ${action} on pull request #${source.pr.number}.`);
 }

@@ -643,7 +643,7 @@ def hosted_failure(verification, result=None):
             # Every other stop the verifier cannot complete is deterministic: the same policy gives the same stop, and it may need a change (see the detail).
             return (f'Verification stopped (deterministic): {check_text(rest, "see run summary")}. Running the same policy again gives the same stop, so do not '
                     f'retry unchanged; it may need a change to your policy (see the detail), and the maintainers can say if it does not. {details_url}')
-        if name in {'forshor', 'check', 'threshold', 'widths', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies'}:
+        if name in {'forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies'}:
             return f'Proof check failed ({name}): {check_text(detail, "see run summary")}. {details_url}'
         if name in {'format', 'lexical', 'policy-source', 'summary'}:
             return f'Submission did not pass the {name} check: {check_text(detail, "see run summary")}. {details_url}'

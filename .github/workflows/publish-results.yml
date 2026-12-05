@@ -133,6 +133,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Test archive and recovery trust boundaries
+        id: tests
         # Guards the credentialed steps below, which only run for a successful verification (`inspect` sets process=false otherwise). Not needed to
         # report a failed one; a manual recovery (workflow_dispatch) always runs it. Keep fetch-depth: 0 above: export_v2/epoch.py reads `git log`.
         if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
@@ -201,6 +202,9 @@ jobs:
         run: python -m unittest discover -s evaluation -p 'test_*.py'
       - name: Estimate and publish with conflict and transport recovery
         if: steps.source.outputs.process == 'true' && steps.completed.outputs.complete != 'true' && steps.publication.outputs.kind != 'policy'
+        # A step limit well inside the job's 40 minutes: the step fails (job.status failure) and the reporting step below still runs and tells the author,
+        # instead of the platform cancelling the whole job.
+        timeout-minutes: 30
         env:
           PUBLISHER_TOKEN: ${{ steps.google.outputs.id_token }}
           GH_TOKEN: ${{ github.token }}
@@ -231,6 +235,7 @@ jobs:
           done
       - name: Revalidate, archive and publish the verified policy
         if: steps.source.outputs.process == 'true' && steps.completed.outputs.complete != 'true' && steps.publication.outputs.kind == 'policy'
+        timeout-minutes: 30 # see the table step above
         env:
           PUBLISHER_TOKEN: ${{ steps.google.outputs.id_token }}
           GH_TOKEN: ${{ github.token }}
@@ -240,10 +245,15 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           PUBLICATION_OUTCOME: ${{ job.status }}
+          TESTS_OUTCOME: ${{ steps.tests.outcome }}
+          INSPECT_OUTCOME: ${{ steps.source.outcome }}
+          ARCHIVE_OUTCOME: ${{ steps.publication.outcome }}
         with:
           script: |
-            await require('./scripts/ci/pr_publication.js').finalize({
+            // `report` is `finalize` once the publisher's check exists, and otherwise (stopped before it) a last-resort notice to the author.
+            await require('./scripts/ci/pr_publication.js').report({
               github, context, core, outcome: process.env.PUBLICATION_OUTCOME,
+              stages: { tests: process.env.TESTS_OUTCOME, inspect: process.env.INSPECT_OUTCOME, archive: process.env.ARCHIVE_OUTCOME },
             });
       - name: Explain recovery after a failure
         if: failure()

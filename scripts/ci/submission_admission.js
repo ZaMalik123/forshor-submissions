@@ -2,6 +2,10 @@
 
 // All records come from this repository's main-only admission workflow. No
 // participant code, artifact, commit timestamp or PR title is quota authority.
+// The verify workflow's `wait` step loads this file from main but its own workflow file (and sparse-checkout list) stays frozen at the PR's base, so a pull request
+// whose workflow predates github_retry.js has only this file on disk. Without the helper the calls simply are not retried, as before; the module must still load.
+let retrying = client => client;
+try { ({ retrying } = require('./github_retry.js')); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
 const REPOSITORY = 'zapatacomputing/forshor-submissions';
 const REPOSITORY_ID = 1432460134;
 const VERIFY = '.github/workflows/table-generation-submission.yml';
@@ -10,6 +14,17 @@ const HOUR = 60 * 60 * 1000;
 // Verification is capped at 90 minutes (timeout-minutes in table-generation-submission.yml); twice that covers every attempt still running.
 const ACTIVE_WINDOW = 3 * HOUR;
 const DAY = 24 * HOUR;
+// The verification job and its quota step (.github/workflows/table-generation-submission.yml). scripts/ci/notify_submitters.js reads the same names.
+const VERIFY_JOB = 'Verify submission with Lean';
+const GATE_STEP = 'Check submission quota before setup';
+// The verification job waits for the admission decision because GitHub starts the admission workflow from a separate, sometimes very late, event
+// (seen 170 s, 215 s, 656 s late, and 11 minutes for another run, on 2026-12-04). 24 polls 5 s apart, then 15 s apart: about 25 minutes, 116 requests.
+const WAIT_POLLS = 116;
+const pollDelay = (i) => (i < 24 ? 5000 : 15000);
+// Every way the admission step can stop a run has one of these codes, written as "[admission:<code>]" at the start of the failure message so a reader
+// (scripts/ci/notify_submitters.js) can tell a real limit (quota_*) from a platform fault without parsing prose.
+const CODES = ['quota_hour', 'quota_day', 'quota_active', 'unavailable', 'cancelled', 'busy', 'stale', 'api_error', 'refused'];
+const coded = (code, message) => Object.assign(new Error(`[admission:${code}] ${message}`), { code });
 const keyOf = (id, attempt) => `${id}:${attempt}`;
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 const time = (s) => { const n = Date.parse(s); if (!Number.isFinite(n)) throw new Error('Missing GitHub server timestamp'); return n; };
@@ -46,11 +61,11 @@ function decision(records, active, limits, now) {
     if (count >= cap) {
       const relevant = recent.filter((r) => window === 'day' || r.at > now - HOUR).sort((a, b) => a.at - b.at);
       const retryAt = new Date(relevant[count - cap].at + (window === 'day' ? DAY : HOUR)).toISOString();
-      return { allowed: false, reason: `This GitHub account has reached ${cap} admitted verification attempts per rolling ${window}. Retry after ${retryAt}. Local checks remain unrestricted.`, retryAt };
+      return { allowed: false, code: `quota_${window}`, reason: `This GitHub account has reached ${cap} admitted verification attempts per rolling ${window}. Retry after ${retryAt}. Local checks remain unrestricted.`, retryAt };
     }
   }
   if (active.length >= limits.active) {
-    return { allowed: false, reason: `This GitHub account already has ${active.length} active verification(s); the limit is ${limits.active}. Wait for it to finish or cancel the older run, then retry.`, active };
+    return { allowed: false, code: 'quota_active', reason: `This GitHub account already has ${active.length} active verification(s); the limit is ${limits.active}. Wait for it to finish or cancel the older run, then retry.`, active };
   }
   return { allowed: true, reason: 'Submission admitted before dependency setup and Lean compilation.' };
 }
@@ -67,11 +82,11 @@ async function history(github, repo, workflowId, account, now) {
   for (let page = 1; page <= 10; page++) {
     const response = await github.rest.actions.listWorkflowRuns({ ...repo, workflow_id: workflowId,
       actor: account.login, event: 'workflow_run', created: `>=${new Date(now - DAY).toISOString()}`, per_page: 100, page });
-    if (response.data.total_count >= 1000) throw new Error('Admission history is too busy to verify safely; retry later');
+    if (response.data.total_count >= 1000) throw coded('busy', 'Admission history is too busy to verify safely; retry later');
     runs.push(...response.data.workflow_runs);
     if (response.data.workflow_runs.length < 100) return runs;
   }
-  throw new Error('Admission history pagination limit reached; refusing expensive work');
+  throw coded('busy', 'Admission history pagination limit reached; refusing expensive work');
 }
 
 async function approvedRecords(github, repo, runs, workflowId, accountId, currentId) {
@@ -87,7 +102,7 @@ async function approvedRecords(github, repo, runs, workflowId, accountId, curren
       // The global workflow lock has passed to us, so this is an older API
       // view. A fresh read resolves it; uncertain state is refused.
       const fresh = (await github.rest.actions.getWorkflowRun({ ...repo, run_id: run.id })).data;
-      if (fresh.status !== 'completed') throw new Error('An earlier admission is not settled; retry later');
+      if (fresh.status !== 'completed') throw coded('busy', 'An earlier admission is not settled; retry later');
       if (fresh.conclusion === 'success') records.push(record);
     }
     if ((run.run_attempt || 1) > 1) {
@@ -101,7 +116,48 @@ async function approvedRecords(github, repo, runs, workflowId, accountId, curren
   return records;
 }
 
-async function admit({ github, context, core, limits, now = Date.now() }) {
+/** A stop that is not already coded (an identity mismatch, a GitHub API error, invalid limits) still carries a code, so a reader never has to guess. */
+async function admit(args) {
+  try {
+    return await decide(args);
+  } catch (error) {
+    if (!/^\[admission:/.test(String(error?.message))) {
+      const code = Number.isInteger(error?.status) ? 'api_error' : 'refused';
+      error.message = `[admission:${code}] ${error?.message}`;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Did an earlier attempt's verification job end without getting past the quota step? Such an attempt never started Lean, so it produced no
+ * verification. False (so the attempt stays counted) when the jobs are unreadable or not settled, or when the workflow has no quota step to judge by.
+ */
+async function neverVerified(github, repo, runId, attempt) {
+  const jobs = (await github.rest.actions.listJobsForWorkflowRunAttempt({ ...repo, run_id: runId, attempt_number: attempt, per_page: 100 })).data.jobs;
+  const job = jobs.find((j) => j.name === VERIFY_JOB);
+  if (!job || job.status !== 'completed' || !Array.isArray(job.steps)) return false;
+  const gate = job.steps.find((s) => s.name === GATE_STEP);
+  return Boolean(gate && gate.status === 'completed' && gate.conclusion && gate.conclusion !== 'success');
+}
+
+/**
+ * Called only when the account would be refused: the keys of admitted attempts that never passed the quota step (a late admission that arrived after
+ * the verification gave up, a cancelled or failed gate). They are given back. Anything unreadable stays charged, so a refund rests on evidence and a
+ * missing answer can only keep a limit, never lift one.
+ */
+async function refund(github, repo, records, now) {
+  const refunded = new Set();
+  for (const r of new Map(records.filter((r) => r.at > now - DAY).map((r) => [r.key, r])).values()) {
+    try {
+      if (await neverVerified(github, repo, r.sourceId, r.attempt)) refunded.add(r.key);
+    } catch { /* unreadable: the attempt stays charged */ }
+  }
+  return refunded;
+}
+
+async function decide({ github: client, context, core, limits, now = Date.now() }) {
+  const github = retrying(client, core);
   const repo = repositoryOf(context);
   if (context.eventName !== 'workflow_run' || context.ref !== 'refs/heads/main') throw new Error('Admission must run trusted main code');
   limits = limitsOf(limits);
@@ -113,7 +169,7 @@ async function admit({ github, context, core, limits, now = Date.now() }) {
   const current = (await github.rest.actions.getWorkflowRun({ ...repo, run_id: context.runId })).data;
   if (source.repository?.id !== REPOSITORY_ID || source.workflow_id !== verifyId || source.path !== VERIFY
       || source.event !== 'pull_request' || source.run_attempt !== event.run_attempt || source.head_sha !== event.head_sha
-      || source.status !== 'in_progress') throw new Error('Source verification is stale, inactive or not the expected PR workflow');
+      || source.status !== 'in_progress') throw coded('stale', 'Source verification is stale, inactive or not the expected PR workflow');
   const account = current.actor;
   if (!positive(account?.id) || ![source.actor?.id, source.triggering_actor?.id].includes(account.id)
       || !recordOf(current, gateId, account.id)) throw new Error('GitHub account or admission workflow identity does not match');
@@ -131,11 +187,20 @@ async function admit({ github, context, core, limits, now = Date.now() }) {
   for (const r of new Map(records.filter((r) => r.at > now - ACTIVE_WINDOW).map((r) => [r.key, r])).values()) {
     if (r.sourceId === source.id) continue;
     const other = (await github.rest.actions.getWorkflowRun({ ...repo, run_id: r.sourceId })).data;
-    if (other.status === 'in_progress' && other.run_attempt === r.attempt) active.push(other.html_url);
+    if (other.status === 'in_progress' && other.run_attempt === r.attempt) active.push({ url: other.html_url, key: r.key });
   }
-  const result = decision(records, active, limits, now);
-  await core.summary.addHeading('Submission admission').addRaw(`${result.reason}\n\nAccount: ${account.login} (${account.id}). Limits: ${limits.active} active, ${limits.perHour}/hour, ${limits.perDay}/day.\n`).write();
-  if (!result.allowed) core.setFailed(result.reason);
+  let result = decision(records, active.map((a) => a.url), limits, now);
+  let refunds = 0;
+  if (!result.allowed) {
+    const refunded = await refund(github, repo, records, now);
+    if (refunded.size) {
+      const second = decision(records.filter((r) => !refunded.has(r.key)), active.filter((a) => !refunded.has(a.key)).map((a) => a.url), limits, now);
+      if (second.allowed) { result = second; refunds = refunded.size; }
+    }
+  }
+  const refundNote = refunds ? `\n\n${refunds} earlier admitted attempt(s) of this account ended before verification started (they never passed the quota step) and were not counted.` : '';
+  await core.summary.addHeading('Submission admission').addRaw(`${result.reason}${refundNote}\n\nAccount: ${account.login} (${account.id}). Limits: ${limits.active} active, ${limits.perHour}/hour, ${limits.perDay}/day.\n`).write();
+  if (!result.allowed) core.setFailed(`[admission:${result.code}] ${result.reason}`);
   else core.notice(result.reason);
   return result;
 }
@@ -151,35 +216,67 @@ async function refusal(github, repo, run) {
     const error = annotations.find((a) => a.annotation_level === 'failure');
     if (error) return error.message.slice(0, 1500);
   }
-  return 'The trusted admission check did not approve this attempt.';
+  return '[admission:refused] The trusted admission check did not approve this attempt.';
 }
 
-async function wait({ github, context, core, attempt, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 120 }) {
+/** Three tries for a read the step cannot proceed without; the polling loop below is its own retry. */
+async function retried(call, sleep, tries = 3) {
+  for (let i = 1; ; i++) {
+    try { return await call(); } catch (error) { if (i >= tries) throw error; await sleep(1000 * 2 ** (i - 1)); }
+  }
+}
+
+async function wait({ github: client, context, core, attempt, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), tries = WAIT_POLLS }) {
+  const github = retrying(client, core);
   const repo = repositoryOf(context);
   if (context.eventName !== 'pull_request' || !positive(context.runId) || !positive(attempt)) throw new Error('Expected the original PR verification attempt');
-  const workflowId = (await github.rest.actions.getWorkflow({ ...repo, workflow_id: 'submission-admission.yml' })).data.id;
-  const source = (await github.rest.actions.getWorkflowRun({ ...repo, run_id: context.runId })).data;
+  let workflowId, source;
+  try {
+    workflowId = (await retried(() => github.rest.actions.getWorkflow({ ...repo, workflow_id: 'submission-admission.yml' }), sleep)).data.id;
+    source = (await retried(() => github.rest.actions.getWorkflowRun({ ...repo, run_id: context.runId }), sleep)).data;
+  } catch (error) {
+    throw coded('api_error', `GitHub's API failed before the admission decision could be read: ${error.message}`);
+  }
   const key = keyOf(context.runId, attempt);
   const since = new Date(time(source.run_started_at) - 60_000).toISOString();
+  let seen = null, waited = 0, failures = 0;
   for (let i = 0; i < tries; i++) {
-    const response = await github.rest.actions.listWorkflowRuns({ ...repo, workflow_id: workflowId, event: 'workflow_run',
-      created: `>=${since}`, per_page: 100 });
-    if (response.data.total_count > 100) throw new Error('Admission queue is too busy to verify safely; retry later');
-    const matches = response.data.workflow_runs.filter((run) => {
-      const record = recordOf(run, workflowId, run.actor?.id);
-      return record?.key === key && [source.actor?.id, source.triggering_actor?.id].includes(run.actor?.id);
-    });
-    const success = matches.find((r) => r.status === 'completed' && r.conclusion === 'success');
-    if (success) {
-      core.notice(`Submission quota approved: ${success.html_url}`);
-      await core.summary.addHeading('Submission quota').addRaw(`Approved before Lean setup. [Admission decision](${success.html_url}).\n`).write();
-      return;
+    let response = null;
+    try {
+      response = await github.rest.actions.listWorkflowRuns({ ...repo, workflow_id: workflowId, event: 'workflow_run',
+        created: `>=${since}`, per_page: 100 });
+      failures = 0;
+    } catch (error) {
+      // A transient API error is one lost poll, not a lost verification; a run of them is an API outage.
+      if (++failures >= 6) throw coded('api_error', `GitHub's API kept failing while waiting for the admission decision: ${error.message}`);
     }
-    const failed = matches.find((r) => r.status === 'completed' && r.conclusion === 'failure');
-    if (failed) throw new Error(`${await refusal(github, repo, failed)} Admission details: ${failed.html_url}`);
-    await sleep(5000);
+    if (response) {
+      if (response.data.total_count > 100) throw coded('busy', 'Admission queue is too busy to verify safely; retry later');
+      const matches = response.data.workflow_runs.filter((run) => {
+        const record = recordOf(run, workflowId, run.actor?.id);
+        return record?.key === key && [source.actor?.id, source.triggering_actor?.id].includes(run.actor?.id);
+      });
+      const success = matches.find((r) => r.status === 'completed' && r.conclusion === 'success');
+      if (success) {
+        core.notice(`Submission quota approved: ${success.html_url}`);
+        await core.summary.addHeading('Submission quota').addRaw(`Approved before Lean setup after ${waited / 1000} s. [Admission decision](${success.html_url}).\n`).write();
+        return;
+      }
+      const failed = matches.find((r) => r.status === 'completed' && r.conclusion === 'failure');
+      if (failed) {
+        const text = await refusal(github, repo, failed).catch(() => '[admission:refused] The admission check refused this attempt; its reason could not be read.');
+        throw new Error(`${/^\[admission:/.test(text) ? '' : '[admission:refused] '}${text} Admission details: ${failed.html_url}`);
+      }
+      // Cancelled, timed out or skipped: no decision will ever come from that run, and nothing re-runs it. Waiting on is pointless.
+      const ended = matches.find((r) => r.status === 'completed');
+      if (ended) throw coded('cancelled', `The admission run ended ${ended.conclusion} without a decision. Admission details: ${ended.html_url}`);
+      seen = matches[0] || seen;
+    }
+    if (i + 1 < tries) { const ms = pollDelay(i); await sleep(ms); waited += ms; }
   }
-  throw new Error('Admission decision is unavailable; stopped before Lean setup. Retry the verification later.');
+  throw coded('unavailable', `Admission decision is unavailable after ${Math.round(waited / 1000)} s; stopped before Lean setup. ${seen
+    ? `The admission run was seen but had not finished (${seen.status}): ${seen.html_url}.`
+    : 'No admission run was created for this attempt (GitHub delivers the event that starts it late or not at all in some incidents).'} Retry the verification later.`);
 }
 
-module.exports = { admit, wait, decision, limitsOf, recordOf, REPOSITORY_ID, VERIFY, ADMISSION };
+module.exports = { admit, wait, decision, limitsOf, recordOf, REPOSITORY_ID, VERIFY, ADMISSION, CODES, GATE_STEP, VERIFY_JOB, WAIT_POLLS };

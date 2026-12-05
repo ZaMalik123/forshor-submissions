@@ -555,7 +555,7 @@ def test_stages_refuse_or_withhold_at_the_stage_that_fails(tmp_path):
     audit = run(tmp_path / "c", audit_ok=False)[0]
     assert (audit["status"], audit["phase"]) == ("unverified", "audit")
     qubits = run(tmp_path / "d", qubits_ok=False)[0]
-    assert (qubits["status"], qubits["phase"]) == ("unverified", "qubits")
+    assert (qubits["status"], qubits["phase"]) == ("refused", "qubits")   # Option R: a kernel that did not confirm the count (no Lean limit) is a verdict
     split = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "e" / "w",
                           lake=FakeLake(tmp_path / "e" / "tree", document()), pricer=fake_pricer,
                           full_extras=lambda raw: {4095: 416, 4096: 417})
@@ -675,6 +675,22 @@ def test_limit_stops_and_verdicts_keep_their_status_and_carry_no_retry_note(tmp_
     assert refused["status"] == "refused" and "check" not in refused and "[deterministic:" not in refused["detail"]
 
 
+def test_a_kernel_that_did_not_confirm_a_proof_is_a_verdict_unless_lean_hit_one_of_its_limits():
+    """D7: `unverified` is a limit (no verdict, "could not complete"); a generated proof the kernel does not accept is a verdict (`refused`, a rejection).
+    Lean's own recursion, heartbeat and stack limits stay `unverified`. Fails if the three `did not confirm` stops go back to `unverified`."""
+    genuine = {"stdout": "", "stderr": "error: tactic 'decide' proved that the proposition is false", "returncode": 1}
+    for text in ("maximum recursion depth has been reached", "(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been reached",
+                 "Stack overflow detected. Aborting."):
+        limited = {"stdout": "", "stderr": f"error: {text}", "returncode": 1}
+        stop = verify._not_confirmed("widths", "the kernel did not confirm the widths the price uses: ", limited)
+        assert (stop.status, stop.stage, stop.check, stop.deterministic) == ("unverified", "widths", None, False), text
+    for stage in ("qubits", "widths", "full-qubits"):
+        stop = verify._not_confirmed(stage, "the kernel did not confirm the claim: ", genuine)
+        assert (stop.status, stop.stage, stop.check) == ("refused", stage, None)
+        assert stop.detail.startswith("the kernel did not confirm the claim: error: tactic 'decide'")
+        assert verify.EXIT[stop.status] == 1
+
+
 def test_a_recursion_error_or_any_exception_is_a_tool_failure_named_verification(tmp_path, monkeypatch):
     doc = document()
 
@@ -691,6 +707,35 @@ def test_a_recursion_error_or_any_exception_is_a_tool_failure_named_verification
     result = run(tmp_path / "b", doc=doc)[0]
     assert (result["status"], result["check"]) == ("tool-failure", "verification")
     assert "OSError: disk full" in result["detail"] and verify.DETERMINISTIC_NOTE not in result["detail"], "a transient fault may be retried"
+
+
+def test_a_deterministic_stops_note_always_fits_the_900_characters_a_check_keeps():
+    """`policy_verifier.tree_stop_check` keeps the first DETAIL_CHARS (900) of a stop's detail, and the notifier and the CLI tell a deterministic stop from a
+    retryable tool failure by the note inside it. Every `Stop(..., deterministic=True)` in verify.py, the RecursionError handler, and the longest stage
+    suffix `finish` can append must therefore end inside the budget; this fails when a future deterministic stop gets a long message (the stops today
+    end at about 580 characters; the longest, the peak-extras stop, with two 5-digit extras). Each formatted value counts as 60 characters."""
+    import ast
+    from scripts import policy_verifier
+    budget = policy_verifier.DETAIL_CHARS
+    tree = ast.parse(Path(verify.__file__).read_text(encoding="utf-8"))
+
+    def size(node) -> int:
+        if isinstance(node, ast.Constant):
+            return len(str(node.value))
+        if isinstance(node, ast.JoinedStr):
+            return sum(size(part) if isinstance(part, ast.Constant) else 60 for part in node.values)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return size(node.left) + size(node.right)
+        raise AssertionError(f"a deterministic stop's detail must be a literal, an f-string or a sum of them (line {node.lineno}); measure it by hand")
+
+    sites = [size(call.args[2]) for call in ast.walk(tree) if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "Stop"
+             and any(k.arg == "deterministic" and getattr(k.value, "value", None) is True for k in call.keywords)]
+    assert len(sites) == 4, "mirror, price, negative extra, peak extras: a new deterministic stop must be listed here with its length"
+    worst = {name: {"peakTotalMiB": 99_999_999} for name in ("kernel", "document", "audit", "qubits", "widths", "full-qubits")}
+    suffix = len(verify.budget_note({name: 2399.99 for name in worst}, worst, 86_400, 86_400))
+    recursion = len("RecursionError: ") + 200                       # CPython's own message is about 50 characters
+    for detail in sites + [recursion]:
+        assert detail + len(verify.DETERMINISTIC_NOTE) + suffix <= budget, (detail, len(verify.DETERMINISTIC_NOTE), suffix, budget)
 
 
 def test_the_command_line_result_carries_the_check(tmp_path, monkeypatch):

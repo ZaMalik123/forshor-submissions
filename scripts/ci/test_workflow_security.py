@@ -42,6 +42,36 @@ class PublishLane(unittest.TestCase):
         self.assertRegex(publish, r"(?m)^    if: \$\{\{ !cancelled\(\) && ")     # a skipped planner must not skip the publish job
 
 
+class PublishSilence(unittest.TestCase):
+    """LOG cluster 8: a publisher run that fails, is cancelled or times out must leave the author a reason (pr_publication.js `report`)."""
+
+    def publish_job(self):
+        return code(WORKFLOWS["publish-results.yml"]).split("\n  publish:\n", 1)[1]
+
+    def test_the_last_step_runs_always_and_calls_report_with_the_outcome_of_the_early_steps(self):
+        publish = self.publish_job()
+        report = [s for s in steps(publish) if "require('./scripts/ci/pr_publication.js')" in s]
+        self.assertEqual(len(report), 1)
+        self.assertIn("if: always()", report[0])
+        self.assertRegex(report[0], r"\.report\(")
+        for name in ("PUBLICATION_OUTCOME: ${{ job.status }}", "TESTS_OUTCOME: ${{ steps.tests.outcome }}",
+                     "INSPECT_OUTCOME: ${{ steps.source.outcome }}", "ARCHIVE_OUTCOME: ${{ steps.publication.outcome }}"):
+            self.assertIn(name, report[0])
+        for step_id in ("tests", "source", "publication"):
+            self.assertRegex(publish, rf"(?m)^\s+id: {step_id}$")
+        # Nothing after the reporting step may be needed to report (the recovery text and diagnostics upload do not post).
+        self.assertNotIn("require('./scripts/ci/pr_publication.js')", publish.split(report[0], 1)[1])
+
+    def test_the_slow_publishing_steps_have_a_step_limit_inside_the_job_limit(self):
+        publish = self.publish_job()
+        job_limit = int(re.search(r"timeout-minutes:\s*(\d+)", publish).group(1))
+        slow = [s for s in steps(publish) if "python evaluation/publish.py\n" in s or "python3 scripts/ci/publish_policy.py\n" in s and "--check" not in s]
+        self.assertEqual(len(slow), 2)
+        for step in slow:
+            limit = int(re.search(r"timeout-minutes:\s*(\d+)", step).group(1))
+            self.assertLessEqual(limit, job_limit - 5, "leave the reporting step room before the platform cancels the job")
+
+
 class PullRequestCode(unittest.TestCase):
     def test_there_is_no_pull_request_target(self):
         for name, text in {**WORKFLOWS, **ACTIONS}.items():

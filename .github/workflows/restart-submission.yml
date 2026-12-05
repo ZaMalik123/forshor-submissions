@@ -48,6 +48,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/restart_submission.js
             scripts/ci/submission_admission.js
+            scripts/ci/github_retry.js
             scripts/ci/verification_identity.py
       - name: Restart the verification
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3

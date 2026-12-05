@@ -7,6 +7,7 @@
 // pushes, and refuses anything that is not the latest failed/cancelled
 // verification of a still-open PR at the same head.
 const { REPOSITORY_ID, VERIFY } = require('./submission_admission.js');
+const { retrying } = require('./github_retry.js');
 const REPOSITORY = 'zapatacomputing/forshor-submissions';
 const RESTARTABLE = new Set(['failure', 'cancelled', 'timed_out']);
 
@@ -28,7 +29,8 @@ async function changedBetween(github, repo, baseSha, mainSha, roots) {
   return [...new Set([...before.keys(), ...after.keys()])].filter(p => before.get(p) !== after.get(p)).sort();
 }
 
-async function restart({ github, context, core, runId, dryRun = false, inputs, allowStale = false }) {
+async function restart({ github: client, context, core, runId, dryRun = false, inputs, allowStale = false }) {
+  const github = retrying(client, core);
   const repo = { owner: context.repo.owner, repo: context.repo.repo };
   if (`${repo.owner}/${repo.repo}` !== REPOSITORY || context.payload.repository?.id !== REPOSITORY_ID) {
     throw new Error('Restart is only valid in the company submission repository');

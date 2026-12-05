@@ -5,7 +5,9 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -785,8 +787,8 @@ class VerificationFeedback(unittest.TestCase):
             ('RecursionError', 'verification', prefix + 'RecursionError: maximum recursion depth exceeded' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
             ('audit binding', 'audit', prefix + 'the kernel did not bind the printed document to the submission', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
             ('mirror (old name)', 'mirror', prefix + 'the Python mirror disagrees with the kernel-checked submission', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
-            ('widths kernel error', 'widths', prefix + 'the kernel did not confirm the widths the price uses: error: type mismatch', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
-            ('qubits kernel error', 'qubits', prefix + 'the kernel did not confirm the qubit count: error: decide failed', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('widths kernel error (verifier before the refusal change)', 'widths', prefix + 'the kernel did not confirm the widths the price uses: error: type mismatch', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('qubits kernel error (verifier before the refusal change)', 'qubits', prefix + 'the kernel did not confirm the qubit count: error: decide failed', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
         )
         for stop, stage, detail, expected, forbidden in table:
             with self.subTest(stop=stop):
@@ -803,6 +805,12 @@ class VerificationFeedback(unittest.TestCase):
         for detail in ('a declared width is below the exact width', 'error: ' + prefix + 'time limit reached'):
             result = {'status': 'failure', 'checks': [{'name': 'widths', 'status': 'failure', 'details': detail}]}
             self.assertIn('Proof check failed (widths)', cli.hosted_failure(self.verification, result))
+        # D7 (option R): a kernel that did not confirm a claim is a verdict. The verifier says so with status `refused`, so the detail has no "could not complete" sentence.
+        for stage in ('widths', 'qubits', 'full-qubits'):
+            result = {'status': 'failure', 'checks': [{'name': stage, 'status': 'failure', 'details': 'the kernel did not confirm the claim: error: decide failed'}]}
+            message = cli.hosted_failure(self.verification, result)
+            self.assertIn(f'Proof check failed ({stage})', message)
+            self.assertNotIn('deterministic', message)
 
     def test_feedback_requires_the_exact_repository_commit_pr_run_and_attempt(self):
         result = {'status': 'failure', 'checks': [{'name': 'memory', 'status': 'failure'}], 'metadata': self.metadata}
@@ -842,6 +850,111 @@ class VerificationFeedback(unittest.TestCase):
             with self.assertRaisesRegex(cli.UserError, 'Stopped: memory limit reached'):
                 cli.inspect_status(self.submission, {})
             read.assert_called_once_with(self.verification, self.submission)
+
+
+@unittest.skipUnless(shutil.which('node'), 'node runs the notifier half of the contract')
+class StopContract(unittest.TestCase):
+    """The stop table (APPLY_PLAN 3a) across the three files that must agree: `scripts/policy_verifier.py` words a stop that is not a verdict, `classify` in
+    scripts/ci/notify_submitters.js and `hosted_failure` in `forshor` (distributed alone, so it cannot import the sentence) read it. Each stop is built by
+    the tree route (`Stop`, `_stop_detail`, `budget_note`), made a check by the verifier's own `tree_stop_check`, then classified by both consumers. A reword
+    in any one file fails here instead of turning limit stops back into rejections."""
+    ROOT = Path(__file__).parents[1]
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path[:0] = [str(cls.ROOT / 'scripts'), str(cls.ROOT / 'evaluation')]
+        import policy_verifier
+        from tree_route import verify
+        cls.pv, cls.verify = policy_verifier, verify
+
+    def got(self, stop):
+        detail = self.verify._stop_detail(stop, {}) + self.verify.budget_note({'kernel': 44.0, 'audit': 2.8}, {}, 2400, 2400.0)
+        return {'status': stop.status, 'stage': stop.stage, **({'check': stop.check} if stop.check else {}), 'detail': detail,
+                'verified': False, 'refused': stop.status == 'refused', 'claim': None}
+
+    def rows(self):
+        """(row, the tree route's result, notifier outcome, notifier cause, wording the CLI must show)."""
+        Stop, v = self.verify.Stop, self.verify
+        rec = 'the kernel did not confirm the widths the price uses: line 22: maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit'
+        old = lambda got: {key: value for key, value in got.items() if key != 'check'}        # a verifier before I-24 named the check after the stage
+        time_stop = v._limit_stop(('timeout', 'time limit'), 'full-qubits', "while proving the full board's qubit count")
+        memory_stop = v._limit_stop(('memory', 'memory limit (16384 MB)'), 'kernel', 'while checking the submission')
+        recursion = {'status': 'tool-failure', 'stage': 'toolchain', 'check': 'verification', 'verified': False, 'refused': False, 'claim': None,
+                     'detail': 'RecursionError: maximum recursion depth exceeded' + v.DETERMINISTIC_NOTE}
+        det = lambda stage, text: self.got(Stop('tool-failure', stage, text, deterministic=True))
+        no_check = lambda stage, text: self.got(Stop('unverified', stage, text))
+        # D7: the current verifier refuses a kernel that did not confirm a claim (unless Lean hit a limit: the maxRecDepth rows above)
+        not_confirmed = lambda stage, sentence: self.got(v._not_confirmed(stage, sentence, {'stdout': '', 'stderr': 'error: decide failed', 'returncode': 1}))
+        limit, mem, tool, deterministic = 'Stopped: time limit reached', 'Stopped: memory limit reached', 'Verification could not complete (not a verdict on your policy)', 'Verification stopped (deterministic)'
+        return [
+            ('time limit', self.got(time_stop), 'incomplete', 'timed_out', limit), ('time limit, old shape', old(self.got(time_stop)), 'incomplete', 'timed_out', limit),
+            ('memory limit', self.got(memory_stop), 'incomplete', 'memory', mem), ('memory limit, old shape', old(self.got(memory_stop)), 'incomplete', 'memory', mem),
+            ('maxRecDepth, widths', self.got(v._not_confirmed('widths', rec[:rec.index('line 22')], {'stdout': '', 'stderr': 'error: ' + rec[rec.index('maximum'):], 'returncode': 1})), 'incomplete', 'tool', tool),
+            ('maxRecDepth, full-qubits', no_check('full-qubits', rec), 'incomplete', 'tool', tool),
+            ('toolchain', {**recursion, 'detail': 'OSError: No space left on device'}, 'incomplete', 'tool', tool),
+            ('toolchain, old shape', old({**recursion, 'detail': 'OSError: No space left on device'}), 'incomplete', 'tool', tool),
+            ('setup', self.got(Stop('tool-failure', 'setup', '--forshor-tree must name a built ForShor checkout with the tree route')), 'incomplete', 'tool', tool),
+            ('mirror disagrees', det('mirror', 'the Python mirror disagrees with the kernel-checked submission'), 'incomplete', 'deterministic', deterministic),
+            ('no price', det('price', 'ForShor printed no Lean-model price at the board width 2048'), 'incomplete', 'deterministic', deterministic),
+            ('negative extra', det('qubits', 'the price claims fewer qubits than the two operands'), 'incomplete', 'deterministic', deterministic),
+            ('peak extras differ', det('full-qubits', "the full board's peak extra differs between the exponent widths ({4095: 416, 4096: 417}); ForShor's claim states one number for both"),
+             'incomplete', 'deterministic', deterministic),
+            ('RecursionError', recursion, 'incomplete', 'deterministic', deterministic),
+            ('audit binding', no_check('audit', 'the kernel did not bind the printed document to the submission'), 'incomplete', 'deterministic', deterministic),
+            ('kernel did not confirm the widths', not_confirmed('widths', 'the kernel did not confirm the widths the price uses: '), 'rejected', None, None),
+            ('kernel did not confirm the qubits', not_confirmed('qubits', 'the kernel did not confirm the claimed qubit count: '), 'rejected', None, None),
+            ('kernel did not confirm full-qubits', not_confirmed('full-qubits', "the kernel did not confirm the full board's qubit count: "), 'rejected', None, None),
+            ('axiom obligation missing', no_check('axioms', 'ForShor.X: no axiom report'), 'incomplete', 'deterministic', deterministic),
+            ('refused: kernel error', self.got(Stop('refused', 'kernel', 'error: type mismatch')), 'rejected', None, None),
+            ('refused: points', self.got(Stop('refused', 'points', 'a tree palette is outside the board envelope')), 'rejected', None, None),
+        ]
+
+    def outcomes(self, rows):
+        """What the notifier (run by node, on the result file's JSON) and the CLI make of each row, as (row, outcome, cause, CLI message)."""
+        results = [{'status': 'failure', 'checks': [self.pv.tree_stop_check(got)]} for _, got, *_ in rows]
+        script = "const n = require('./scripts/ci/notify_submitters.js'); const rows = JSON.parse(require('fs').readFileSync(0, 'utf8'));" \
+                 "console.log(JSON.stringify(rows.map(r => n.classify({ conclusion: 'failure', result: r }))));"
+        done = subprocess.run(['node', '-e', script], input=json.dumps(results), cwd=self.ROOT, text=True, capture_output=True, check=True)
+        verification = {'conclusion': 'failure', 'html_url': 'https://github.com/example/actions/runs/1'}
+        return [(row[0], c['outcome'], c.get('cause'), cli.hosted_failure(verification, r)) for row, c, r in zip(rows, json.loads(done.stdout), results)]
+
+    def test_every_stop_of_the_table_is_read_the_same_way_by_the_notifier_and_the_cli(self):
+        rows = self.rows()
+        for (label, _, outcome, cause, wording), (_, got_outcome, got_cause, message) in zip(rows, self.outcomes(rows)):
+            with self.subTest(label):
+                self.assertEqual((got_outcome, got_cause), (outcome, cause))
+                if wording:
+                    self.assertIn(wording, message)
+                    self.assertNotIn('Proof check failed', message)
+                else:                                             # a refusal is a verdict: neither consumer calls it a stop
+                    for text in ('Stopped:', 'could not complete', 'Verification stopped'):
+                        self.assertNotIn(text, message)
+
+    def test_the_band_routes_tool_failure_sentence_is_read_too(self):
+        checks = [self.pv.check('verification', False, self.pv.TOOL_FAILED + 'could not start intake: x')]
+        script = "const n = require('./scripts/ci/notify_submitters.js'); const c = JSON.parse(require('fs').readFileSync(0, 'utf8'));" \
+                 "console.log(JSON.stringify(n.classify({ conclusion: 'failure', result: { status: 'failure', checks: c } })));"
+        done = subprocess.run(['node', '-e', script], input=json.dumps(checks), cwd=self.ROOT, text=True, capture_output=True, check=True)
+        got = json.loads(done.stdout)
+        self.assertEqual((got['outcome'], got['cause']), ('incomplete', 'tool'))
+        message = cli.hosted_failure({'conclusion': 'failure', 'html_url': 'https://github.com/example/actions/runs/1'}, {'status': 'failure', 'checks': checks})
+        self.assertIn('Verification could not complete (not a verdict on your policy)', message)
+
+    def test_the_two_sentences_are_a_wire_format_not_prose(self):
+        """A `forshor` copied onto someone's PATH (docs/CLI.md) keeps the sentences it shipped with and cannot be updated with the repository. Rewording them in
+        the three files together still passes the contract above but makes every older copy read a limit stop as a rejection. To change one, make the
+        consumers accept the old and the new text first, then edit this pin."""
+        self.assertEqual(self.pv.NOT_A_VERDICT, 'the verification could not complete (not a verdict on the policy): ')
+        self.assertEqual(self.pv.TOOL_FAILED, 'the verification could not complete (a tool failed, not a verdict on the policy): ')
+
+    def test_rewording_the_sentence_in_the_verifier_alone_is_caught(self):
+        """Control: the contract is not vacuous. With the verifier's sentence changed, stops whose check is not named after the limit (every stop on an
+        old-shape result, and the kernel stops) are read as rejections by the notifier."""
+        rows = self.rows()
+        with patch.object(self.pv, 'NOT_A_VERDICT', 'the verification stopped early (not a verdict): '):
+            changed = {label: (outcome, cause) for label, outcome, cause, _ in self.outcomes(rows)}
+        for label in ('time limit, old shape', 'maxRecDepth, widths', 'kernel did not confirm the widths', 'audit binding'):
+            self.assertEqual(changed[label], ('rejected', None), label)
 
 
 class ToolchainSetup(unittest.TestCase):

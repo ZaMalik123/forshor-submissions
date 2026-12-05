@@ -79,6 +79,15 @@ DELTAS = (0.01, 3e-4, 1e-4, 1e-6)
 DETERMINISTIC_NOTE = " [deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers]"
 
 
+def budget_note(stages: Dict[str, float], peaks: Dict[str, Dict[str, Any]], elapsed: int, timeout: float) -> str:
+    """What every non-success detail ends with: where the Lean seconds (and peak memory) went. Module level so that a test can measure the longest one."""
+    spent = ", ".join(f"{name} {seconds:g}" for name, seconds in stages.items())
+    used = ", ".join(f"{name} {p['peakTotalMiB']}" for name, p in peaks.items() if "peakTotalMiB" in p)
+    return (f" (Lean seconds by stage: {spent}; "
+            + (f"peak memory MiB by stage (resident + swapped): {used}; " if used else "")
+            + f"{elapsed} s elapsed of the {timeout:g} s budget)")
+
+
 class Stop(Exception):
     """`check` names the check a consumer reports (`policy_verifier._run_tree` falls back to the stage when it is None); a `tool-failure`
     is the `verification` check, as in the band route, so that no consumer posts it as a rejection of the policy. `deterministic`
@@ -189,6 +198,17 @@ def _first_error(record: Dict[str, Any]) -> str:
         return (where + str(errors[0].get("data", "")))[:1500]
     lines = [line for line in (record["stdout"] + "\n" + record["stderr"]).splitlines() if "error" in line.lower()]
     return ("\n".join(lines[:6]) or (record["stderr"] or record["stdout"])[-1500:])[:1500]
+
+
+#: What Lean prints when it stops on one of its own limits instead of finding the claim false.
+_LEAN_LIMIT = re.compile(r"maximum recursion depth has been reached|maximum number of heartbeats|stack overflow", re.I)
+
+
+def _not_confirmed(stage: str, sentence: str, record: Dict[str, Any]) -> "Stop":
+    """A generated proof module the kernel did not accept. Unless Lean stopped on one of its limits (`unverified`: could not complete, no verdict),
+    the claim the price states is not provable for this submission: a verdict (`refused`), reported as a rejection."""
+    error = _first_error(record)
+    return Stop("unverified" if _LEAN_LIMIT.search(error) else "refused", stage, sentence + error)
 
 
 _AXIOMS = re.compile(r"'([^']+)' depends on axioms: \[([^\]]*)\]")
@@ -390,11 +410,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         if status != "success" and stages:
             # Every Lean stage draws on ONE budget (`timeout`, POLICY_STAGE_TIMEOUT in CI), so a submitter whose run stopped on a
             # limit needs to see where the seconds went.
-            spent = ", ".join(f"{name} {seconds:g}" for name, seconds in stages.items())
-            used = ", ".join(f"{name} {p['peakTotalMiB']}" for name, p in peaks.items() if "peakTotalMiB" in p)
-            detail = (f"{detail} (Lean seconds by stage: {spent}; "
-                      + (f"peak memory MiB by stage (resident + swapped): {used}; " if used else "")
-                      + f"{round(time.monotonic() - started)} s elapsed of the {timeout:g} s budget)")
+            detail = detail + budget_note(stages, peaks, round(time.monotonic() - started), timeout)
         out = {**record, "status": status, "phase": stage, "detail": detail, **extra,
                "stages": stages, "telemetry": {"capMiB": getattr(lake, "cap_mb", None), "leanMemoryMiB": MEMORY_MB, "stages": peaks},   # capMiB null: no guard cap
                "seconds": round(time.monotonic() - started, 1)}
@@ -527,7 +543,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
             if (limit := _limit(proved)):
                 raise _limit_stop(limit, "qubits", "while proving the qubit count")
             if proved["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(proved["stdout"])):
-                raise Stop("unverified", "qubits", "the kernel did not confirm the claimed qubit count: " + _first_error(proved))
+                raise _not_confirmed("qubits", "the kernel did not confirm the claimed qubit count: ", proved)
             axioms.update(axiom_report(proved))
             required += list(lean_modules.QUBIT_OBLIGATIONS)
             qubit_proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyQubits",
@@ -542,7 +558,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         if (limit := _limit(widths)):
             raise _limit_stop(limit, "widths", "while checking the tree's widths")
         if widths["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(widths["stdout"])):
-            raise Stop("unverified", "widths", "the kernel did not confirm the widths the price uses: " + _first_error(widths))
+            raise _not_confirmed("widths", "the kernel did not confirm the widths the price uses: ", widths)
         axioms.update(axiom_report(widths))
         required += list(lean_modules.WIDTH_OBLIGATIONS)
         widths_proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyWidths",
@@ -564,8 +580,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         if (limit := _limit(full)):
             raise _limit_stop(limit, "full-qubits", "while proving the full board's qubit count")
         if full["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(full["stdout"])):
-            raise Stop("unverified", "full-qubits",
-                       "the kernel did not confirm the full board's qubit count: " + _first_error(full))
+            raise _not_confirmed("full-qubits", "the kernel did not confirm the full board's qubit count: ", full)
         axioms.update(axiom_report(full))
         required += list(lean_modules.FULL_QUBIT_OBLIGATIONS)
         record["fullQubitsProof"] = {"module": "ForShor.ShorVerification.Submission.TreePolicyFullQubits",

@@ -53,6 +53,8 @@ class BudgetStepTests(unittest.TestCase):
         self.assertEqual(execute(100), {"stage": "2400", "mirror": "600"})
         # Today's cold-free case: 600 s admission + 260 s setup is still far inside the cap.
         self.assertEqual(execute(900), {"stage": "2400", "mirror": "600"})
+        # The admission wait is now up to 1500 s (scripts/ci/submission_admission.js WAIT_POLLS); with setup it still leaves the whole stage budget.
+        self.assertEqual(execute(1500 + 260), {"stage": "2400", "mirror": "600"})
 
     def test_budget_is_what_is_left_of_the_90_minute_cap_minus_the_reserve(self):
         self.assertEqual(execute(2580), {"stage": "2400", "mirror": "600"})   # exactly the boundary: 5400 - 2580 - 420

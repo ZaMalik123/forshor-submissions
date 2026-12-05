@@ -56,7 +56,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from memcap import limit_rejection  # noqa: E402
+from memcap import LeanSlot, LeanSlotBusy, charge_wait, limit_rejection  # noqa: E402
 from policy_json_to_lean import PolicyError, negation_of  # noqa: E402
 from ptp_policy_json_to_lean import render  # noqa: E402
 import ptp_exact_width  # noqa: E402
@@ -165,18 +165,25 @@ class Reject(Exception):
         self.stage, self.reason, self.detail = stage, reason, detail
 
 
-def wait_lean_slot():
-    while True:
-        out = subprocess.run(["pgrep", "-x", "lean"], capture_output=True, text=True).stdout
-        if len(out.split()) < 2:
-            return
-        time.sleep(5)
+SLOT = LeanSlot(poll=5.0)
+
+
+def wait_lean_slot(stage_timeout=None):
+    """Machine rule: do not start a Lean process while two or more are already running. The wait is bounded (memcap.LeanSlot:
+    `FORSHOR_LEAN_SLOT_WAIT` seconds in total over the run, 300 by default, none on a GitHub-hosted runner) and never longer than
+    the stage's own limit; it returns the seconds waited, and a slot that stays taken is a `timeout` stop (the intake reports
+    that stage as Incomplete, not as a refusal) whose reason says another Lean process held the slot."""
+    try:
+        return SLOT.wait(stage_timeout)
+    except LeanSlotBusy as busy:
+        raise Reject("timeout", str(busy)) from None
 
 
 def run(cmd, timeout):
-    wait_lean_slot()
+    waited = wait_lean_slot(timeout)
     t0 = time.monotonic()
-    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+    # the wait counts against the stage: its limit (and a memcap-wrapped command's own limit) shrinks by what was waited
+    p = subprocess.run(charge_wait(cmd, waited), cwd=ROOT, capture_output=True, text=True, timeout=max(timeout - waited, 1))
     return p, round(time.monotonic() - t0, 2)
 
 
@@ -233,6 +240,7 @@ def main(argv=None):
     ap.add_argument("--widths", default="scan", choices=["scan", "exact"],
                     help="exact: the PTP board's exact widths (ptpTightWidth); scan: the PTP scan (childWidth)")
     a = ap.parse_args(argv)
+    SLOT.reset()
     raw = Path(a.policy_json).read_bytes()
     rec = {"tool": "check_ptp_policy", "policy": str(a.policy_json), "started": datetime.now(timezone.utc).isoformat(),
            "policy_sha256": hashlib.sha256(raw).hexdigest(), "target_width": a.target_width, "widths": a.widths,
