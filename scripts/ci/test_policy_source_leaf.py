@@ -233,6 +233,60 @@ class LeafBesideDesigns(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "R:semiclassical.*the leaf alone is accepted on the coherent readout"):
             ps.validate(source(self.design("{ step2 := some .fallback }"), leaf(f".cma {CEILING}"), head=self.FULL))
 
+PLAIN = HEAD.replace("import ForShor.ShorVerification.Framework.PhaseLeaf\n", "")    # B2 takes no leaf import
+
+
+class FullBoardPrimitiveScopes(unittest.TestCase):
+    """`declared_full_board_primitive` tracks `namespace`/`section` openers and pops on `end`, so an `end` that closes a
+    nested `section` does not close the submission's namespace (it did: a false refusal of valid Lean)."""
+
+    @staticmethod
+    def raw(*body, board="PolicySubmission", close=None):
+        close = f"end {board}\n" if close is None else close
+        return f"{PLAIN}namespace {board}\n" + "".join(f"{line}\n" for line in body) + close
+
+    def recognised(self, text):
+        # Fails if the recogniser does not answer, or the intake gate refuses valid Lean.
+        self.assertEqual(ps.declared_full_board_primitive(text), "catalyticB2", text)
+        ps.validate(text)
+
+    def test_an_empty_section_before_the_declaration_is_recognised(self):
+        # Fails if `end` pops the innermost `namespace` only (the old tracker popped PolicySubmission on the section's
+        # `end`, so the declaration was read outside any namespace and the verifier added no `--qualify-readout`).
+        self.recognised(self.raw("section", "end", B2))
+        self.recognised(self.raw("section", "end", B2, close="end PolicySubmission\n"))
+
+    def test_a_named_section_and_nested_sections_are_recognised(self):
+        # Fails if a named `section Foo` is not pushed, or if `end` does not pop the innermost scope each time.
+        self.recognised(self.raw("section Helpers", "end Helpers", B2))
+        self.recognised(self.raw("section A", "section B", "end B", "end A", B2))
+        self.recognised(self.raw("section A", "section", "end", "end A", "section", "end", B2))
+
+    def test_the_declaration_inside_an_open_section_still_counts_as_in_the_namespace(self):
+        # Fails if a section is read as a different namespace (sections do not change the namespace in Lean).
+        self.recognised(self.raw("section", B2, "end"))
+
+    def test_an_end_with_the_namespace_name_still_closes_the_namespace(self):
+        # Fails if `end PolicySubmission` stops popping: the declaration after it is outside the namespace, so no
+        # recognition (the intake's standing primitive refusal decides), and a section does not save it.
+        for body in (("end PolicySubmission", B2), ("section", "end", "end PolicySubmission", B2),
+                     ("end", B2)):
+            text = f"{PLAIN}namespace PolicySubmission\n" + "".join(f"{l}\n" for l in body)
+            self.assertIsNone(ps.declared_full_board_primitive(text), body)
+
+    def test_a_section_opened_outside_the_namespace_does_not_widen_what_is_recognised(self):
+        # Fails if an extra `end` is absorbed by a section that was never opened (an unbalanced `end` before the
+        # declaration must still leave it outside the namespace), or a reopened namespace is read as the submission's.
+        self.assertIsNone(ps.declared_full_board_primitive(self.raw("end", "end", B2)))
+        self.assertIsNone(ps.declared_full_board_primitive(
+            self.raw("namespace PolicySubmission", B2, close="end PolicySubmission\nend PolicySubmission\n")))
+        self.assertIsNone(ps.declared_full_board_primitive(self.raw("namespace Other", "end Other", "end", B2)))
+
+    def test_a_tree_namespace_with_a_section_is_recognised(self):
+        # Fails if the section handling is applied to the PolicySubmission namespace only.
+        text = self.raw("section", "end", B2, board="TreePolicySubmission")
+        self.assertEqual(ps.declared_full_board_primitive(text), "catalyticB2")
+
 
 if __name__ == "__main__":
     unittest.main()

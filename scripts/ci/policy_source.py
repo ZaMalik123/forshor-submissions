@@ -538,8 +538,11 @@ def declared_full_board_primitive(source):
     for earlier in lines[:found[0]]:
         if (m := re.fullmatch(r'namespace[ \t]+(\S+)[ \t]*', earlier)):
             namespace.append(m.group(1))
+        elif re.fullmatch(r'section(?:[ \t]+\S+)?[ \t]*', earlier):
+            namespace.append('')                       # `end` closes the innermost scope, a section included
         elif re.fullmatch(r'end(?:[ \t]+\S+)?[ \t]*', earlier) and namespace:
             namespace.pop()
+    namespace = [name for name in namespace if name]   # a section does not change the namespace
     continued = found[0] + 1 < len(lines) and lines[found[0] + 1][:1].isspace() and lines[found[0] + 1].strip()
     if namespace not in (['PolicySubmission'], ['TreePolicySubmission']) or continued:
         return None
