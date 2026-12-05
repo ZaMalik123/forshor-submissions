@@ -22,9 +22,11 @@ def summary(tree, ks) -> dict:
     by_depth = []
     totals = {"nodes": 0, "mixed_arity_nodes": 0, "mixed_kind_nodes": 0}
 
-    def visit(node, depth):                 # every occurrence counts, shared subtrees included
+    todo = [(tree, 0)]                      # an explicit stack, not recursion: a tree nested a thousand levels deep must not overflow Python's
+    while todo:                             # (every occurrence counts, shared subtrees included)
+        node, depth = todo.pop()
         if isinstance(node, str):
-            return
+            continue
         _, band, children = node
         while len(by_depth) <= depth:
             by_depth.append(set())
@@ -33,10 +35,7 @@ def summary(tree, ks) -> dict:
         kinds = [_kind(child, ks) for child in children]
         totals["mixed_arity_nodes"] += len({k for k in kinds if isinstance(k, int)}) > 1
         totals["mixed_kind_nodes"] += len(set(kinds)) > 1
-        for child in children:
-            visit(child, depth + 1)
-
-    visit(tree, 0)
+        todo.extend((child, depth + 1) for child in children)
     return {**totals, "k_by_depth": [sorted(level, reverse=True) for level in by_depth]}
 
 

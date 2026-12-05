@@ -41,7 +41,7 @@ async function fixture(fn) {
   const begin = () => lifecycle.begin({ github, context, ...source });
   const finish = (outcome = 'success') => lifecycle.finalize({ github, context, core, outcome,
     waitForRetry: async milliseconds => { delays.push(milliseconds); } });
-  try { await fn({ github, context, source, checks, comments, calls, errors, delays, write, begin, finish,
+  try { await fn({ github, context, core, source, checks, comments, calls, errors, delays, write, begin, finish,
     get pr() { return pr; }, set pr(value) { pr = value; } }); }
   finally { process.chdir(root); fs.rmSync(directory, { recursive: true, force: true }); }
 }
@@ -134,12 +134,12 @@ for (const outcome of ['failure', 'cancelled']) test(`${outcome} cannot close or
   await f.begin(); await f.finish(outcome);
   assert.equal(f.checks[0].conclusion, outcome);
   assert.equal(f.pr.state, 'open');
-  // A publisher failure after Lean passed tells the author it is not their policy's fault (and never claims acceptance); a cancellation is silent.
-  if (outcome === 'failure') {
-    assert.equal(f.comments.length, 1);
-    assert.match(f.comments[0].body, /### Verification could not complete/); assert.match(f.comments[0].body, /@contributor, /);
-    assert.match(f.comments[0].body, /not a verdict on your policy/); assert.doesNotMatch(f.comments[0].body, /accepted|Submission accepted and published/);
-  } else assert.equal(f.comments.length, 0);
+  // A publisher failure or cancellation after Lean passed tells the author it is not their policy's fault (and never claims acceptance).
+  // DELIBERATE CHANGE (LOG cluster 8, D-16/A-40): a cancellation used to be silent, which left the author following a check that ended with no explanation.
+  assert.equal(f.comments.length, 1);
+  assert.match(f.comments[0].body, /### Verification could not complete/); assert.match(f.comments[0].body, /@contributor, /);
+  assert.match(f.comments[0].body, /not a verdict on your policy/); assert.doesNotMatch(f.comments[0].body, /accepted|Submission accepted and published/);
+  if (outcome === 'cancelled') assert.match(f.comments[0].body, /cancelled or reached its time limit/);
 }));
 
 test('a publisher failure notice is posted once, in place on a retry, and a failure to post never changes the check', () => fixture(async f => {
@@ -390,4 +390,73 @@ for (const forged of [false, true]) test(`v2 policy receipt ${forged ? 'rejects 
     assert.match(f.comments[0].body, /```bibtex\n@misc\{forshor_[a-f0-9]{12},/);
     assert.match(f.comments[0].body, /contributor_sub1/);
   }
+}));
+
+// ---- Silence: runs where nobody is told (LOG cluster 8) ----
+// The publisher job stopped before `begin` made its check: no state file, so `finalize` alone says nothing. `report` is what the workflow now calls.
+const early = fn => fixture(async f => {
+  fs.rmSync('publication-check.json', { force: true });
+  const event = { id: 123, run_attempt: 1, event: 'pull_request', conclusion: 'success', head_sha: HEAD, head_branch: 'sub', head_repository: { owner: { login: 'contributor' } } };
+  f.context.eventName = 'workflow_run'; f.context.payload = { workflow_run: event }; f.event = event;
+  f.github.rest.repos = { listPullRequestsAssociatedWithCommit: async () => [{ number: 12, base: { ref: 'main' }, head: { sha: HEAD } }] };
+  f.github.rest.pulls.listFiles = async () => [{ filename: 'TableGeneration/Submission/Policy.lean' }];
+  f.warnings = []; f.notices = [];
+  f.core.warning = m => f.warnings.push(m); f.core.notice = m => f.notices.push(m);
+  f.report = (outcome, stages) => lifecycle.report({ github: f.github, context: f.context, core: f.core, outcome, stages,
+    waitForRetry: async () => {} });
+  return fn(f);
+});
+
+for (const [outcome, stage, where, text] of [['failure', { tests: 'failure' }, /the publisher's own tests/, /failed/], ['failure', { tests: 'success', inspect: 'failure' }, /inspecting the verified run/, /failed/],
+  ['cancelled', { tests: 'success', inspect: 'success', archive: 'cancelled' }, /preparing the verified publication/, /cancelled or reached its time limit/], ['failure', undefined, /before it finished/, /failed/]])
+  test(`a publisher that stopped before its check existed (${outcome}) still tells the author, once, and creates no check`, () => early(async f => {
+    await f.report(outcome, stage); await f.report(outcome, stage);
+    assert.equal(f.comments.length, 1);
+    assert.match(f.comments[0].body, /### Verification could not complete/); assert.match(f.comments[0].body, /@contributor, /);
+    assert.match(f.comments[0].body, where); assert.match(f.comments[0].body, text);
+    assert.match(f.comments[0].body, /nothing was published/); assert.match(f.comments[0].body, /not a verdict on your policy/);
+    assert.doesNotMatch(f.comments[0].body, /accepted/i);
+    assert.equal(f.checks.length, 0); assert.equal(f.calls.filter(c => c[0] === 'update-pr').length, 0);
+    assert.equal(f.pr.state, 'open');
+  }));
+
+test('before `begin`, nothing is said when the publisher succeeded, for a failed verification, a manual recovery, a moved or closed PR, or no single PR', () => early(async f => {
+  await f.report('success'); await f.report('skipped');
+  f.event.conclusion = 'failure'; await f.report('failure');
+  f.event.conclusion = 'success'; f.context.eventName = 'workflow_dispatch'; await f.report('failure');
+  f.context.eventName = 'workflow_run';
+  f.pr.head.sha = OTHER; await f.report('failure');
+  f.pr.head.sha = HEAD; f.pr.state = 'closed'; await f.report('failure');
+  f.pr.state = 'open'; f.github.rest.repos.listPullRequestsAssociatedWithCommit = async () => []; await f.report('failure');
+  assert.equal(f.comments.length, 0);
+}));
+
+test('before `begin`, an API failure while telling the author is a warning, never a throw that hides the original failure', () => early(async f => {
+  f.github.rest.pulls.get = async () => { throw Object.assign(new Error('GitHub is down'), { status: 503 }); };
+  assert.equal(await f.report('failure', { tests: 'failure' }), false);
+  assert.match(f.warnings.join('\n'), /GitHub is down/);
+}));
+
+test('the pull request author and the run link come from the API and the event, not from any file', () => early(async f => {
+  fs.writeFileSync('publication-source.json', JSON.stringify({ pr: { number: 99, headSha: OTHER } }));
+  await f.report('failure', { inspect: 'failure' });
+  assert.equal(f.comments.length, 1);
+  assert.match(f.comments[0].body, new RegExp(`forshor-notify:${HEAD}:incomplete`));
+  assert.match(f.comments[0].body, /actions\/runs\/456\/attempts\/1/);
+}));
+
+test('report is finalize once the check exists', () => fixture(async f => {
+  await f.begin();
+  await lifecycle.report({ github: f.github, context: f.context, core: f.core, outcome: 'success', stages: {}, waitForRetry: async () => {} });
+  assert.equal(f.checks[0].conclusion, 'success');
+}));
+
+test('a second API error while recovering from a reporting failure does not leave the check behind an uncaught throw', () => fixture(async f => {
+  await f.begin();
+  const warnings = []; f.core.warning = m => warnings.push(m);
+  f.github.rest.issues.createComment = async () => { throw new Error('Transient GitHub API failure'); };
+  f.github.rest.checks.update = async args => { if (args.conclusion) throw new Error('GitHub is still down'); return { data: f.checks[0] }; };
+  await f.finish();
+  assert.deepEqual(f.errors, ['Transient GitHub API failure']);
+  assert.match(warnings.join('\n'), /Could not finish the check: GitHub is still down/);
 }));

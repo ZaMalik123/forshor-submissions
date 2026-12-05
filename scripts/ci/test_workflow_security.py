@@ -20,6 +20,58 @@ def steps(text):
     return [p for p in parts[1:]]
 
 
+class PublishLane(unittest.TestCase):
+    def test_the_publish_battery_and_phase_plan_skip_an_unsuccessful_verification(self):
+        # I-20: failed or cancelled verifications (17% of runs) end in `inspect` with process=false; they need neither the 55-71 s test battery nor a planner runner.
+        text = code(WORKFLOWS["publish-results.yml"])
+        battery = [s for s in steps(text) if "Test archive and recovery trust boundaries" in s]
+        self.assertEqual(len(battery), 1)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'", battery[0])
+        for command in ("node scripts/test_report_trust.js", "node --test scripts/test_notify_submitters.js", "unittest discover -s scripts/ci"):
+            self.assertIn(command, battery[0])
+        plan = text.split("phase-plan:\n", 1)[1].split("\n    runs-on", 1)[0]
+        self.assertIn("if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')", plan)
+
+    def test_the_publisher_still_checks_out_full_history_and_keeps_the_tests_before_any_credentialed_step(self):
+        text = code(WORKFLOWS["publish-results.yml"])
+        publish = text.split("\n  publish:\n", 1)[1]
+        first = steps(publish)[0]
+        self.assertRegex(first, r"fetch-depth:\s*0")       # export_v2/epoch.py runs `git log -1 -- evaluation/engine` at publication
+        self.assertLess(publish.index("Test archive and recovery trust boundaries"), publish.index("Obtain short-lived publisher identity"))
+        self.assertLess(publish.index("Test archive and recovery trust boundaries"), publish.index("Inspect the exact source attempt"))
+        self.assertRegex(publish, r"(?m)^    if: \$\{\{ !cancelled\(\) && ")     # a skipped planner must not skip the publish job
+
+
+class PublishSilence(unittest.TestCase):
+    """LOG cluster 8: a publisher run that fails, is cancelled or times out must leave the author a reason (pr_publication.js `report`)."""
+
+    def publish_job(self):
+        return code(WORKFLOWS["publish-results.yml"]).split("\n  publish:\n", 1)[1]
+
+    def test_the_last_step_runs_always_and_calls_report_with_the_outcome_of_the_early_steps(self):
+        publish = self.publish_job()
+        report = [s for s in steps(publish) if "require('./scripts/ci/pr_publication.js')" in s]
+        self.assertEqual(len(report), 1)
+        self.assertIn("if: always()", report[0])
+        self.assertRegex(report[0], r"\.report\(")
+        for name in ("PUBLICATION_OUTCOME: ${{ job.status }}", "TESTS_OUTCOME: ${{ steps.tests.outcome }}",
+                     "INSPECT_OUTCOME: ${{ steps.source.outcome }}", "ARCHIVE_OUTCOME: ${{ steps.publication.outcome }}"):
+            self.assertIn(name, report[0])
+        for step_id in ("tests", "source", "publication"):
+            self.assertRegex(publish, rf"(?m)^\s+id: {step_id}$")
+        # Nothing after the reporting step may be needed to report (the recovery text and diagnostics upload do not post).
+        self.assertNotIn("require('./scripts/ci/pr_publication.js')", publish.split(report[0], 1)[1])
+
+    def test_the_slow_publishing_steps_have_a_step_limit_inside_the_job_limit(self):
+        publish = self.publish_job()
+        job_limit = int(re.search(r"timeout-minutes:\s*(\d+)", publish).group(1))
+        slow = [s for s in steps(publish) if "python evaluation/publish.py\n" in s or "python3 scripts/ci/publish_policy.py\n" in s and "--check" not in s]
+        self.assertEqual(len(slow), 2)
+        for step in slow:
+            limit = int(re.search(r"timeout-minutes:\s*(\d+)", step).group(1))
+            self.assertLessEqual(limit, job_limit - 5, "leave the reporting step room before the platform cancels the job")
+
+
 class PullRequestCode(unittest.TestCase):
     def test_there_is_no_pull_request_target(self):
         for name, text in {**WORKFLOWS, **ACTIONS}.items():
@@ -46,6 +98,14 @@ class PullRequestCode(unittest.TestCase):
             for step in steps(code(text)):
                 if "actions/checkout@" in step:
                     self.assertRegex(step, r"persist-credentials:\s*false", f"{name}: a checkout keeps the token on disk:\n{step}")
+
+    def test_the_restart_workflow_refuses_a_stale_base_from_main_s_own_input_list(self):
+        # I-15: the refusal compares the run's base with main on the publisher's own list of verification inputs, and has an explicit override.
+        text = code(WORKFLOWS["restart-submission.yml"])
+        self.assertIn("scripts/ci/verification_identity.py", text.split("sparse-checkout:")[1].split("- name:")[0])
+        self.assertRegex(text, r"(?m)^      allow_stale_base:\n(?:        .*\n)*?        default: false\n        type: boolean")
+        self.assertIn("'--inputs'", text)
+        self.assertIn("allowStale: process.env.ALLOW_STALE_BASE === 'true'", text)
 
     def test_the_verifier_is_the_base_commit_and_pr_code_is_only_compiled_by_it(self):
         text = code(WORKFLOWS["table-generation-submission.yml"])
@@ -95,6 +155,22 @@ class PullRequestCode(unittest.TestCase):
         self.assertIn("actions/checkout@", first)
         self.assertRegex(first, r"ref:\s*main\b")
         self.assertNotRegex(text, r"github\.event\.pull_request|head_ref|\./(?:submission|artifacts)/")
+
+
+class IdentityMarker(unittest.TestCase):
+    def test_verify_job_still_writes_the_identity_marker_the_publisher_compares(self):
+        # I-21: the receipt lookup is gone (it never hit), the marker is not: publication.js `archive` reads artifacts/verification-identity.json.
+        text = code(WORKFLOWS["table-generation-submission.yml"])
+        self.assertNotIn("steps.reuse", text)
+        marker = [s for s in steps(text) if "Record the verification identity" in s]
+        self.assertEqual(len(marker), 1)
+        self.assertIn("working-directory: verifier", marker[0])
+        self.assertRegex(marker[0], r"--write-identity \.\./submission/artifacts")
+        # A pull request keeps the base it was opened at and `verifier` is that base: an old base has no --write-identity, so --reuse stays the fallback.
+        self.assertRegex(marker[0], r"\|\| python3 scripts/ci/verification_identity\.py --head \"\$SUBMISSION_HEAD\" --reuse \.\./submission/artifacts")
+        # It runs before any Lean step, and the publisher still reads the file.
+        self.assertLess(text.index("Record the verification identity"), text.index("Install Lean"))
+        self.assertIn("artifacts/verification-identity.json", (ROOT / "scripts/ci/publication.js").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

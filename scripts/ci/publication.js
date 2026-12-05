@@ -7,6 +7,7 @@ const { createHash } = require('node:crypto');
 const reporting = require('./table_generation_report.js');
 const { parseExact } = require('./exact_json.js');
 const prPublication = require('./pr_publication.js');
+const { retrying } = require('./github_retry.js');
 const policyPublication = require('./policy_publication.js');
 const REPOSITORY = 'zapatacomputing/forshor-submissions';
 const sha = value => /^[a-f0-9]{40}$/.test(value);
@@ -72,7 +73,8 @@ async function sourceEvent({ github, context }) {
   return run;
 }
 
-async function inspect({ github, context, core }) {
+async function inspect({ github: client, context, core }) {
+  const github = retrying(client, core);
   const event = await sourceEvent({ github, context });
   if (!event || event.event !== 'pull_request' || event.path !== '.github/workflows/table-generation-submission.yml'
       || !Number.isSafeInteger(event.id) || !Number.isSafeInteger(event.run_attempt) || !sha(event.head_sha))
@@ -128,7 +130,8 @@ function assertReceipt(receipt, identity) {
     throw new Error('Invalid trusted verification receipt');
 }
 
-async function archive({ github, context, core }) {
+async function archive({ github: client, context, core }) {
+  const github = retrying(client, core);
   const { run, pr } = JSON.parse(fs.readFileSync('publication-source.json', 'utf8'));
   const identity = verificationIdentity(pr.headSha);
   let receipt = await acceptedReceipt(github, context, identity);

@@ -11,7 +11,10 @@ before submission checkout, dependencies or Lean setup. Over-limit attempts fail
 with the limit and an expiry time, or a request to finish/cancel an active run.
 Open the linked admission decision for details, then retry the verification.
 An admitted attempt consumes quota even if its later mathematical check fails or
-it is cancelled. A quota refusal does not consume another admission. Updating a
+it is cancelled, with one exception: an attempt whose verification job ended
+without passing the quota step (the admission arrived after the job gave up, or
+the step failed or was cancelled) never started Lean and is not counted (see
+"Admission failures"). A quota refusal does not consume another admission. Updating a
 PR starts a new attempt; rerunning verification is also a new attempt. Duplicate
 notifications for the same run/attempt reuse their decision.
 
@@ -44,8 +47,42 @@ or write tokens in either the verification or admission job.
 GitHub outages, incomplete/overloaded API history, invalid configuration or an
 unavailable decision stop work before expensive setup. History over 1,000
 admission records per account/day is refused for operator review. A single
-verification waits up to ten minutes for admission (the admission run is queued behind other submissions and was seen starting almost three minutes late); rerun later after a transient
-failure. Rerunning the metadata workflow cannot erase an earlier approval.
+verification waits up to about 25 minutes for admission (polling every 5 s for two
+minutes, then every 15 s). The admission run is started by a separate GitHub event
+that was delivered 170 s, 215 s, 656 s and, for one run, 11 minutes late on
+2026-12-04; the wait must outlast that tail. The wait counts against the 90-minute
+job cap, and the Lean budget step already subtracts it. Rerunning the metadata
+workflow cannot erase an earlier approval.
+
+## Admission failures
+
+The quota step's failure message starts with a code, `[admission:<code>]`, and
+the notifier reads only that code from the step's failure annotation (the
+notifier workflow has `checks: read` for this). Only `quota_hour`, `quota_day`
+and `quota_active` mean the account is at a limit; they get the "submission limit
+reached" comment. Every other code is the admission check failing and gets
+"Not started: the admission check did not finish", which does not mention a limit:
+
+| Code | Cause |
+|---|---|
+| `quota_hour`, `quota_day`, `quota_active` | the decision refused the account |
+| `unavailable` | no decision within the wait (late or missing event; the message says whether an admission run was seen) |
+| `cancelled` | the admission run ended cancelled, timed out or skipped, so no decision will come (fails at once) |
+| `busy` | admission history or queue too large to check safely, or an earlier admission not settled |
+| `stale` | the admission ran after the source verification had ended |
+| `api_error` | GitHub's API failed (six polls in a row, or the first reads) |
+| `refused` | any other stop of the admission run |
+
+If the code cannot be read the comment says the stop is either an account limit or
+a platform fault. A finished run whose job is not yet settled is read again for up
+to a minute before the notifier decides.
+
+When an account would be refused, the admission run looks up each admitted attempt
+of the last day: one whose verification job ended with the quota step failed,
+cancelled or skipped is given back (not counted, and not "active"). It reads only
+job metadata; an attempt whose jobs cannot be read, or whose job is unfinished or
+has no quota step, stays counted. Refunds are computed at the next refusal, so no
+extra request is made on the normal path.
 
 These limits bound expensive work per account. They do not stop someone from
 opening PRs, creating multiple accounts, or consuming all GitHub request capacity.

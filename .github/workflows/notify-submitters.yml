@@ -6,7 +6,7 @@ name: Notify Submitters
 #
 # Like the publisher this runs from trusted main (workflow_run), never checks out or executes the submission, treats the verifier's
 # artifact as data, and takes the pull request, its head commit and its author from the API. Unlike the publisher it has no secret,
-# no identity token and no write access to contents or checks: it can only comment on the pull request.
+# no identity token and no write access to contents or checks (it only reads check annotations): it can only comment on the pull request.
 on:
   workflow_run:
     workflows: [Policy submission]
@@ -16,7 +16,7 @@ jobs:
   notify:
     if: >-
       github.event.workflow_run.event == 'pull_request'
-      && (github.event.action != 'completed' || contains(fromJSON('["success","failure","timed_out","cancelled","startup_failure"]'), github.event.workflow_run.conclusion))
+      && (github.event.action != 'completed' || contains(fromJSON('["success","failure","timed_out","cancelled","startup_failure","action_required"]'), github.event.workflow_run.conclusion))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -26,6 +26,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # Read-only: the verification job's failure annotation says which admission stop ended a run before any work (notify_submitters.js admissionStop).
+      checks: read
       pull-requests: write
     steps:
       - name: Checkout trusted notifier code

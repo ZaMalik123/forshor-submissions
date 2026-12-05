@@ -4,7 +4,10 @@ import importlib.machinery
 import importlib.util
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -254,6 +257,108 @@ class WorkingFiles(unittest.TestCase):
         self.assertEqual((self.root / cli.POLICY).read_text(), 'edited policy\n')
         self.assertEqual(git(self.root, 'rev-parse', 'HEAD'), self.base)
 
+    WORKFLOW = "      - name: Run verifier\n        env:\n          LEAN_NUM_THREADS: '1'\n          POLICY_STAGE_TIMEOUT: '2400'\n          POLICY_MIRROR_TIMEOUT: '600'\n"
+
+    def hosted_base(self, text=None):
+        """A commit that carries the verification workflow, as the trusted main does."""
+        workflow = self.root / cli.VERIFIER
+        workflow.parent.mkdir(parents=True, exist_ok=True)
+        workflow.write_text(self.WORKFLOW if text is None else text)
+        git(self.root, 'add', '--', cli.VERIFIER)
+        git(self.root, 'commit', '-m', 'workflow')
+        return git(self.root, 'rev-parse', 'HEAD')
+
+    def run_check(self, base, hosted=False, artifacts_after=None, fail=False):
+        """`check` with the Lean run replaced; returns (env the verifier would get, printed text)."""
+        import contextlib
+        import io
+        artifacts = self.root / 'artifacts/forshor/verification'
+        cache = self.root / '.git/fake-checker'
+        subprocess.run(['git', 'clone', '--quiet', str(self.root), str(cache)], check=True)
+        (self.root / cli.POLICY).write_text('edited policy\n')
+        seen = {}
+
+        def logged(root, label, args, cwd, env=None):
+            seen.update(env or {})
+            artifacts.mkdir(parents=True, exist_ok=True)
+            for name, content in (artifacts_after or {}).items():
+                (artifacts / name).write_text(content if isinstance(content, str) else json.dumps(content))
+            if fail:
+                raise cli.UserError('failed; see log')
+
+        out = io.StringIO()
+        with patch.object(cli, 'authenticate'), patch.object(cli, 'lean_environment', return_value={}), patch.object(cli, 'prepare', return_value=cache), \
+                patch.object(cli, 'logged', side_effect=logged), contextlib.redirect_stdout(out):
+            try:
+                cli.check(self.root, base, hosted=hosted)
+            except cli.UserError as error:
+                seen['__error__'] = str(error)
+        return seen, out.getvalue()
+
+    def test_hosted_limits_are_read_from_the_trusted_workflow_at_the_base_commit(self):
+        self.assertEqual(cli.hosted_limits(self.root, self.base), {}, 'a base without the workflow has no limits to report')
+        base = self.hosted_base()
+        self.assertEqual(cli.hosted_limits(self.root, base), {'POLICY_STAGE_TIMEOUT': '2400', 'POLICY_MIRROR_TIMEOUT': '600'})
+        later = self.hosted_base(self.WORKFLOW.replace("'2400'", "'3000'"))
+        self.assertEqual(cli.hosted_limits(self.root, later)['POLICY_STAGE_TIMEOUT'], '3000', 'the number follows main, not a constant in the CLI')
+        # R4 D3: I-22 writes the budget as an expression with the constant as its fallback; the number after `||` is the hosted default.
+        budgeted = self.hosted_base(self.WORKFLOW.replace("POLICY_STAGE_TIMEOUT: '2400'", "POLICY_STAGE_TIMEOUT: ${{ steps.budget.outputs.stage || '2400' }}")
+                                    .replace("POLICY_MIRROR_TIMEOUT: '600'", "POLICY_MIRROR_TIMEOUT: ${{ steps.budget.outputs.mirror || '600' }}"))
+        self.assertEqual(cli.hosted_limits(self.root, budgeted), {'POLICY_STAGE_TIMEOUT': '2400', 'POLICY_MIRROR_TIMEOUT': '600'})
+
+    def test_check_prints_stage_seconds_and_the_hosted_budget_from_the_verification_record(self):
+        base = self.hosted_base()
+        record = {'stages': {'kernel': 44.0, 'document': 6.0, 'full-qubits': 753.2}, 'seconds': 900.5}
+        seen, out = self.run_check(base, artifacts_after={
+            'table-generation-submission-result.json': {'status': 'success', 'phase': 'full'}, 'verification.json': record})
+        self.assertNotIn('__error__', seen)
+        self.assertIn('Lean seconds by stage: kernel 44, document 6, full-qubits 753.2; 803.2 s in all', out)
+        self.assertIn('gives all Lean stages together 2400 s', out)
+        self.assertIn('Local verification passed', out)
+
+    def test_default_check_sets_no_timeout_and_the_flag_exports_the_hosted_budget(self):
+        base = self.hosted_base()
+        seen, _ = self.run_check(base)
+        self.assertFalse({'POLICY_STAGE_TIMEOUT', 'POLICY_MIRROR_TIMEOUT'} & set(seen), 'a laptop is not the runner: no limit unless asked')
+        self.git_reset_checker()
+        seen, _ = self.run_check(base, hosted=True)
+        self.assertEqual((seen['POLICY_STAGE_TIMEOUT'], seen['POLICY_MIRROR_TIMEOUT']), ('2400', '600'))
+
+    def git_reset_checker(self):
+        import shutil
+        shutil.rmtree(self.root / '.git/fake-checker')
+
+    def test_the_flag_refuses_to_guess_when_the_workflow_has_no_limits(self):
+        seen, _ = self.run_check(self.base, hosted=True)
+        self.assertIn('hosted limits could not be read', seen['__error__'])
+        self.assertNotIn('LEAN_NUM_THREADS', seen)           # nothing was started
+
+    def test_the_stage_line_survives_a_long_failure_detail(self):
+        # policy_verifier.py cuts a check's detail at 900 characters; the full detail is in intake-result.json.
+        base = self.hosted_base()
+        sentence = '(Lean seconds by stage: kernel 44, document 6, audit 2.8, qubits 10.5, widths 7; 2400 s elapsed of the 2400 s budget)'
+        detail = 'the verification could not complete (not a verdict on the policy): time limit reached while proving the full board\'s qubit count ' + sentence
+        long = 'x' * 900
+        seen, out = self.run_check(base, fail=True, artifacts_after={
+            'table-generation-submission-result.json': {'status': 'failure', 'phase': 'full', 'checks': [{'name': 'full-qubits', 'status': 'failure', 'details': long}]},
+            'intake-result.json': {'status': 'unverified', 'stage': 'full-qubits', 'detail': detail}})
+        self.assertIn('Lean seconds by stage: kernel 44, document 6, audit 2.8, qubits 10.5, widths 7; 2400 s elapsed of the 2400 s budget', out)
+        self.assertIn('Verification failed at full-qubits', seen['__error__'])
+
+    def test_no_record_means_no_stage_line_and_a_malformed_one_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = Path(directory)
+            self.assertIsNone(cli.stage_seconds(artifacts, {}))
+            for content in ('not json', json.dumps({'stages': 'oops'}), json.dumps({'stages': {'kernel': 'slow'}}), json.dumps([1])):
+                (artifacts / 'verification.json').write_text(content)
+                self.assertIsNone(cli.stage_seconds(artifacts, {}), content)
+
+    def test_the_check_command_takes_a_hosted_limits_flag(self):
+        for argv, expected in ((['check'], False), (['check', '--hosted-limits'], True)):
+            with patch.object(cli, 'authenticate'), patch.object(cli, 'repository', return_value=self.root), patch.object(cli, 'check') as check:
+                self.assertEqual(cli.main(argv), 0)
+            check.assert_called_once_with(self.root, hosted=expected)
+
     def test_submit_rechecks_after_an_edit_instead_of_reusing_stale_success(self):
         cli.write_state(self.root, {'checked': {'base': self.base, 'digest': cli.fingerprint(self.root, self.base)}})
         (self.root / cli.POLICY).write_text('changed after verification\n')
@@ -334,7 +439,7 @@ class WorkingFiles(unittest.TestCase):
             return {'login': 'test', 'id': 1} if args == ('api', 'user') else [pr]
         args = argparse.Namespace(watch=False, json=False, timeout=1, title='test')
         with patch.object(cli, 'authenticate'), patch.object(cli, 'repository', return_value=self.root), \
-                patch.object(cli, 'refresh_base', return_value=self.base), \
+                patch.object(cli, 'refresh_base', return_value=self.base), patch.object(cli, 'lane_loads', return_value=[0, 0, 0, 0]), \
                 patch.object(cli, 'submission_repository', return_value=cli.REPO), patch.object(cli, 'pull_requests', return_value=[pr]), \
                 patch.object(cli, 'gh_json', side_effect=github), patch.object(cli, 'run', side_effect=run), \
                 patch.object(cli, 'api', side_effect=details), patch.object(cli, 'network_git') as push, \
@@ -391,7 +496,7 @@ class WorkingFiles(unittest.TestCase):
                     'base': {'ref': 'main', 'repo': {'full_name': cli.REPO}}}
         args = argparse.Namespace(watch=False, json=False, timeout=1, title='Test public submission')
         with patch.object(cli, 'authenticate'), patch.object(cli, 'repository', return_value=self.root), \
-                patch.object(cli, 'refresh_base', return_value=self.base), \
+                patch.object(cli, 'refresh_base', return_value=self.base), patch.object(cli, 'lane_loads', return_value=[0, 0, 0, 0]), \
                 patch.object(cli, 'submission_repository', return_value=source_repo), \
                 patch.object(cli, 'pull_requests', return_value=[]), patch.object(cli, 'api', side_effect=pr), \
                 patch.object(cli, 'network_git', side_effect=push), patch.object(cli, 'watch'), \
@@ -404,6 +509,58 @@ class WorkingFiles(unittest.TestCase):
         self.assertEqual(git(upstream, 'for-each-ref', '--format=%(refname)'), 'refs/heads/main')
         self.assertEqual(git(upstream, 'rev-parse', 'main'), self.base)
         self.assertEqual(calls[0][calls[0].index('--head') + 1], f'participant:{state["branch"]}')
+
+
+class LaneChoice(unittest.TestCase):
+    """I-13: a new submission branch takes the least-loaded of the four hosted queue lanes; scheduling never fails a submit."""
+    BRANCH = re.compile(r'^submission/q[0-3]/\d{8}-\d{6}-[0-9a-f]{8}$')
+
+    @staticmethod
+    def runs(*items):
+        return {'workflow_runs': [{'status': status, 'head_branch': branch} for status, branch in items]}
+
+    def branch(self, nibble='0', **patches):
+        with patch.object(cli.uuid, 'uuid4', return_value=SimpleNamespace(hex='0123456789abcde' + nibble)), \
+                patch.object(cli, 'api', **patches) as api:
+            return cli.submission_branch(), api
+
+    def test_the_least_loaded_lane_is_chosen(self):
+        busy = self.runs(*[('in_progress', 'submission/q3/a')] * 3, ('queued', 'submission/q1/b'), ('queued', 'submission/q2/c'), ('queued', 'submission/q2/d'))
+        for nibble in '0123456789abcdef':   # lanes 3, 1, 2 hold 3, 1, 2 runs and q0 none: every random draw lands on q0
+            branch, api = self.branch(nibble, return_value=busy)
+            self.assertTrue(branch.startswith('submission/q0/'), (nibble, branch))
+        api.assert_called_once_with('actions/workflows/table-generation-submission.yml/runs?event=pull_request&per_page=100')
+
+    def test_only_unfinished_runs_count_and_an_unmatched_branch_is_lane_zero_like_the_workflow(self):
+        runs = self.runs(('completed', 'submission/q0/done'), ('completed', 'submission/q0/done2'), ('in_progress', 'someone/hand-named'), ('queued', 'submission/q1/x'),
+                         ('queued', 'submission/q2/y'), ('queued', 'submission/q4/not-a-lane'), ('waiting', 'submission/q3x/also-not'))
+        with patch.object(cli, 'api', return_value=runs):
+            self.assertEqual(cli.lane_loads(), [3, 1, 1, 0])        # q0: the hand-named, q4 and q3x branches fall to the workflow's default group
+            self.assertTrue(self.branch('0', return_value=runs)[0].startswith('submission/q3/'))   # q3 is the only empty lane
+
+    def test_ties_are_broken_by_the_random_identifier_among_the_quietest_lanes_only(self):
+        runs = self.runs(('queued', 'submission/q0/a'), ('queued', 'submission/q3/b'))
+        lanes = {self.branch(nibble, return_value=runs)[0][12] for nibble in '0123456789abcdef'}
+        self.assertEqual(lanes, {'1', '2'})
+
+    def test_with_no_queue_anywhere_the_choice_is_the_old_random_lane(self):
+        for nibble in '0123456789abcdef':
+            for runs in (self.runs(), self.runs(('completed', 'submission/q2/x'))):
+                self.assertEqual(self.branch(nibble, return_value=runs)[0][12], str(int(nibble, 16) % 4))
+
+    def test_any_failure_to_read_the_queue_falls_back_to_the_random_lane(self):
+        for failure in ({'side_effect': cli.UserError('gh failed')}, {'side_effect': OSError('no network')}, {'side_effect': ValueError('bad json')},
+                        {'return_value': {}}, {'return_value': []}, {'return_value': {'workflow_runs': [{'head_branch': 'submission/q1/x'}]}}, {'return_value': {'workflow_runs': None}}):
+            with self.subTest(failure=failure):
+                branch, _ = self.branch('7', **failure)
+                self.assertTrue(branch.startswith('submission/q3/'), branch)     # 0x7 % 4 == 3, today's choice
+
+    def test_the_branch_name_keeps_the_shape_the_workflow_routes_on(self):
+        for nibble in '0123456789abcdef':
+            self.assertRegex(self.branch(nibble, return_value=self.runs())[0], self.BRANCH)
+        workflow = (Path(__file__).parents[1] / cli.VERIFIER).read_text()
+        for lane in '123':
+            self.assertIn(f"startsWith(github.head_ref, 'submission/q{lane}/')", workflow)
 
 
 class ForkRouting(unittest.TestCase):
@@ -608,6 +765,53 @@ class VerificationFeedback(unittest.TestCase):
                     self.assertIn('not a verdict', message)
                     self.assertNotIn('fix it', message)
 
+    def test_the_verifiers_could_not_complete_sentence_is_never_a_proof_failure(self):
+        """I-14: the tree route names a check after its stage (full-qubits, widths, kernel...); the sentence, not the name, says it is not a verdict."""
+        prefix = 'the verification could not complete (not a verdict on the policy): '
+        recursion = 'the kernel did not confirm the widths the price uses: line 22: maximum recursion depth has been reached'
+        det = ' [deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers]'
+        # The single stop table (APPLY_PLAN 3a), the CLI half; scripts/test_notify_submitters.js asserts the same rows for the notifier.
+        # (stop, check name, details, wording that must appear, wording that must not)
+        table = (
+            ('time limit', 'full-qubits', prefix + "time limit reached while proving the full board's qubit count", 'Stopped: time limit reached', 'deterministic'),
+            ('memory limit', 'kernel', prefix + 'memory limit (16384 MB) reached while checking the submission', 'Stopped: memory limit reached', 'deterministic'),
+            ('maxRecDepth', 'widths', prefix + recursion, 'Verification could not complete (not a verdict on your policy): ' + recursion, 'deterministic'),
+            ('toolchain', 'toolchain', prefix + 'OSError: No space left on device', 'Verification could not complete (not a verdict on your policy)', 'deterministic'),
+            ('setup', 'setup', prefix + '--forshor-tree must name a built ForShor checkout with the tree route', 'Verification could not complete (not a verdict on your policy)', 'deterministic'),
+            ('transient exception', 'verification', prefix + 'OSError: disk full', 'Verification could not complete (not a verdict on your policy)', 'deterministic'),
+            ('band route tool failure', 'verification', 'the verification could not complete (a tool failed, not a verdict on the policy): x', 'Verification could not complete', 'deterministic'),
+            ('mirror disagrees', 'verification', prefix + 'the Python mirror disagrees with the kernel-checked submission' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('no price', 'verification', prefix + 'ForShor printed no Lean-model price at the board width 2048' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('negative extra', 'verification', prefix + 'the price claims fewer qubits than the two operands' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('peak extras differ', 'verification', prefix + "the full board's peak extra differs between the exponent widths ({4095: 416, 4096: 417})" + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('RecursionError', 'verification', prefix + 'RecursionError: maximum recursion depth exceeded' + det, 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('audit binding', 'audit', prefix + 'the kernel did not bind the printed document to the submission', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('mirror (old name)', 'mirror', prefix + 'the Python mirror disagrees with the kernel-checked submission', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('widths kernel error (verifier before the refusal change)', 'widths', prefix + 'the kernel did not confirm the widths the price uses: error: type mismatch', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+            ('qubits kernel error (verifier before the refusal change)', 'qubits', prefix + 'the kernel did not confirm the qubit count: error: decide failed', 'Verification stopped (deterministic)', 'not a verdict on your policy'),
+        )
+        for stop, stage, detail, expected, forbidden in table:
+            with self.subTest(stop=stop):
+                result = {'status': 'failure', 'checks': [{'name': stage, 'status': 'failure', 'details': detail}]}
+                message = cli.hosted_failure(self.verification, result)
+                self.assertIn(expected, message)
+                self.assertNotIn(forbidden, message)
+                self.assertNotIn('Proof check failed', message)
+                self.assertNotIn('fix it', message)
+                if forbidden == 'not a verdict on your policy':       # a deterministic stop never says "nothing to change"; it says not to retry unchanged
+                    self.assertIn('do not retry unchanged', message)
+                    self.assertNotIn('nothing to change', message)
+        # Controls: a plain widths verdict, and a policy-authored copy of the sentence in the middle of a refusal, are still proof failures.
+        for detail in ('a declared width is below the exact width', 'error: ' + prefix + 'time limit reached'):
+            result = {'status': 'failure', 'checks': [{'name': 'widths', 'status': 'failure', 'details': detail}]}
+            self.assertIn('Proof check failed (widths)', cli.hosted_failure(self.verification, result))
+        # D7 (option R): a kernel that did not confirm a claim is a verdict. The verifier says so with status `refused`, so the detail has no "could not complete" sentence.
+        for stage in ('widths', 'qubits', 'full-qubits'):
+            result = {'status': 'failure', 'checks': [{'name': stage, 'status': 'failure', 'details': 'the kernel did not confirm the claim: error: decide failed'}]}
+            message = cli.hosted_failure(self.verification, result)
+            self.assertIn(f'Proof check failed ({stage})', message)
+            self.assertNotIn('deterministic', message)
+
     def test_feedback_requires_the_exact_repository_commit_pr_run_and_attempt(self):
         result = {'status': 'failure', 'checks': [{'name': 'memory', 'status': 'failure'}], 'metadata': self.metadata}
 
@@ -646,6 +850,111 @@ class VerificationFeedback(unittest.TestCase):
             with self.assertRaisesRegex(cli.UserError, 'Stopped: memory limit reached'):
                 cli.inspect_status(self.submission, {})
             read.assert_called_once_with(self.verification, self.submission)
+
+
+@unittest.skipUnless(shutil.which('node'), 'node runs the notifier half of the contract')
+class StopContract(unittest.TestCase):
+    """The stop table (APPLY_PLAN 3a) across the three files that must agree: `scripts/policy_verifier.py` words a stop that is not a verdict, `classify` in
+    scripts/ci/notify_submitters.js and `hosted_failure` in `forshor` (distributed alone, so it cannot import the sentence) read it. Each stop is built by
+    the tree route (`Stop`, `_stop_detail`, `budget_note`), made a check by the verifier's own `tree_stop_check`, then classified by both consumers. A reword
+    in any one file fails here instead of turning limit stops back into rejections."""
+    ROOT = Path(__file__).parents[1]
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path[:0] = [str(cls.ROOT / 'scripts'), str(cls.ROOT / 'evaluation')]
+        import policy_verifier
+        from tree_route import verify
+        cls.pv, cls.verify = policy_verifier, verify
+
+    def got(self, stop):
+        detail = self.verify._stop_detail(stop, {}) + self.verify.budget_note({'kernel': 44.0, 'audit': 2.8}, {}, 2400, 2400.0)
+        return {'status': stop.status, 'stage': stop.stage, **({'check': stop.check} if stop.check else {}), 'detail': detail,
+                'verified': False, 'refused': stop.status == 'refused', 'claim': None}
+
+    def rows(self):
+        """(row, the tree route's result, notifier outcome, notifier cause, wording the CLI must show)."""
+        Stop, v = self.verify.Stop, self.verify
+        rec = 'the kernel did not confirm the widths the price uses: line 22: maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit'
+        old = lambda got: {key: value for key, value in got.items() if key != 'check'}        # a verifier before I-24 named the check after the stage
+        time_stop = v._limit_stop(('timeout', 'time limit'), 'full-qubits', "while proving the full board's qubit count")
+        memory_stop = v._limit_stop(('memory', 'memory limit (16384 MB)'), 'kernel', 'while checking the submission')
+        recursion = {'status': 'tool-failure', 'stage': 'toolchain', 'check': 'verification', 'verified': False, 'refused': False, 'claim': None,
+                     'detail': 'RecursionError: maximum recursion depth exceeded' + v.DETERMINISTIC_NOTE}
+        det = lambda stage, text: self.got(Stop('tool-failure', stage, text, deterministic=True))
+        no_check = lambda stage, text: self.got(Stop('unverified', stage, text))
+        # D7: the current verifier refuses a kernel that did not confirm a claim (unless Lean hit a limit: the maxRecDepth rows above)
+        not_confirmed = lambda stage, sentence: self.got(v._not_confirmed(stage, sentence, {'stdout': '', 'stderr': 'error: decide failed', 'returncode': 1}))
+        limit, mem, tool, deterministic = 'Stopped: time limit reached', 'Stopped: memory limit reached', 'Verification could not complete (not a verdict on your policy)', 'Verification stopped (deterministic)'
+        return [
+            ('time limit', self.got(time_stop), 'incomplete', 'timed_out', limit), ('time limit, old shape', old(self.got(time_stop)), 'incomplete', 'timed_out', limit),
+            ('memory limit', self.got(memory_stop), 'incomplete', 'memory', mem), ('memory limit, old shape', old(self.got(memory_stop)), 'incomplete', 'memory', mem),
+            ('maxRecDepth, widths', self.got(v._not_confirmed('widths', rec[:rec.index('line 22')], {'stdout': '', 'stderr': 'error: ' + rec[rec.index('maximum'):], 'returncode': 1})), 'incomplete', 'tool', tool),
+            ('maxRecDepth, full-qubits', no_check('full-qubits', rec), 'incomplete', 'tool', tool),
+            ('toolchain', {**recursion, 'detail': 'OSError: No space left on device'}, 'incomplete', 'tool', tool),
+            ('toolchain, old shape', old({**recursion, 'detail': 'OSError: No space left on device'}), 'incomplete', 'tool', tool),
+            ('setup', self.got(Stop('tool-failure', 'setup', '--forshor-tree must name a built ForShor checkout with the tree route')), 'incomplete', 'tool', tool),
+            ('mirror disagrees', det('mirror', 'the Python mirror disagrees with the kernel-checked submission'), 'incomplete', 'deterministic', deterministic),
+            ('no price', det('price', 'ForShor printed no Lean-model price at the board width 2048'), 'incomplete', 'deterministic', deterministic),
+            ('negative extra', det('qubits', 'the price claims fewer qubits than the two operands'), 'incomplete', 'deterministic', deterministic),
+            ('peak extras differ', det('full-qubits', "the full board's peak extra differs between the exponent widths ({4095: 416, 4096: 417}); ForShor's claim states one number for both"),
+             'incomplete', 'deterministic', deterministic),
+            ('RecursionError', recursion, 'incomplete', 'deterministic', deterministic),
+            ('audit binding', no_check('audit', 'the kernel did not bind the printed document to the submission'), 'incomplete', 'deterministic', deterministic),
+            ('kernel did not confirm the widths', not_confirmed('widths', 'the kernel did not confirm the widths the price uses: '), 'rejected', None, None),
+            ('kernel did not confirm the qubits', not_confirmed('qubits', 'the kernel did not confirm the claimed qubit count: '), 'rejected', None, None),
+            ('kernel did not confirm full-qubits', not_confirmed('full-qubits', "the kernel did not confirm the full board's qubit count: "), 'rejected', None, None),
+            ('axiom obligation missing', no_check('axioms', 'ForShor.X: no axiom report'), 'incomplete', 'deterministic', deterministic),
+            ('refused: kernel error', self.got(Stop('refused', 'kernel', 'error: type mismatch')), 'rejected', None, None),
+            ('refused: points', self.got(Stop('refused', 'points', 'a tree palette is outside the board envelope')), 'rejected', None, None),
+        ]
+
+    def outcomes(self, rows):
+        """What the notifier (run by node, on the result file's JSON) and the CLI make of each row, as (row, outcome, cause, CLI message)."""
+        results = [{'status': 'failure', 'checks': [self.pv.tree_stop_check(got)]} for _, got, *_ in rows]
+        script = "const n = require('./scripts/ci/notify_submitters.js'); const rows = JSON.parse(require('fs').readFileSync(0, 'utf8'));" \
+                 "console.log(JSON.stringify(rows.map(r => n.classify({ conclusion: 'failure', result: r }))));"
+        done = subprocess.run(['node', '-e', script], input=json.dumps(results), cwd=self.ROOT, text=True, capture_output=True, check=True)
+        verification = {'conclusion': 'failure', 'html_url': 'https://github.com/example/actions/runs/1'}
+        return [(row[0], c['outcome'], c.get('cause'), cli.hosted_failure(verification, r)) for row, c, r in zip(rows, json.loads(done.stdout), results)]
+
+    def test_every_stop_of_the_table_is_read_the_same_way_by_the_notifier_and_the_cli(self):
+        rows = self.rows()
+        for (label, _, outcome, cause, wording), (_, got_outcome, got_cause, message) in zip(rows, self.outcomes(rows)):
+            with self.subTest(label):
+                self.assertEqual((got_outcome, got_cause), (outcome, cause))
+                if wording:
+                    self.assertIn(wording, message)
+                    self.assertNotIn('Proof check failed', message)
+                else:                                             # a refusal is a verdict: neither consumer calls it a stop
+                    for text in ('Stopped:', 'could not complete', 'Verification stopped'):
+                        self.assertNotIn(text, message)
+
+    def test_the_band_routes_tool_failure_sentence_is_read_too(self):
+        checks = [self.pv.check('verification', False, self.pv.TOOL_FAILED + 'could not start intake: x')]
+        script = "const n = require('./scripts/ci/notify_submitters.js'); const c = JSON.parse(require('fs').readFileSync(0, 'utf8'));" \
+                 "console.log(JSON.stringify(n.classify({ conclusion: 'failure', result: { status: 'failure', checks: c } })));"
+        done = subprocess.run(['node', '-e', script], input=json.dumps(checks), cwd=self.ROOT, text=True, capture_output=True, check=True)
+        got = json.loads(done.stdout)
+        self.assertEqual((got['outcome'], got['cause']), ('incomplete', 'tool'))
+        message = cli.hosted_failure({'conclusion': 'failure', 'html_url': 'https://github.com/example/actions/runs/1'}, {'status': 'failure', 'checks': checks})
+        self.assertIn('Verification could not complete (not a verdict on your policy)', message)
+
+    def test_the_two_sentences_are_a_wire_format_not_prose(self):
+        """A `forshor` copied onto someone's PATH (docs/CLI.md) keeps the sentences it shipped with and cannot be updated with the repository. Rewording them in
+        the three files together still passes the contract above but makes every older copy read a limit stop as a rejection. To change one, make the
+        consumers accept the old and the new text first, then edit this pin."""
+        self.assertEqual(self.pv.NOT_A_VERDICT, 'the verification could not complete (not a verdict on the policy): ')
+        self.assertEqual(self.pv.TOOL_FAILED, 'the verification could not complete (a tool failed, not a verdict on the policy): ')
+
+    def test_rewording_the_sentence_in_the_verifier_alone_is_caught(self):
+        """Control: the contract is not vacuous. With the verifier's sentence changed, stops whose check is not named after the limit (every stop on an
+        old-shape result, and the kernel stops) are read as rejections by the notifier."""
+        rows = self.rows()
+        with patch.object(self.pv, 'NOT_A_VERDICT', 'the verification stopped early (not a verdict): '):
+            changed = {label: (outcome, cause) for label, outcome, cause, _ in self.outcomes(rows)}
+        for label in ('time limit, old shape', 'maxRecDepth, widths', 'kernel did not confirm the widths', 'audit binding'):
+            self.assertEqual(changed[label], ('rejected', None), label)
 
 
 class ToolchainSetup(unittest.TestCase):

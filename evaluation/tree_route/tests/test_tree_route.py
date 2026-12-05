@@ -72,6 +72,143 @@ def test_tree_statistics_and_well_formedness():
     assert not mirror.check_raw(dict(raw, tree=[2, 9, 3, 1, 1, 1]))["well_formed"]     # no band 9
 
 
+def _chain(depth: int, raw: dict | None = None) -> dict:
+    """A tree nested `depth` levels (one k=3 node with a single node child and four leaves per level): linear in size, the shape a
+    submission reaches with auxiliary `def`s."""
+    raw = raw or fixture("anneal_free_min_qt")["raw"]
+    band = next(i for i, b in enumerate(raw["bands"]) if b["k"] == 3)
+    tree = [0]
+    for _ in range(depth):
+        tree = [2, band, 5, 0, 0, 0, 0] + tree
+    return dict(raw, tree=tree)
+
+
+def _parse_recursive(tree):
+    """The recursive definition `mirror.parse_tree` had before it became iterative (kept here as the reference)."""
+    def parse(position):
+        if position >= len(tree):
+            raise mirror.BadDocument("tree: truncated")
+        tag = tree[position]
+        if tag == 0:
+            return "leaf", position + 1
+        if tag == 1:
+            return "bands", position + 1
+        if tag != 2 or position + 2 >= len(tree):
+            raise mirror.BadDocument("tree: malformed node")
+        band, arity, position = tree[position + 1], tree[position + 2], position + 3
+        children = []
+        for _ in range(arity):
+            child, position = parse(position)
+            children.append(child)
+        return ("node", band, children), position
+
+    node, end = parse(0)
+    if end != len(tree):
+        raise mirror.BadDocument("tree: trailing data")
+    return node
+
+
+def _stats_recursive(node, bands) -> dict:
+    if node in ("leaf", "bands"):
+        return {"well_formed": True, "nodes": 0, "depth": 0}
+    _, band, children = node
+    stats = [_stats_recursive(child, bands) for child in children]
+    here = band < len(bands) and len(children) == 2 * bands[band]["k"] - 1
+    return {"well_formed": here and all(s["well_formed"] for s in stats), "nodes": 1 + sum(s["nodes"] for s in stats),
+            "depth": 1 + max((s["depth"] for s in stats), default=0)}
+
+
+def _summary_recursive(tree, ks) -> dict:
+    by_depth, totals = [], {"nodes": 0, "mixed_arity_nodes": 0, "mixed_kind_nodes": 0}
+
+    def visit(node, depth):
+        if isinstance(node, str):
+            return
+        _, band, children = node
+        while len(by_depth) <= depth:
+            by_depth.append(set())
+        by_depth[depth].add(ks[band])
+        totals["nodes"] += 1
+        kinds = [shape._kind(child, ks) for child in children]
+        totals["mixed_arity_nodes"] += len({k for k in kinds if isinstance(k, int)}) > 1
+        totals["mixed_kind_nodes"] += len(set(kinds)) > 1
+        for child in children:
+            visit(child, depth + 1)
+
+    visit(tree, 0)
+    return {**totals, "k_by_depth": [sorted(level, reverse=True) for level in by_depth]}
+
+
+def _outcome(function, *args):
+    try:
+        return ("ok", function(*args))
+    except Exception as error:  # noqa: BLE001
+        return (type(error).__name__, str(error))
+
+
+def test_a_very_deep_tree_is_read_without_recursion():
+    """Fails if `parse_tree`, `tree_stats` or `shape.summary` recurse once per level: a chain of 1,000 levels (reachable with auxiliary
+    `def`s) ended in `RecursionError` after the Lean stages. Nothing here compares two nested trees (that would recurse in the test)."""
+    for depth in (1500, 5000, 20000):
+        raw = _chain(depth)
+        checked = mirror.check_raw(raw)
+        assert (checked["admissible"], checked["well_formed"], checked["nodes"], checked["depth"]) == (True, True, depth, depth)
+        summary = shape.summary_raw(raw)
+        assert summary["nodes"] == depth and summary["mixed_arity_nodes"] == 0 and len(summary["k_by_depth"]) == depth
+
+
+def test_iterative_readers_equal_the_recursive_definitions():
+    """The iterative parse, statistics and shape give the same values, and the same errors with the same texts, as the recursive
+    definitions they replaced: on the fixtures, on random trees (well-formed or not, with shared shapes) and on random integer strings."""
+    import random
+    for name in ("anneal_free_min_qt", "narrow_live_min_t", "ref_mixed"):
+        raw = fixture(name)["raw"]
+        ks = [band["k"] for band in raw["bands"]]
+        nested = mirror.parse_tree(raw["tree"])
+        assert nested == _parse_recursive(raw["tree"]), name
+        assert mirror.tree_stats(nested, raw["bands"]) == _stats_recursive(nested, raw["bands"]), name
+        assert shape.summary(nested, ks) == _summary_recursive(nested, ks), name
+    bands = fixture("ref_mixed")["raw"]["bands"]
+    ks = [band["k"] for band in bands]
+    rng = random.Random(20261204)
+
+    def random_flat(budget):
+        if budget <= 0 or rng.random() < 0.3:
+            return [rng.choice((0, 1))]
+        band = rng.randrange(len(bands) + 1)                      # sometimes a band that does not exist
+        arity = 2 * ks[band] - 1 if band < len(bands) and rng.random() < 0.85 else rng.randrange(0, 5)
+        return [2, band, arity] + [x for _ in range(arity) for x in random_flat(budget - 1)]
+
+    seen = 0
+    for _ in range(300):
+        flat = random_flat(4)
+        for variant in (flat, flat[:-1], flat + [0], flat[:rng.randrange(len(flat) + 1)]):      # valid, truncated, trailing, cut anywhere
+            got, want = _outcome(mirror.parse_tree, variant), _outcome(_parse_recursive, variant)
+            assert got == want, variant
+            if got[0] == "ok":
+                seen += 1
+                nested = got[1]
+                if all(b < len(bands) for b in _bands_of(nested)):
+                    assert _outcome(mirror.tree_stats, nested, bands) == _outcome(_stats_recursive, nested, bands)
+                    assert _outcome(shape.summary, nested, ks) == _outcome(_summary_recursive, nested, ks)
+    assert seen > 300
+    for _ in range(500):                                          # arbitrary natural numbers, including huge arities
+        flat = [rng.choice((0, 1, 2, 2, 3, 7, 10 ** 12)) for _ in range(rng.randrange(0, 9))]
+        assert _outcome(mirror.parse_tree, flat) == _outcome(_parse_recursive, flat), flat
+    for bad in ([], [2, 0, 5, 1, 1], [1, 1], [3], [2, 0], [2, 0, 0], [2, 0, 0, 0], [2, 0, 10 ** 12, 0]):
+        assert _outcome(mirror.parse_tree, bad) == _outcome(_parse_recursive, bad), bad
+
+
+def _bands_of(nested):
+    out, todo = [], [nested]
+    while todo:
+        node = todo.pop()
+        if not isinstance(node, str):
+            out.append(node[1])
+            todo.extend(node[2])
+    return out
+
+
 def test_siblings_may_have_different_arity():
     """A node's children are independent trees. Fails if the mirror (or the shipped example) starts holding siblings to
     one arity, or a child to its parent's."""
@@ -307,17 +444,20 @@ class FakeLake:
     """Answers `build`, `exe` and `lean` as a ForShor checkout would, from a scripted document."""
 
     def __init__(self, tree: Path, doc: dict, *, build_rc=0, build_out="", audit_ok=True, qubits_ok=True,
-                 axioms=("propext", "Classical.choice", "Quot.sound"), timeout_at=None):
-        self.tree, self.doc, self.build_rc, self.build_out = tree, doc, build_rc, build_out
+                 axioms=("propext", "Classical.choice", "Quot.sound"), timeout_at=None, peaks=True):
+        self.tree, self.doc, self.build_rc, self.build_out, self.peaks = tree, doc, build_rc, build_out, peaks
         self.audit_ok, self.qubits_ok, self.axioms, self.timeout_at = audit_ok, qubits_ok, axioms, timeout_at
         (tree / verify.SUBMISSION_DIR).mkdir(parents=True, exist_ok=True)
         self.calls = []
 
     def _rec(self, stage, rc, out="", err=""):
         self.calls.append(stage)
+        # what `tree_route.guard.run` adds: the stage's peak memory (a scripted figure per call), as integers
+        peaks = {"peakRssMiB": 1000 * len(self.calls), "peakSwapMiB": len(self.calls), "peakTotalMiB": 1000 * len(self.calls) + len(self.calls),
+                 "peakProcesses": 3} if self.peaks else {}
         if stage == self.timeout_at:
-            return {"returncode": None, "stdout": "", "stderr": "", "seconds": 1.0}
-        return {"returncode": rc, "stdout": out, "stderr": err, "seconds": 1.0}
+            return {"returncode": None, "stdout": "", "stderr": "", "seconds": 1.0, **peaks}
+        return {"returncode": rc, "stdout": out, "stderr": err, "seconds": 1.0, **peaks}
 
     def build(self, log):
         return self._rec("kernel", self.build_rc, self.build_out)
@@ -415,22 +555,201 @@ def test_stages_refuse_or_withhold_at_the_stage_that_fails(tmp_path):
     audit = run(tmp_path / "c", audit_ok=False)[0]
     assert (audit["status"], audit["phase"]) == ("unverified", "audit")
     qubits = run(tmp_path / "d", qubits_ok=False)[0]
-    assert (qubits["status"], qubits["phase"]) == ("unverified", "qubits")
+    assert (qubits["status"], qubits["phase"]) == ("refused", "qubits")   # Option R: a kernel that did not confirm the count (no Lean limit) is a verdict
     split = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "e" / "w",
                           lake=FakeLake(tmp_path / "e" / "tree", document()), pricer=fake_pricer,
                           full_extras=lambda raw: {4095: 416, 4096: 417})
-    assert (split["status"], split["phase"]) == ("unverified", "full-qubits")
+    assert (split["status"], split["phase"], split["check"]) == ("tool-failure", "full-qubits", "verification")     # two checkers disagree: not a limit
+    assert verify.DETERMINISTIC_NOTE in split["detail"]
     slow = run(tmp_path / "e", timeout_at="kernel")[0]
     assert (slow["status"], slow["phase"]) == ("unverified", "kernel") and "time limit" in slow["detail"]
+    assert slow["check"] == "timeout"                       # a resource stop names its limit; the stage stays in `phase`
     axioms = run(tmp_path / "f", axioms=("propext", "sorryAx"))[0]
     assert (axioms["status"], axioms["phase"]) == ("refused", "axioms")
 
 
-def test_a_printed_document_the_mirror_disagrees_with_is_unverified(tmp_path):
+@pytest.mark.parametrize("code,output", [(137, ""), (-9, ""),
+                                         (1, "error: Lean exited with code 137\nerror: build failed")])   # real `lake build`: exit 1 and this line
+def test_a_kernel_stage_killed_by_the_out_of_memory_killer_is_a_memory_stop_not_a_refusal(tmp_path, code, output):
+    """The runner's OOM killer takes `lean` under `lake build`; real Lake does not forward the code: it logs `error: Lean exited with code 137` and exits 1.
+    That was `refused kernel`, a verdict on the tree."""
+    result = run(tmp_path, build_rc=code, build_out=output)[0]
+    assert (result["status"], result["phase"], result["check"]) == ("unverified", "kernel", "memory")
+    assert "memory limit" in result["detail"] and "out-of-memory killer" in result["detail"]
+
+
+def test_a_failed_proof_is_still_a_refusal_and_names_no_limit(tmp_path):
+    for rc, text in ((1, "error: wellFormed: decide failed"), (2, "error: wellFormed: decide failed"), (-11, "error: wellFormed: decide failed"),
+                     (1, "error: Lean exited with code 1"),                              # another child code
+                     (1, "note: error: Lean exited with code 137"),                       # not at a line start
+                     (0, "error: Lean exited with code 137")):                            # a build that succeeded is not read from its text
+        result = run(tmp_path / f"{rc}-{len(text)}", build_rc=rc, build_out=text)[0]
+        if rc:
+            assert (result["status"], result["phase"]) == ("refused", "kernel") and "check" not in result, (rc, text)
+
+
+def test_the_command_line_summary_carries_the_limit_check_only_when_there_is_one(tmp_path, monkeypatch):
+    for check in ("memory", None):
+        result = {"status": "unverified", "phase": "kernel", "detail": "d", **({"check": check} if check else {})}
+        monkeypatch.setattr(verify, "verify", lambda *a, **k: result)
+        (tmp_path / "Policy.lean").write_text("x")
+        out = tmp_path / f"out-{check}.json"
+        verify.main(["--lean-policy", str(tmp_path / "Policy.lean"), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
+        assert json.loads(out.read_text()).get("check") == check
+
+
+@pytest.mark.engine
+def test_a_verification_record_carries_each_stage_s_peak_memory_and_nothing_else_changes(tmp_path):
+    """`telemetry` is data for the runner and cap decisions: the six stages' peaks, the two caps. It is in no digest and no verdict: a run with other
+    peaks, or with a lake that reports none, gives the same record in every other key."""
+    measured, _ = run(tmp_path / "a")
+    assert measured["status"] == "success", measured
+    t = measured["telemetry"]
+    assert (t["capMiB"], t["leanMemoryMiB"]) == (None, verify.MEMORY_MB) == (None, 16384)       # no guard cap by default: reported as null
+    assert list(t["stages"]) == ["kernel", "document", "audit", "qubits", "widths", "full-qubits"]
+    assert t["stages"]["kernel"] == {"peakRssMiB": 1000, "peakSwapMiB": 1, "peakTotalMiB": 1001, "peakProcesses": 3}
+    assert all(isinstance(v, int) for stage in t["stages"].values() for v in stage.values())
+    unmeasured = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "w",
+                               lake=FakeLake(tmp_path / "b" / "tree", document(), peaks=False), pricer=fake_pricer,
+                               full_extras=lambda raw: {4095: 416, 4096: 416})
+    assert unmeasured["status"] == "success" and set(unmeasured["telemetry"]["stages"]) == set(t["stages"])
+    assert all(stage == {} for stage in unmeasured["telemetry"]["stages"].values())
+
+    def without_clock_and_telemetry(record):
+        return {k: v for k, v in record.items() if k not in ("telemetry", "createdAt", "seconds")}
+    assert without_clock_and_telemetry(measured) == without_clock_and_telemetry(unmeasured)
+    assert measured["digest"] == unmeasured["digest"] == verify.digest_of(measured["printed"]["raw"])
+
+
+@pytest.mark.engine
+def test_a_stopped_run_names_peak_memory_in_its_detail(tmp_path):
+    result = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "w",
+                           lake=FakeLake(tmp_path / "t", document(), timeout_at="full-qubits"), pricer=fake_pricer,
+                           full_extras=lambda raw: {4095: 416, 4096: 416}, timeout=2400)
+    assert ("Lean seconds by stage: kernel 1, document 1, audit 1, qubits 1, widths 1, full-qubits 1; "
+            "peak memory MiB by stage (resident + swapped): kernel 1001, document 2002, audit 3003, qubits 4004, widths 5005, full-qubits 6006; ") in result["detail"]
+    assert "of the 2400 s budget" in result["detail"]
+    nothing = run(tmp_path / "n", build_rc=1, build_out="error: wellFormed: decide failed")[0]
+    assert "peak memory MiB by stage (resident + swapped): kernel 1001;" in nothing["detail"]
+    quiet = run(tmp_path / "q", build_rc=1, build_out="error: x", peaks=False)[0]                 # a lake that reports no peaks adds no sentence
+    assert "peak memory" not in quiet["detail"] and "Lean seconds by stage: kernel 1;" in quiet["detail"]
+    assert result["telemetry"]["stages"]["kernel"]["peakTotalMiB"] == 1001                           # also on a stop
+
+
+def test_a_stop_before_any_lean_has_an_empty_telemetry_and_no_memory_sentence(tmp_path):
+    result = run(tmp_path, source="namespace PolicySubmission\n")[0]
+    assert result["telemetry"]["stages"] == {} and "peak memory" not in result["detail"]
+
+
+def test_a_printed_document_the_mirror_disagrees_with_is_a_deterministic_tool_failure(tmp_path):
+    """Two checkers disagreeing about the same bytes is no verdict on the policy and no retry changes it: it is labelled so (a limit stop stays
+    `unverified`)."""
     doc = document()
     doc["nodes"] = 4
     result = run(tmp_path, doc=doc)[0]
-    assert (result["status"], result["phase"]) == ("unverified", "mirror")
+    assert (result["status"], result["phase"], result["check"]) == ("tool-failure", "mirror", "verification")
+    assert result["detail"].count(verify.DETERMINISTIC_NOTE) == 1 and "Lean seconds by stage" in result["detail"]
+    assert verify.EXIT[result["status"]] == 2
+
+
+@pytest.mark.engine
+def test_the_other_deterministic_stops_say_so_too(tmp_path):
+    """Negative extra (the price claims fewer qubits than the operands) and a missing Lean-model price at the board width."""
+    def cheap(raw, rules, deltas):
+        return {**fake_pricer(raw, rules, deltas), "qubits": 2 * rules["n"] - 1}
+    negative = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "a" / "w",
+                             lake=FakeLake(tmp_path / "a" / "t", document()), pricer=cheap, full_extras=lambda raw: {4095: 416, 4096: 416})
+    assert (negative["status"], negative["phase"], negative["check"]) == ("tool-failure", "qubits", "verification")
+    assert verify.DETERMINISTIC_NOTE in negative["detail"]
+    other_width = document(n=1024)
+    noprice = run(tmp_path / "b", doc=other_width)[0]
+    assert (noprice["status"], noprice["phase"], noprice["check"]) == ("tool-failure", "price", "verification")
+    assert verify.DETERMINISTIC_NOTE in noprice["detail"]
+
+
+def test_limit_stops_and_verdicts_keep_their_status_and_carry_no_retry_note(tmp_path):
+    """Controls: a limit is still `unverified` (only a limit change helps), a kernel error is still a `refused` verdict; neither is a
+    deterministic tool failure."""
+    slow = run(tmp_path / "a", timeout_at="audit")[0]
+    assert (slow["status"], slow["phase"]) == ("unverified", "audit") and "[deterministic:" not in slow["detail"]
+    refused = run(tmp_path / "b", build_rc=1, build_out="error: wellFormed: decide failed")[0]
+    assert refused["status"] == "refused" and "check" not in refused and "[deterministic:" not in refused["detail"]
+
+
+def test_a_kernel_that_did_not_confirm_a_proof_is_a_verdict_unless_lean_hit_one_of_its_limits():
+    """D7: `unverified` is a limit (no verdict, "could not complete"); a generated proof the kernel does not accept is a verdict (`refused`, a rejection).
+    Lean's own recursion, heartbeat and stack limits stay `unverified`. Fails if the three `did not confirm` stops go back to `unverified`."""
+    genuine = {"stdout": "", "stderr": "error: tactic 'decide' proved that the proposition is false", "returncode": 1}
+    for text in ("maximum recursion depth has been reached", "(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been reached",
+                 "Stack overflow detected. Aborting."):
+        limited = {"stdout": "", "stderr": f"error: {text}", "returncode": 1}
+        stop = verify._not_confirmed("widths", "the kernel did not confirm the widths the price uses: ", limited)
+        assert (stop.status, stop.stage, stop.check, stop.deterministic) == ("unverified", "widths", None, False), text
+    for stage in ("qubits", "widths", "full-qubits"):
+        stop = verify._not_confirmed(stage, "the kernel did not confirm the claim: ", genuine)
+        assert (stop.status, stop.stage, stop.check) == ("refused", stage, None)
+        assert stop.detail.startswith("the kernel did not confirm the claim: error: tactic 'decide'")
+        assert verify.EXIT[stop.status] == 1
+
+
+def test_a_recursion_error_or_any_exception_is_a_tool_failure_named_verification(tmp_path, monkeypatch):
+    doc = document()
+
+    def deep(raw):
+        raise RecursionError("maximum recursion depth exceeded")
+    monkeypatch.setattr(mirror, "check_raw", deep)
+    result = run(tmp_path / "a", doc=doc)[0]
+    assert (result["status"], result["phase"], result["check"]) == ("tool-failure", "toolchain", "verification")
+    assert result["detail"].startswith("RecursionError: maximum recursion depth exceeded") and verify.DETERMINISTIC_NOTE in result["detail"]
+
+    def broken(raw):
+        raise OSError("disk full")
+    monkeypatch.setattr(mirror, "check_raw", broken)
+    result = run(tmp_path / "b", doc=doc)[0]
+    assert (result["status"], result["check"]) == ("tool-failure", "verification")
+    assert "OSError: disk full" in result["detail"] and verify.DETERMINISTIC_NOTE not in result["detail"], "a transient fault may be retried"
+
+
+def test_a_deterministic_stops_note_always_fits_the_900_characters_a_check_keeps():
+    """`policy_verifier.tree_stop_check` keeps the first DETAIL_CHARS (900) of a stop's detail, and the notifier and the CLI tell a deterministic stop from a
+    retryable tool failure by the note inside it. Every `Stop(..., deterministic=True)` in verify.py, the RecursionError handler, and the longest stage
+    suffix `finish` can append must therefore end inside the budget; this fails when a future deterministic stop gets a long message (the stops today
+    end at about 580 characters; the longest, the peak-extras stop, with two 5-digit extras). Each formatted value counts as 60 characters."""
+    import ast
+    from scripts import policy_verifier
+    budget = policy_verifier.DETAIL_CHARS
+    tree = ast.parse(Path(verify.__file__).read_text(encoding="utf-8"))
+
+    def size(node) -> int:
+        if isinstance(node, ast.Constant):
+            return len(str(node.value))
+        if isinstance(node, ast.JoinedStr):
+            return sum(size(part) if isinstance(part, ast.Constant) else 60 for part in node.values)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return size(node.left) + size(node.right)
+        raise AssertionError(f"a deterministic stop's detail must be a literal, an f-string or a sum of them (line {node.lineno}); measure it by hand")
+
+    sites = [size(call.args[2]) for call in ast.walk(tree) if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "Stop"
+             and any(k.arg == "deterministic" and getattr(k.value, "value", None) is True for k in call.keywords)]
+    assert len(sites) == 4, "mirror, price, negative extra, peak extras: a new deterministic stop must be listed here with its length"
+    worst = {name: {"peakTotalMiB": 99_999_999} for name in ("kernel", "document", "audit", "qubits", "widths", "full-qubits")}
+    suffix = len(verify.budget_note({name: 2399.99 for name in worst}, worst, 86_400, 86_400))
+    recursion = len("RecursionError: ") + 200                       # CPython's own message is about 50 characters
+    for detail in sites + [recursion]:
+        assert detail + len(verify.DETERMINISTIC_NOTE) + suffix <= budget, (detail, len(verify.DETERMINISTIC_NOTE), suffix, budget)
+
+
+def test_the_command_line_result_carries_the_check(tmp_path, monkeypatch):
+    stopped = {"status": "tool-failure", "phase": "mirror", "detail": "d", "check": "verification"}
+    monkeypatch.setattr(verify, "verify", lambda *a, **k: stopped)
+    source, out = tmp_path / "Policy.lean", tmp_path / "out.json"
+    source.write_bytes(b"x")
+    code = verify.main(["--lean-policy", str(source), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
+    written = json.loads(out.read_text())
+    assert code == verify.EXIT["tool-failure"] and written["check"] == "verification" and written["status"] == "tool-failure" and not written["verified"]
+    monkeypatch.setattr(verify, "verify", lambda *a, **k: {"status": "refused", "phase": "kernel", "detail": "d"})
+    verify.main(["--lean-policy", str(source), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
+    assert "check" not in json.loads(out.read_text()), "no check key unless the stop carries one: older consumers see the old shape"
 
 
 @pytest.mark.engine
@@ -503,9 +822,24 @@ def test_a_stopped_run_reports_where_its_lean_seconds_went(tmp_path):
                            lake=FakeLake(tmp_path / "t", document(), timeout_at="full-qubits"), pricer=fake_pricer,
                            full_extras=lambda raw: {4095: 416, 4096: 416}, timeout=2400)
     assert (result["status"], result["phase"]) == ("unverified", "full-qubits")
+    assert result["check"] == "timeout"
     assert "time limit reached while proving the full board's qubit count" in result["detail"]
     assert "Lean seconds by stage: kernel 1, document 1, audit 1, qubits 1, widths 1, full-qubits 1;" in result["detail"]
     assert "of the 2400 s budget" in result["detail"]
     early = run(tmp_path / "b", build_rc=1, build_out="error: wellFormed: decide failed")[0]
     assert "Lean seconds by stage: kernel 1;" in early["detail"]
     assert "Lean seconds" not in run(tmp_path / "c", source="namespace PolicySubmission\n")[0]["detail"]   # nothing ran
+
+
+@pytest.mark.engine
+def test_a_deep_tree_the_kernel_accepted_verifies_in_the_stages(tmp_path):
+    """A chain of 1,100 levels ended in `tool-failure toolchain: RecursionError` after the three real Lean stages (about 53 s on CI). The width
+    recursions are bounded by the shrinking width, not by the syntactic depth, so with the readers iterative a 20,000-level chain passes
+    every Python stage (real `width_code`, scripted lake and pricer)."""
+    for depth in (1100, 20000):
+        raw = _chain(depth)
+        short = starter.template(starter.EXAMPLES["mixed"]())     # the starter writer recurses too (participant side, out of scope); verify only hashes the source
+        result, fake = run(tmp_path / str(depth), doc=document(raw), source=short)
+        assert result["status"] == "success", (depth, result["status"], result["detail"])
+        assert fake.calls == ["kernel", "document", "audit", "qubits", "widths", "full-qubits"]
+        assert result["mirror"]["nodes"] == depth and result["shape"]["nodes"] == depth

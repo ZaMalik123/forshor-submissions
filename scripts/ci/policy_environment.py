@@ -31,6 +31,98 @@ def run_with_disk_budget(command, path, environment):
         raise subprocess.CalledProcessError(process.returncode, command)
 
 
+def run_with_retry(command, path, environment, tries=3, delays=(5, 20)):
+    """`run_with_disk_budget`, retried when the command itself fails (a dropped connection while fetching). The disk-budget stop is
+    not a transient failure and is never retried."""
+    for attempt in range(tries):
+        try:
+            return run_with_disk_budget(command, path, environment)
+        except subprocess.CalledProcessError:
+            if attempt == tries - 1:
+                raise
+            delay = delays[min(attempt, len(delays) - 1)]
+            print(f"{' '.join(command)} failed (attempt {attempt + 1} of {tries}); retrying in {delay} s", flush=True)
+            time.sleep(delay)
+
+
+def await_toolchain(trees, directory=None, wait=None):
+    """Return once the toolchains are installed, before any `lake` call. `prefetch_toolchain.sh` is started in the background by the
+    action (marker directory POLICY_TOOLCHAIN_DIR). Without that directory, or without its `pid` file, nothing was started and this
+    does nothing: `lake` then installs the toolchain on first use, as it always did. If the background run failed, vanished or is too
+    slow, the same script is run here in the foreground (it retries). Returns which of these happened."""
+    directory = directory or os.environ.get("POLICY_TOOLCHAIN_DIR")
+    if not directory:
+        return "off"
+    directory = Path(directory)
+    pid_file = directory / "pid"
+    if not pid_file.is_file():
+        return "off"
+    wait = float(os.environ.get("POLICY_TOOLCHAIN_WAIT_SECONDS", 600)) if wait is None else wait
+    try:
+        pid = int(pid_file.read_text().strip())
+    except ValueError:
+        pid = None
+    deadline = time.monotonic() + wait
+    while True:
+        if (directory / "done").exists():
+            return "done"
+        if (directory / "failed").exists():
+            break
+        alive = pid is not None
+        if alive:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                alive = False
+            except PermissionError:
+                pass
+        if not alive:
+            if (directory / "done").exists():
+                return "done"
+            break
+        if time.monotonic() >= deadline:
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGTERM)
+            break
+        time.sleep(1)
+    print("Background toolchain install did not finish; installing in the foreground", flush=True)
+    script = Path(__file__).with_name("prefetch_toolchain.sh")
+    subprocess.run(["bash", str(script), *map(str, trees)], env={**os.environ, "POLICY_TOOLCHAIN_DIR": str(directory)}, check=False)
+    return "foreground"
+
+
+def drop_incompatible_restore(root, exact_hit):
+    """A cache restored through a `restore-keys` prefix (not the exact key) may come from another dependency set. If any Git
+    package it holds is not at the revision this tree's manifest pins, or a package link dangles, discard the whole `.lake` (a cold
+    build, as before the fallback existed). An exact hit needs no check: the key already covers the manifest."""
+    lake = root / ".lake"
+    manifest = root / "lake-manifest.json"
+    if exact_hit or not lake.is_dir() or not manifest.is_file():
+        return False
+    reason = None
+    for package in json.loads(manifest.read_text()).get("packages", []):
+        name = package.get("name", "")
+        if package.get("type") != "git" or not package.get("rev") or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            continue
+        directory = lake / "packages" / name
+        if directory.is_symlink() and not directory.exists():
+            reason = f"{name} is a dangling link"
+        elif directory.is_dir():
+            try:
+                head = subprocess.check_output(["git", "-C", str(directory), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+            except (subprocess.CalledProcessError, OSError):
+                head = None
+            if head != package["rev"]:
+                reason = f"{name} is at {str(head)[:12]}, the manifest pins {package['rev'][:12]}"
+        if reason:
+            break
+    if reason is None:
+        return False
+    print(f"Discarding the restored {root.name}/.lake: {reason}", flush=True)
+    shutil.rmtree(lake)
+    return True
+
+
 def configuration(root):
     config = json.loads((root / "evaluation/policy-trees.json").read_text())
     if config["forshor"]["repo"] != "https://github.com/VerifiedQC/ForShor" or not re.fullmatch(r"[a-f0-9]{40}", config["forshor"]["ref"]):
@@ -83,7 +175,20 @@ def verify_mathlib_cache(root):
         raise RuntimeError("Compiled Mathlib cache is missing; refusing to rebuild Mathlib from source")
 
 
-def build(root, forshor, log):
+def _cache_state(tree):
+    """What the action's restore step says about this tree: (exact hit, matched key). Unset means unknown, treated as no exact hit."""
+    return os.environ.get(f"POLICY_{tree.upper()}_CACHE_HIT") == "true", os.environ.get(f"POLICY_{tree.upper()}_MATCHED_KEY") or None
+
+
+def _mathlib_cache_present(path):
+    try:
+        verify_mathlib_cache(path)
+    except RuntimeError:
+        return False
+    return True
+
+
+def build(root, forshor, log, build_sto=True):
     config = configuration(root)
     actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=forshor, text=True).strip()
     if actual != config["forshor"]["ref"]:
@@ -94,8 +199,14 @@ def build(root, forshor, log):
     environment = {**os.environ, "LEAN_NUM_THREADS": str(threads), "MATHLIB_NO_CACHE_ON_UPDATE": "1"}
     environment.pop("ELAN_TOOLCHAIN", None)
     timings = []
+    trees = (("ForShor", forshor, config["forshor_build"]), ("STO", root, config["sto_build"]))
+    if not build_sto:
+        trees = trees[:1]
     try:
-        for name, path, targets in (("ForShor", forshor, config["forshor_build"]), ("STO", root, config["sto_build"])):
+        await_toolchain([root, forshor])
+        for name, path, targets in trees:
+            exact, matched = _cache_state(name)
+            drop_incompatible_restore(path, exact)
             if name == "STO":
                 share_matching_dependencies(root, forshor)
             # The Mathlib cache tool does not traverse a downstream project's
@@ -104,15 +215,24 @@ def build(root, forshor, log):
                 start = time.monotonic()
                 print(f"::group::{name} {stage}", flush=True)
                 passed = False
+                skipped = None
                 try:
-                    run_with_disk_budget(cmd, path, environment)
+                    if stage == "dependencies" and exact and _mathlib_cache_present(path):
+                        # The saved tree was produced by `cache get` plus a full build under this very key.
+                        skipped = "exact cache hit"
+                        print("Exact cache hit with the compiled Mathlib present: not fetching it again", flush=True)
+                    else:
+                        (run_with_retry if stage == "dependencies" else run_with_disk_budget)(cmd, path, environment)
                     if stage == "dependencies":
                         verify_mathlib_cache(path)
                     passed = True
                 finally:
                     print("::endgroup::", flush=True)
-                    timings.append({"tree": name, "stage": stage, "seconds": round(time.monotonic() - start, 2), "success": passed,
-                                    "diskFreeGiB": round(shutil.disk_usage(path).free / (1 << 30), 2)})
+                    record = {"tree": name, "stage": stage, "seconds": round(time.monotonic() - start, 2), "success": passed,
+                              "diskFreeGiB": round(shutil.disk_usage(path).free / (1 << 30), 2), "cacheHit": exact, "matchedKey": matched}
+                    if skipped:
+                        record["skipped"] = skipped
+                    timings.append(record)
     finally:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(json.dumps(timings, indent=2))
@@ -124,9 +244,10 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=Path("verifier"))
     parser.add_argument("--forshor", type=Path, default=Path("policy-forshor"))
     parser.add_argument("--log", type=Path, default=Path("policy-bootstrap.json"))
+    parser.add_argument("--skip-sto", action="store_true", help="build only ForShor (the tree route reads three files of the STO checkout, not its build)")
     args = parser.parse_args()
     if args.action == "config":
         for key, value in cache_keys(args.root.resolve()).items():
             print(f"{key}={value}")
     else:
-        build(args.root.resolve(), args.forshor.resolve(), args.log)
+        build(args.root.resolve(), args.forshor.resolve(), args.log, build_sto=not args.skip_sto)

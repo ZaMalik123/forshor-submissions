@@ -3,6 +3,7 @@
 // Trusted-main code only. No uploaded artifact chooses a PR, commit, or check.
 const fs = require('node:fs');
 const notify = require('./notify_submitters.js');
+const { retrying, withRetry } = require('./github_retry.js');
 const { citation } = require('./submission_citation.js');
 const NAME = 'Estimate resources with Qualtran and publish results';
 const CHECK_NAMES = new Set([NAME, 'Qualtran estimation and publication']);
@@ -18,7 +19,8 @@ function workflowUrl(context) {
   return `https://github.com/${REPOSITORY}/actions/runs/${context.runId}/attempts/${attempt}`;
 }
 
-async function begin({ github, context, run, pr }) {
+async function begin({ github: client, context, run, pr }) {
+  const github = retrying(client);
   const sourceId = `forshor-publication:${run.id}:${run.run_attempt}`;
   const detailsUrl = workflowUrl(context);
   const externalId = `${sourceId}:${context.runId}:${Number(process.env.GITHUB_RUN_ATTEMPT || 1)}`;
@@ -98,7 +100,12 @@ function acceptedBody(state, result, metadata, author) {
     + (isPolicy && citation({ state, result, metadata }) ? `\n\n${citation({ state, result, metadata })}` : '');
 }
 
-async function comment(github, context, state, result, metadata, author) {
+function comment(github, context, state, result, metadata, author) {
+  // List, then update or create by marker: safe to repeat as a whole after an unknown outcome.
+  return withRetry(() => commentOnce(github, context, state, result, metadata, author), { label: 'accepted comment' });
+}
+
+async function commentOnce(github, context, state, result, metadata, author) {
   const body = acceptedBody(state, result, metadata, author);
   const marker = `<!-- forshor-publication:${state.pr.headSha} -->`;
   const comments = await github.paginate(github.rest.issues.listComments, {
@@ -178,8 +185,9 @@ async function readCheck(github, params, waitForRetry) {
   }
 }
 
-async function finalize({ github, context, core, outcome,
+async function finalize({ github: client, context, core, outcome,
   waitForRetry = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)) }) {
+  const github = retrying(client, core);
   if (!fs.existsSync(STATE)) return; // Source did not pass trusted PR resolution.
   const state = JSON.parse(fs.readFileSync(STATE, 'utf8'));
   // An older finally/retry cannot overwrite the check now owned by a newer run.
@@ -234,7 +242,8 @@ async function finalize({ github, context, core, outcome,
       await finishCheck(github, context, state, outcome === 'cancelled' ? 'cancelled' : 'failure',
         'Resource estimation or publication did not finish',
         `The PR remains open. [Inspect and rerun the publisher](${state.detailsUrl}); accepted Lean verification is reused.`);
-      if (outcome === 'failure') await tellPublicationIncomplete({ github, context, core, state, author: current.user?.login });
+      // A cancelled job (the 40-minute job limit, a lost runner, a maintainer's cancel) is told to the author as well: the verification comment sent them here.
+      await tellPublicationIncomplete({ github, context, core, state, author: current.user?.login, reason: outcome === 'cancelled' ? incompleteReason(outcome) : undefined });
       return;
     }
     const metadata = JSON.parse(fs.readFileSync('evaluation-metadata.json', 'utf8'));
@@ -262,11 +271,67 @@ async function finalize({ github, context, core, outcome,
   } catch (error) {
     // If final success reporting failed after our close, restore a recoverable
     // open PR. Do not reopen a PR that was already closed before this attempt.
-    if (closedHere) await github.rest.pulls.update({ ...context.repo, pull_number: state.pr.number, state: 'open' });
-    await finishCheck(github, context, state, 'failure', 'Publication reporting needs recovery',
-      `Could not confirm publication and finish PR reporting. [Inspect and rerun the publisher](${state.detailsUrl}).`);
+    // Each recovery step is guarded: a second API error here must still reach `setFailed` (and the next step), not leave the check in_progress behind an uncaught throw.
+    try {
+      if (closedHere) await github.rest.pulls.update({ ...context.repo, pull_number: state.pr.number, state: 'open' });
+    } catch (reopen) {
+      core.warning?.(`Could not reopen the pull request: ${reopen.message}`);
+    }
+    try {
+      await finishCheck(github, context, state, 'failure', 'Publication reporting needs recovery',
+        `Could not confirm publication and finish PR reporting. [Inspect and rerun the publisher](${state.detailsUrl}).`);
+    } catch (finish) {
+      core.warning?.(`Could not finish the check: ${finish.message}`);
+    }
     core.setFailed(error.message);
   }
 }
 
-module.exports = { NAME, begin, finalize, receipt, acceptedBody, duplicateOf, duplicateBody };
+/** The plain sentence shown to the author when publication stopped without a more specific reason. Fixed text: nothing from a log or an artifact. */
+function incompleteReason(outcome, stage) {
+  const where = { tests: "the publisher's own tests", inspect: 'inspecting the verified run', archive: 'preparing the verified publication' }[stage];
+  return `${outcome === 'cancelled' ? 'The publication run was cancelled or reached its time limit' : 'The publication run failed'}`
+    + `${where ? ` while ${where}` : ''}, before it finished.`;
+}
+
+const firstStopped = stages => ['tests', 'inspect', 'archive'].find(name => ['failure', 'cancelled'].includes(stages?.[name]));
+
+/**
+ * The publisher job stopped before `begin` made its check, so there is no state file and `finalize` has nothing to update: the trust tests failed, the
+ * source inspection threw (an API error, a changed identity) or the job was cancelled early. The verification comment has already told the author to follow a
+ * publication check that now never appears. Say so, from the workflow_run event and the API only (never an artifact).
+ * Only for an automatic run whose verification passed: a failed or cancelled verification is the notifier's to report, a manual recovery has a maintainer
+ * watching it, and a successful job with no state means the pull request moved on (nothing to tell).
+ * Best effort: it never throws, and it never touches a check.
+ */
+async function reportBeforeBegin({ github, context, core, outcome, stages }) {
+  const event = context.payload?.workflow_run;
+  if (!['failure', 'cancelled'].includes(outcome) || context.eventName !== 'workflow_run' || !event
+      || event.conclusion !== 'success' || event.event !== 'pull_request') return false;
+  try {
+    const reporting = require('./table_generation_report.js'); // here, not at the top: only the rare last-resort path needs it
+    const pr = await reporting.resolveTrustedPullRequest(github, context, event);
+    const { data: pull } = await github.rest.pulls.get({ ...context.repo, pull_number: pr.number });
+    if (pull.state !== 'open' || pull.merged || pull.head?.sha !== pr.headSha || pull.base?.ref !== 'main' || pull.base?.repo?.full_name !== REPOSITORY) {
+      core.notice?.('The pull request moved on or was closed; no notification.');
+      return false;
+    }
+    const state = { pr: { number: pr.number, headSha: pr.headSha }, detailsUrl: workflowUrl(context) };
+    await notify.upsert({ github, context, prNumber: pr.number, marker: notify.markerOf(pr.headSha, 'incomplete'),
+      body: notify.buildComment({ outcome: 'incomplete', cause: 'publication', reason: `${incompleteReason(outcome, firstStopped(stages))} Publication had not started, so nothing was published.`,
+        login: pull.user?.login, headSha: pr.headSha, runUrl: state.detailsUrl }) });
+    return true;
+  } catch (error) {
+    // No single current pull request (superseded, closed, deleted head), a refusal verdict on the PR, or an API failure: the job's own failure stays the record.
+    core.warning?.(`Could not tell the author that publication did not start: ${error.message}`);
+    return false;
+  }
+}
+
+/** The publisher's final step: `finalize` once `begin` has run, otherwise the last-resort notice above. */
+async function report(args) {
+  if (fs.existsSync(STATE)) return finalize(args);
+  return reportBeforeBegin(args);
+}
+
+module.exports = { NAME, begin, finalize, report, reportBeforeBegin, incompleteReason, receipt, acceptedBody, duplicateOf, duplicateBody };

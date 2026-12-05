@@ -1,5 +1,6 @@
 """Isolate writable Lean sources/build outputs without duplicating immutable dependencies."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -23,3 +24,48 @@ def copy_lean_tree(source, destination):
         packages = lake / "packages"
         if packages.exists():
             (destination / ".lake/packages").symlink_to(packages.resolve(), target_is_directory=True)
+
+
+#: ForShor's executables come in pairs: `forshor_policy_submission` (and the tree's `forshor_tree_policy_submission`) carry the HRS
+#: hybrid in their import closure, and the `_core` twin does not. The two print the same document for every submission that does
+#: not select the hybrid comparator (both run the same `policyMain`/`treePolicyMain`); the twin refuses one that does, with a message
+#: that contains `CORE_REFUSAL` on stderr and exit code 2, and the caller then runs the original (`misrouted`).
+CORE_SUFFIX = "_core"
+CORE_REFUSAL = "which needs the HRS hybrid"
+#: The constructor of `Shor.ComparatorChoice` the hybrid comparator is selected by. A submission that selects it names it in code.
+HYBRID_COMPARATOR = "hrsPPHybrid"
+
+
+def _code_names_the_hybrid(source):
+    """Whether `source` names the hybrid comparator outside comments. The comment stripper is the source gate's own
+    (`scripts.verifier.strip_lean_comments`, which keeps string literals and guillemet names as code), so this reads the same text the
+    gate's `check_comparator_selector` does. Any failure to read it counts as naming it: the original executable is the safe answer."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from scripts.ci.policy_source import strip_lean_comments
+        return HYBRID_COMPARATOR in strip_lean_comments(source)
+    except Exception:  # noqa: BLE001 -- over-routing to the original executable is always safe
+        return True
+
+
+def core_exe_for(forshor_tree, source, exe):
+    """The executable to build and run for `source` in the ForShor checkout `forshor_tree`: `exe + "_core"`, or `exe` itself.
+
+    `exe` whenever the source names the hybrid comparator in code (anything the source gate reads as code, string literals included),
+    which is what every submission was run with before the twin existed; and whenever the checkout does not declare the twin
+    (`lean_exe <exe>_core` in its lakefile), so a verifier that runs ahead of, or behind, its ForShor pin keeps building what the pin has.
+    Only a checkout that has the twin and a source that cannot select the hybrid take the twin. A source this reads wrongly is still
+    safe: the twin refuses a hybrid submission (exit 2, `CORE_REFUSAL`) and `misrouted` tells the caller to run the original."""
+    if _code_names_the_hybrid(source):
+        return exe
+    try:
+        lakefile = (Path(forshor_tree) / "lakefile.lean").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, TypeError):
+        return exe
+    twin = exe + CORE_SUFFIX
+    return twin if re.search(rf"^lean_exe\s+{re.escape(twin)}(?![\w'])", lakefile, re.M) else exe
+
+
+def misrouted(returncode, stderr):
+    """Whether a `_core` executable's run was the twin refusing a hybrid submission it should not have been given."""
+    return returncode == 2 and CORE_REFUSAL in (stderr or "")

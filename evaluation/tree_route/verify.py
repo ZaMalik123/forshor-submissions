@@ -26,7 +26,8 @@ Stages, in order; the first failure ends the run:
   axioms    every audited declaration of the generated modules uses only the allowed axioms
 
 Statuses: `success`; `refused` (not admissible, or not admissible on this board, as written); `unverified` (a limit was
-reached or two checkers disagree: no verdict on the submission); `tool-failure`.
+reached: no verdict on the submission); `tool-failure` (a platform fault, or two checkers that disagree on the same input: the
+stop is deterministic and its detail says so; the `check` key of the result then reads `verification`).
 
 A PhaseProduct-board success whose bands the policy check accepted (`--sto-tree`, stage mirror) is publishable:
 `intake_v2 --publish-from` publishes it on both boards through `tree_route.publish`, where every claim is re-checked.
@@ -46,12 +47,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import summary_tex  # noqa: E402  (the shared rules for the optional summary.tex; evaluation/ is on the path wherever `tree_route` is importable)
 from . import ALLOWED_AXIOMS, DOCUMENT_SCHEMA, NAMESPACE, VERIFICATION_SCHEMA
 from . import board as boards
-from . import lean_modules, mirror, shape
+from . import guard, lean_modules, mirror, shape
 
 REPO = Path(__file__).resolve().parents[2]
 SUBMISSION_DIR = Path("ForShor/ShorVerification/Submission")
@@ -62,6 +63,10 @@ WIDTHS = SUBMISSION_DIR / "TreePolicyWidths.lean"
 FULL_QUBITS = SUBMISSION_DIR / "TreePolicyFullQubits.lean"
 TARGETS = ("TreePolicySubmission", "forshor_tree_policy_submission")
 EXE = "forshor_tree_policy_submission"
+#: The same executable without the HRS hybrid in its import closure (ForShor's `lean_exe forshor_tree_policy_submission_core`).
+CORE_EXE = EXE + "_core"
+#: Lean's own `-M` (its allocator's ceiling; the message below). Unchanged. The guard (`tree_route.guard`) adds NO memory cap by default:
+#: an optional cap on the whole process group's resident plus swapped pages is switched on with `POLICY_GUARD_CAP_MB` (see `Lake`).
 MEMORY_MB = 16384
 MEMORY_MESSAGE = "excessive memory consumption detected"
 #: What `TreePolicyCheck.lean` asserts with `#assert_axioms` (its build fails otherwise).
@@ -70,10 +75,28 @@ EXIT = {"success": 0, "refused": 1, "tool-failure": 2, "unverified": 3}
 DELTAS = (0.01, 3e-4, 1e-4, 1e-6)
 
 
+#: Appended to the detail of a stop that repeating the same submission cannot change (two checkers disagreeing about the same bytes).
+DETERMINISTIC_NOTE = " [deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers]"
+
+
+def budget_note(stages: Dict[str, float], peaks: Dict[str, Dict[str, Any]], elapsed: int, timeout: float) -> str:
+    """What every non-success detail ends with: where the Lean seconds (and peak memory) went. Module level so that a test can measure the longest one."""
+    spent = ", ".join(f"{name} {seconds:g}" for name, seconds in stages.items())
+    used = ", ".join(f"{name} {p['peakTotalMiB']}" for name, p in peaks.items() if "peakTotalMiB" in p)
+    return (f" (Lean seconds by stage: {spent}; "
+            + (f"peak memory MiB by stage (resident + swapped): {used}; " if used else "")
+            + f"{elapsed} s elapsed of the {timeout:g} s budget)")
+
+
 class Stop(Exception):
-    def __init__(self, status: str, stage: str, detail: str):
+    """`check` names the check a consumer reports (`policy_verifier._run_tree` falls back to the stage when it is None); a `tool-failure`
+    is the `verification` check, as in the band route, so that no consumer posts it as a rejection of the policy. `deterministic`
+    marks a stop no retry can change."""
+
+    def __init__(self, status: str, stage: str, detail: str, check: Optional[str] = None, deterministic: bool = False):
         super().__init__(f"{status} at {stage}: {detail}")
-        self.status, self.stage, self.detail = status, stage, detail
+        self.status, self.stage, self.detail, self.deterministic = status, stage, detail, deterministic
+        self.check = check or ("verification" if status == "tool-failure" else None)
 
 
 def canonical(value) -> bytes:
@@ -92,31 +115,40 @@ def digest_of(raw: dict) -> str:
 class Lake:
     """`lake` in a prepared ForShor checkout. A test replaces it with a fake that answers the same three calls."""
 
-    def __init__(self, tree: Path, timeout: float):
+    def __init__(self, tree: Path, timeout: float, cap_mb: Optional[int] = None, core: bool = False):
+        # cap_mb: the group's memory cap in MiB; None (the default) reads POLICY_GUARD_CAP_MB, and unset there means NO cap
         self.tree, self.deadline = Path(tree), time.monotonic() + timeout
+        self.cap_mb = guard.cap_mb_from_env() if cap_mb is None else cap_mb
+        # `core`: the executable without the HRS hybrid in its import closure (`scripts/tree_copy.py:core_exe_for` decides).
+        self.targets = ("TreePolicySubmission", CORE_EXE) if core else TARGETS
+        self.exe_name = CORE_EXE if core else EXE
 
     def remaining(self) -> float:
         return max(5.0, self.deadline - time.monotonic())
 
     def _run(self, args: List[str], log: Path) -> Dict[str, Any]:
-        started = time.monotonic()
-        try:
-            proc = subprocess.run(args, cwd=self.tree, capture_output=True, text=True, timeout=self.remaining())
-            code, out, err = proc.returncode, proc.stdout, proc.stderr
-        except subprocess.TimeoutExpired as expired:
-            code = None
-            out = expired.stdout.decode("utf-8", "replace") if isinstance(expired.stdout, bytes) else (expired.stdout or "")
-            err = expired.stderr.decode("utf-8", "replace") if isinstance(expired.stderr, bytes) else (expired.stderr or "")
-        record = {"args": args, "returncode": code, "seconds": round(time.monotonic() - started, 1), "stdout": out,
-                  "stderr": err}
+        record = {"args": args, **guard.run(args, cwd=self.tree, timeout=self.remaining(),
+                                            cap_bytes=None if self.cap_mb is None else self.cap_mb << 20)}
         log.write_text(json.dumps(record, indent=1), encoding="utf-8")
         return record
 
     def build(self, log: Path) -> Dict[str, Any]:
-        return self._run(["lake", "build", *TARGETS], log)
+        return self._run(["lake", "build", *self.targets], log)
 
     def exe(self, args: List[str], log: Path) -> Dict[str, Any]:
-        return self._run(["lake", "exe", EXE, *args], log)
+        record = self._run(["lake", "exe", self.exe_name, *args], log)
+        if self.exe_name != EXE:
+            sys.path.insert(0, str(REPO / "scripts"))
+            from tree_copy import misrouted
+            if misrouted(record["returncode"], record["stderr"]):
+                # The `_core` executable refused a hybrid tree the routing did not recognise: build and run the original.
+                built = self._run(["lake", "build", EXE], log)
+                if built["returncode"] == 0:
+                    self.targets, self.exe_name = TARGETS, EXE
+                    record = self._run(["lake", "exe", EXE, *args], log)
+                else:
+                    record = built
+        return record
 
     def lean(self, module: Path, log: Path) -> Dict[str, Any]:
         return self._run(["lake", "env", "lean", "-M", str(MEMORY_MB), "--json", str(module)], log)
@@ -134,12 +166,29 @@ def _messages(stdout: str) -> List[dict]:
     return out
 
 
-def _limit(record: Dict[str, Any]) -> Optional[str]:
-    if record["returncode"] is None:
-        return "time limit"
+#: The per-stage measurements `Lake` returns from the guard and the record keeps under `telemetry` (integers: MiB and a count).
+PEAK_KEYS = ("peakRssMiB", "peakSwapMiB", "peakTotalMiB", "peakProcesses")
+
+
+def _limit(record: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """`(kind, sentence)` when the command stopped on a resource limit, `kind` being `timeout` or `memory` (the check names the
+    notifier and the CLI already treat as not-a-verdict), else None."""
+    outcome = record.get("outcome")
+    if outcome == "timeout" or (outcome is None and record["returncode"] is None):
+        return "timeout", "time limit"
+    if outcome == "memory":
+        return "memory", f"memory limit ({record.get('reason') or 'the guard cap'})"
     if MEMORY_MESSAGE in record["stdout"] or MEMORY_MESSAGE in record["stderr"]:
-        return f"memory limit ({MEMORY_MB} MB)"
+        return "memory", f"memory limit ({MEMORY_MB} MB)"
+    killed = guard.sigkill_code(record["returncode"], record["stdout"], record["stderr"])
+    if killed is not None:                       # the OOM killer's own SIGKILL (real `lake build` reports it as exit 1 and a "Lean exited with code 137" line)
+        return "memory", f"memory limit (the command was killed with SIGKILL, code {killed}: the runner's out-of-memory killer)"
     return None
+
+
+def _limit_stop(limit: Tuple[str, str], stage: str, doing: str) -> "Stop":
+    kind, sentence = limit
+    return Stop("unverified", stage, f"{sentence} reached {doing}", check=kind)
 
 
 def _first_error(record: Dict[str, Any]) -> str:
@@ -149,6 +198,17 @@ def _first_error(record: Dict[str, Any]) -> str:
         return (where + str(errors[0].get("data", "")))[:1500]
     lines = [line for line in (record["stdout"] + "\n" + record["stderr"]).splitlines() if "error" in line.lower()]
     return ("\n".join(lines[:6]) or (record["stderr"] or record["stdout"])[-1500:])[:1500]
+
+
+#: What Lean prints when it stops on one of its own limits instead of finding the claim false.
+_LEAN_LIMIT = re.compile(r"maximum recursion depth has been reached|maximum number of heartbeats|stack overflow", re.I)
+
+
+def _not_confirmed(stage: str, sentence: str, record: Dict[str, Any]) -> "Stop":
+    """A generated proof module the kernel did not accept. Unless Lean stopped on one of its limits (`unverified`: could not complete, no verdict),
+    the claim the price states is not provable for this submission: a verdict (`refused`), reported as a rejection."""
+    error = _first_error(record)
+    return Stop("unverified" if _LEAN_LIMIT.search(error) else "refused", stage, sentence + error)
 
 
 _AXIOMS = re.compile(r"'([^']+)' depends on axioms: \[([^\]]*)\]")
@@ -256,6 +316,36 @@ def bands_evidence(policy_json: Dict[str, Any], *, sto_tree: Optional[Path], wor
     return tree_general_envelope(policy_json, Path(sto_tree), out, kernel)
 
 
+def _palette_gate(policy_json: Dict[str, Any], *, sto_tree: Optional[Path], workdir: Path, mirror_fn, document: Dict[str, Any],
+                  widths_sha256: str, forshor_commit: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The board's evidence for the palette (`bands_evidence`) and the policy check's verdict on it (`stomirror_from_envelope`): the envelope,
+    or None when there is no STO checkout; a `Stop` when the board or the policy check refuses. Python only: it needs the printed document, the
+    policy and the sha-256 of the widths module's text, not the widths proof. Run twice per verification, an early dry run into another
+    directory and the real call (see `verify`)."""
+    envelope = bands_evidence(policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn, document=document,
+                              widths_sha256=widths_sha256, forshor_commit=forshor_commit)
+    if envelope is not None:
+        from export_v2 import epoch
+        from export_v2.evidence import stomirror_from_envelope
+        accepted, why = stomirror_from_envelope(envelope, policy_json, epoch.model_of(), "pp")
+        if accepted is None:
+            raise Stop("refused", "mirror", f"the policy check does not accept the bands: {why}")
+    return envelope
+
+
+_LIMIT_TEXT = re.compile(r"\b(?:time limit|memory limit \(\d+ MB\)) reached")
+
+
+def _stop_detail(stop: Stop, record: Dict[str, Any]) -> str:
+    """A stop's detail for the participant: the retry note of a deterministic stop, and, for a limit stop that follows the workload estimate, the
+    estimate (why this tree ran out: the budget is shared and the work grows with the tree)."""
+    detail = stop.detail + (DETERMINISTIC_NOTE if stop.deterministic else "")
+    if record.get("workload") and stop.stage in ("full-qubits", "preflight") and (stop.check in ("timeout", "memory") or _LIMIT_TEXT.search(stop.detail)):
+        from . import workload
+        detail += ". " + workload.sentence(record["workload"])
+    return detail
+
+
 def selection_record(raw: dict, document: dict, source: str) -> Dict[str, Any]:
     """The readout route's verification of the printed document's selections (the readout, the full-run design, the
     synthesis methods, the driver, the HRS-PP-hybrid, the full-board primitive), through the functions a band policy's
@@ -310,15 +400,20 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "publishable": False}
     stages: Dict[str, float] = {}
+    peaks: Dict[str, Dict[str, int]] = {}       # what each Lean stage used (the guard's samples): data for the runner and cap decisions, never a gate
+
+    def took(stage: str, ran: Dict[str, Any]) -> None:
+        stages[stage] = ran["seconds"]
+        peaks[stage] = {k: ran[k] for k in PEAK_KEYS if k in ran}
 
     def finish(status: str, stage: str, detail: str, **extra) -> Dict[str, Any]:
         if status != "success" and stages:
             # Every Lean stage draws on ONE budget (`timeout`, POLICY_STAGE_TIMEOUT in CI), so a submitter whose run stopped on a
             # limit needs to see where the seconds went.
-            spent = ", ".join(f"{name} {seconds:g}" for name, seconds in stages.items())
-            detail = f"{detail} (Lean seconds by stage: {spent}; {round(time.monotonic() - started)} s elapsed of the {timeout:g} s budget)"
+            detail = detail + budget_note(stages, peaks, round(time.monotonic() - started), timeout)
         out = {**record, "status": status, "phase": stage, "detail": detail, **extra,
-               "stages": stages, "seconds": round(time.monotonic() - started, 1)}
+               "stages": stages, "telemetry": {"capMiB": getattr(lake, "cap_mb", None), "leanMemoryMiB": MEMORY_MB, "stages": peaks},   # capMiB null: no guard cap
+               "seconds": round(time.monotonic() - started, 1)}
         return out
 
     try:
@@ -339,31 +434,39 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         if lake is None:
             if not forshor_tree or not Path(forshor_tree).is_dir():
                 raise Stop("tool-failure", "setup", "--forshor-tree must name a built ForShor checkout with the tree route")
-            lake = Lake(_prepare(Path(forshor_tree), workdir, source_bytes), timeout)
+            sys.path.insert(0, str(REPO / "scripts"))
+            from tree_copy import core_exe_for
+            core = core_exe_for(forshor_tree, source, EXE) != EXE
+            lake = Lake(_prepare(Path(forshor_tree), workdir, source_bytes), timeout, core=core)
         logs = workdir / "logs"
         logs.mkdir(exist_ok=True)
+        if sto_tree is not None and mirror_fn is None:        # the pin a tree's palette is admitted at: an environment error, known before any Lean runs
+            from export_v2.readout_overlay import VERIFIER_PIN
+            if (commit := checkout_commit(forshor_tree)) != VERIFIER_PIN:
+                raise Stop("refused", "points", f"a tree's palette is admitted by ForShor's kernel at the pinned verifier "
+                                                f"{VERIFIER_PIN[:9]}, and this check ran at {str(commit)[:9]}")
 
         built = lake.build(logs / "kernel.json")
-        stages["kernel"] = built["seconds"]
+        took("kernel", built)
         if (limit := _limit(built)):
-            raise Stop("unverified", "kernel", f"{limit} reached while checking the submission")
+            raise _limit_stop(limit, "kernel", "while checking the submission")
         if built["returncode"] != 0:
             detail = _first_error(built)
             raise Stop("refused", "axioms" if "axiom" in detail else "kernel", detail)
 
         printed = lake.exe([str(rules["n"])], logs / "document.json")
-        stages["document"] = printed["seconds"]
+        took("document", printed)
         if (limit := _limit(printed)):
-            raise Stop("unverified", "document", f"{limit} reached while printing the submission")
+            raise _limit_stop(limit, "document", "while printing the submission")
         document = _document(printed)
         raw = document["raw"]
         record.update(printed=document, digest=digest_of(raw))
 
         (lake.tree / AUDIT).write_text(lean_modules.audit_source(raw), encoding="utf-8", newline="\n")
         audited = lake.lean(AUDIT, logs / "audit.json")
-        stages["audit"] = audited["seconds"]
+        took("audit", audited)
         if (limit := _limit(audited)):
-            raise Stop("unverified", "audit", f"{limit} reached in the audit module")
+            raise _limit_stop(limit, "audit", "in the audit module")
         if audited["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(audited["stdout"])):
             raise Stop("unverified", "audit", "the kernel did not bind the printed document to the submission: "
                                               + _first_error(audited))
@@ -372,7 +475,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         stats = {k: document[k] for k in ("well_formed", "nodes", "depth")}
         record["mirror"] = checked
         if not checked["admissible"] or {k: checked[k] for k in stats} != stats:
-            raise Stop("unverified", "mirror", "the Python mirror disagrees with the kernel-checked submission")
+            raise Stop("tool-failure", "mirror", "the Python mirror disagrees with the kernel-checked submission", deterministic=True)
         record["shape"] = shape.summary_raw(raw)
 
         try:
@@ -396,7 +499,36 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         record["price"] = json.loads(json.dumps(priced))
         lean_price = next((p for p in document["prices"] if p["n"] == rules["n"]), None)
         if lean_price is None:
-            raise Stop("unverified", "price", f"ForShor printed no Lean-model price at the board width {rules['n']}")
+            raise Stop("tool-failure", "price", f"ForShor printed no Lean-model price at the board width {rules['n']}", deterministic=True)
+
+        # The palette gate needs the document, the policy and the sha-256 of the widths module's text, all known now: run it as a dry run (its
+        # evidence goes to another directory, so a run that later stops leaves no envelope) before the Lean stages that cost minutes. The real
+        # call after the widths proof is unchanged and sets `record["envelope"]`.
+        if sto_tree is not None or mirror_fn is not None:
+            from export_v2 import tree_overlay
+            try:
+                _palette_gate(policy_json, sto_tree=sto_tree, workdir=workdir / "preflight", mirror_fn=mirror_fn, document=document,
+                              widths_sha256=sha256_bytes(lean_modules.widths_source(
+                                  rules["n"], tree_overlay.width_code(raw, rules["n"])).encode("utf-8")),
+                              forshor_commit=checkout_commit(forshor_tree))
+            except Stop:                    # the late call used to leave its evidence for "Collect compact policy diagnostics" on a refusal: keep that
+                if (workdir / "preflight" / "evidence").is_dir():
+                    shutil.copytree(workdir / "preflight" / "evidence", workdir / "evidence", dirs_exist_ok=True)
+                raise
+
+        # The advisory estimate of the full-qubits proof's kernel work (`tree_route.workload`): recorded, logged, and named by any later limit stop.
+        # It never changes a verdict (an estimator fault is only logged); `workload.REFUSE_ROWS` (None: off) is the one switch that would.
+        try:
+            from . import workload
+            record["workload"] = workload.estimate(raw)
+        except Exception as error:  # noqa: BLE001
+            print(f"workload estimate unavailable: {type(error).__name__}: {error}", file=sys.stderr)
+        else:
+            print(workload.sentence(record["workload"]), file=sys.stderr)
+            if workload.REFUSE_ROWS is not None and record["workload"]["rows"] >= workload.REFUSE_ROWS:
+                raise Stop("unverified", "preflight", f"time limit reached before any proof was started: the estimated work of the full-qubits proof, "
+                                                      f"{record['workload']['rows']:,} table-row evaluations, is more than the {workload.REFUSE_ROWS:,} "
+                                                      f"this verifier starts", check="timeout")
 
         qubit_proof = None
         axioms = axiom_report(audited)
@@ -404,14 +536,14 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         if rules["kind"] == "pp":
             extra = priced["qubits"] - 2 * rules["n"]
             if extra < 0:
-                raise Stop("unverified", "qubits", "the price claims fewer qubits than the two operands")
+                raise Stop("tool-failure", "qubits", "the price claims fewer qubits than the two operands", deterministic=True)
             (lake.tree / QUBITS).write_text(lean_modules.qubits_source(rules["n"], extra), encoding="utf-8", newline="\n")
             proved = lake.lean(QUBITS, logs / "qubits.json")
-            stages["qubits"] = proved["seconds"]
+            took("qubits", proved)
             if (limit := _limit(proved)):
-                raise Stop("unverified", "qubits", f"{limit} reached while proving the qubit count")
+                raise _limit_stop(limit, "qubits", "while proving the qubit count")
             if proved["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(proved["stdout"])):
-                raise Stop("unverified", "qubits", "the kernel did not confirm the claimed qubit count: " + _first_error(proved))
+                raise _not_confirmed("qubits", "the kernel did not confirm the claimed qubit count: ", proved)
             axioms.update(axiom_report(proved))
             required += list(lean_modules.QUBIT_OBLIGATIONS)
             qubit_proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyQubits",
@@ -422,11 +554,11 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         widths_source = lean_modules.widths_source(rules["n"], code)
         (lake.tree / WIDTHS).write_text(widths_source, encoding="utf-8", newline="\n")
         widths = lake.lean(WIDTHS, logs / "widths.json")
-        stages["widths"] = widths["seconds"]
+        took("widths", widths)
         if (limit := _limit(widths)):
-            raise Stop("unverified", "widths", f"{limit} reached while checking the tree's widths")
+            raise _limit_stop(limit, "widths", "while checking the tree's widths")
         if widths["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(widths["stdout"])):
-            raise Stop("unverified", "widths", "the kernel did not confirm the widths the price uses: " + _first_error(widths))
+            raise _not_confirmed("widths", "the kernel did not confirm the widths the price uses: ", widths)
         axioms.update(axiom_report(widths))
         required += list(lean_modules.WIDTH_OBLIGATIONS)
         widths_proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyWidths",
@@ -438,33 +570,26 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         # circuit through the tree, `orderFinding_correct_balanced`): one peak extra at both exponent widths.
         extras = (full_extras or tree_overlay.full_peak_extras)(raw)
         if len(set(extras.values())) != 1:
-            raise Stop("unverified", "full-qubits", f"the full board's peak extra differs between the exponent widths "
-                                                     f"({extras}); ForShor's claim states one number for both")
+            raise Stop("tool-failure", "full-qubits", f"the full board's peak extra differs between the exponent widths "
+                                                       f"({extras}); ForShor's claim states one number for both", deterministic=True)
         full_extra = next(iter(extras.values()))
         full_source = lean_modules.full_qubits_source(full_extra)
         (lake.tree / FULL_QUBITS).write_text(full_source, encoding="utf-8", newline="\n")
         full = lake.lean(FULL_QUBITS, logs / "full_qubits.json")
-        stages["full-qubits"] = full["seconds"]
+        took("full-qubits", full)
         if (limit := _limit(full)):
-            raise Stop("unverified", "full-qubits", f"{limit} reached while proving the full board's qubit count")
+            raise _limit_stop(limit, "full-qubits", "while proving the full board's qubit count")
         if full["returncode"] != 0 or any(m.get("severity") == "error" for m in _messages(full["stdout"])):
-            raise Stop("unverified", "full-qubits",
-                       "the kernel did not confirm the full board's qubit count: " + _first_error(full))
+            raise _not_confirmed("full-qubits", "the kernel did not confirm the full board's qubit count: ", full)
         axioms.update(axiom_report(full))
         required += list(lean_modules.FULL_QUBIT_OBLIGATIONS)
         record["fullQubitsProof"] = {"module": "ForShor.ShorVerification.Submission.TreePolicyFullQubits",
                                      "theorem": f"{lean_modules.FULL_QUBITS_NAMESPACE}.fullQubits", "extra": full_extra,
                                      "source": full_source, "sha256": sha256_bytes(full_source.encode("utf-8"))}
 
-        envelope = bands_evidence(policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn,
-                                  document=document, widths_sha256=widths_proof["sha256"],
-                                  forshor_commit=checkout_commit(forshor_tree))
+        envelope = _palette_gate(policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn, document=document,
+                                 widths_sha256=widths_proof["sha256"], forshor_commit=checkout_commit(forshor_tree))
         if envelope is not None:
-            from export_v2 import epoch
-            from export_v2.evidence import stomirror_from_envelope
-            accepted, why = stomirror_from_envelope(envelope, policy_json, epoch.model_of(), "pp")
-            if accepted is None:
-                raise Stop("refused", "mirror", f"the policy check does not accept the bands: {why}")
             record["envelope"] = envelope
 
         problems = check_axioms(axioms, required)
@@ -492,9 +617,11 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         return finish("success", "full", "kernel-checked tree submission", axioms=axioms, obligations=required,
                       claim=claim, **({"qubitsProof": qubit_proof} if qubit_proof else {}))
     except Stop as stop:
-        return finish(stop.status, stop.stage, stop.detail)
+        return finish(stop.status, stop.stage, _stop_detail(stop, record), **({"check": stop.check} if stop.check else {}))
+    except RecursionError as error:  # noqa: BLE001  (the same bytes recurse the same way)
+        return finish("tool-failure", "toolchain", f"{type(error).__name__}: {error}" + DETERMINISTIC_NOTE, check="verification")
     except Exception as error:  # noqa: BLE001  (a tool failure, never a verdict)
-        return finish("tool-failure", "toolchain", f"{type(error).__name__}: {error}")
+        return finish("tool-failure", "toolchain", f"{type(error).__name__}: {error}", check="verification")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -523,7 +650,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         summary_text = data.decode("utf-8")      # bytes in, bytes out: no newline translation, so the hash is the file's
     result = verify(args.lean_policy.read_bytes(), forshor_tree=args.forshor_tree, workdir=args.workdir,
                     board=args.board, timeout=args.timeout, sto_tree=args.sto_tree, summary=summary_text)
-    summary = {"status": result["status"], "stage": result["phase"], "detail": result["detail"]}
+    summary = {"status": result["status"], "stage": result["phase"], "detail": result["detail"],
+               **({"check": result["check"]} if result.get("check") else {})}
     if args.verification_out and result["status"] == "success":
         args.verification_out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     if args.out:

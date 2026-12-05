@@ -29,7 +29,7 @@ These are properties of how results are identified. Break one and the next submi
    A deliberate epoch change is a planned migration with a pause on submissions, not a PR.
 2. **The Lean caches.** The Lean build-cache keys hash `TableGeneration/`, `lakefile.lean`, `lake-manifest.json`, `lean-toolchain` and `evaluation/policy-trees.json` (see
    `scripts/ci/policy_environment.py`). A change to any of them, even a comment, empties the cache and a cold build can take hours; run the cache-warming workflow and wait for it
-   before accepting submissions. A PR that touches `TableGeneration/Submission/**` also runs the submission verifier on that PR.
+   before accepting submissions. PR jobs (never the warm job) fall back to the newest earlier generation when their exact key is missing, discarding it if a dependency is at another revision; do not change the cache `path:` values (they are part of the cache version and a change empties both caches). A PR that touches `TableGeneration/Submission/**` also runs the submission verifier on that PR.
 3. **The frozen records.** Do not edit `evaluation/export_v2/evidence-archive/` (its envelopes are hash-chained and carried by the live epoch's published data), the
    `submission-results` branch, `TableGeneration/Policies/Accepted`, `TableGeneration/BestKnown.lean`, or `leaderboard/` and `BENCHMARK.md` (apart from clarifying notes).
 4. **What the evidence reads.** `PROVENANCE.md` must keep the line ``upstream `main` at `<commit>` ``: the evidence for every submission records that base commit and refuses a tree whose

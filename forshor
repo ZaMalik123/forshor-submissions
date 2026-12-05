@@ -140,11 +140,31 @@ def pull_requests(branch, head_repository):
             if (pr.get('head', {}).get('repo') or {}).get('full_name', '').lower() == head_repository.lower()]
 
 
+def lane_loads():
+    """Unfinished hosted verifications per queue lane, from the public runs API. Mirrors the workflow's group rule: q1..q3 by branch prefix, anything else is q0."""
+    runs = api(f'actions/workflows/{VERIFIER.rsplit("/", 1)[-1]}/runs?event=pull_request&per_page=100')['workflow_runs']
+    load = [0] * 4
+    for item in runs:
+        if item['status'] != 'completed':
+            lane = re.match(r'submission/q([123])/', item.get('head_branch') or '')
+            load[int(lane[1]) if lane else 0] += 1
+    return load
+
+
 def submission_branch():
     identifier = uuid.uuid4().hex
     # Four fixed GitHub concurrency groups, with one active verification each.
     # Routing is only scheduling; it grants no acceptance or publishing rights.
+    # Prefer the lane with the fewest unfinished runs (ties by the random identifier,
+    # so with no queue anywhere this is exactly the random choice); any failure to
+    # read the queue falls back to the random lane: never fail a submit over scheduling.
     lane = int(identifier[-1], 16) % 4
+    try:
+        load = lane_loads()
+        quiet = [i for i in range(4) if load[i] == min(load)]
+        lane = quiet[int(identifier[-1], 16) % len(quiet)]
+    except Exception:  # noqa: BLE001
+        pass
     return f'submission/q{lane}/' + time.strftime('%Y%m%d-%H%M%S') + '-' + identifier[:8]
 
 
@@ -397,7 +417,46 @@ def setup(args):
         print(f'Checkout: {root}\nRun subsequent commands inside that directory.')
 
 
-def check(root=None, base=None):
+HOSTED_LIMITS = ('POLICY_STAGE_TIMEOUT', 'POLICY_MIRROR_TIMEOUT')
+
+
+def hosted_limits(root, base):
+    """The verification budgets (seconds) the hosted workflow at `base` sets, read from its own file so they follow main without a CLI release. Absent ones are omitted."""
+    try:
+        text = git(root, 'show', f'{base}:{VERIFIER}')
+    except UserError:
+        return {}
+    found = {}
+    for key in HOSTED_LIMITS:
+        match = re.search(rf"^\s*{key}:\s*(?:\$\{{\{{.*?\|\|\s*)?'?([0-9]+)'?(?:\s*\}}\}})?\s*$", text, re.M)
+        if match:
+            found[key] = match[1]
+    return found
+
+
+def stage_seconds(artifacts, limits):
+    """One line on where the Lean seconds went, so a tree that is slow locally (or on the runner) shows which stage and how it compares with the hosted budget.
+    Read from the verifier's own record (verification.json, written on success), or from the same sentence in a failed check's detail. None when there is neither."""
+    try:
+        record = json.loads((artifacts / 'verification.json').read_text())
+        stages = {str(name): float(seconds) for name, seconds in record['stages'].items()}
+        line = 'Lean seconds by stage: ' + ', '.join(f'{name} {seconds:g}' for name, seconds in stages.items()) + f'; {sum(stages.values()):g} s in all'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        try:
+            detail = str(json.loads((artifacts / 'intake-result.json').read_text()).get('detail', ''))
+        except (OSError, ValueError, AttributeError):
+            return None
+        match = re.search(r'\(Lean seconds by stage: [^()]*\)', detail)
+        if not match:
+            return None
+        line = match[0][1:-1]
+    if 'POLICY_STAGE_TIMEOUT' in limits:
+        line += (f'. The hosted check gives all Lean stages together {limits["POLICY_STAGE_TIMEOUT"]} s; this machine is not the runner, '
+                 'so compare stages, not totals (run ./forshor check --hosted-limits to stop at the same budget).')
+    return line
+
+
+def check(root=None, base=None, hosted=False):
     authenticate()
     root = root or repository()
     base = base or refresh_base(root)
@@ -421,6 +480,13 @@ def check(root=None, base=None):
                TABLE_GEN_BASE_REPOSITORY=REPO)
     if policy_format(root):
         env.update(prepare_policy(root, base, cache, env), TABLE_GEN_LOGIN=gh_json('api', 'user')['login'])
+    limits = hosted_limits(root, base)
+    if hosted:
+        # Opt-in only: a laptop is not the 4-vCPU runner (the kernel stage can differ by an order of magnitude either way), so stopping at the hosted
+        # budget by default would fail trees the runner accepts. Printing the seconds is the default; stopping at the budget is this flag.
+        if not limits:
+            raise UserError(f'The hosted limits could not be read from {VERIFIER} at the trusted commit; nothing was started.')
+        env.update(limits)
     artifacts = root / 'artifacts' / 'forshor' / 'verification'
     outcome = artifacts / 'table-generation-submission-result.json'
     summary = artifacts / 'table-generation-summary.md'
@@ -431,12 +497,18 @@ def check(root=None, base=None):
         logged(root, 'Checking the submission in Lean', [sys.executable, 'scripts/verifier.py',
                '--out-dir', str(artifacts)], cache, env)
     except UserError:
+        line = stage_seconds(artifacts, limits)
+        if line:
+            print(line)
         failure = first_failed_check(read_check_result(outcome))
         if failure:
             raise UserError(f'Verification failed at {check_text(failure.get("name"), "verification")}: '
                             f'{check_text(failure.get("details"), "no details available")}. '
                             f'Read {summary}') from None
         raise
+    line = stage_seconds(artifacts, limits)
+    if line:
+        print(line)
     result = read_check_result(outcome)
     if not result or result.get('status') != 'success' or result.get('phase') != 'full':
         details = summary if summary.is_file() else artifacts.parent / 'checking-the-submission-in-lean.log'
@@ -552,13 +624,26 @@ def hosted_failure(verification, result=None):
     failed = first_failed_check(result)
     if failed and verification['conclusion'] == 'failure':
         name, detail = check_text(failed.get('name'), 'verification'), str(failed.get('details', ''))
-        if name == 'memory' or re.search(r'killed: memory [\d.]+ G(?:i)?B > cap [\d.]+ G(?:i)?B', detail):
+        # The verifier's own sentence for a stop that is not a verdict (the tree route names the check after the stage: full-qubits, widths, kernel...).
+        # Keep it in step with NOT_A_VERDICT_TEXT in scripts/ci/notify_submitters.js.
+        unfinished = re.match(r'the verification could not complete \((?:a tool failed, )?not a verdict on the policy\):\s*', detail)
+        rest = detail[unfinished.end():] if unfinished else ''
+        if name == 'memory' or rest.startswith('memory limit (') or re.search(r'killed: memory [\d.]+ G(?:i)?B > cap [\d.]+ G(?:i)?B', detail):
             return ('Stopped: memory limit reached. This is not a verdict on your policy.\n'
                     "We're working towards supporting submissions that need more memory. "
                     f'A maintainer can retry verification when more capacity is available. {details_url}')
-        if name == 'timeout' or re.search(r'killed: timeout [\d.]+ s', detail):
+        if name == 'timeout' or rest.startswith('time limit reached') or re.search(r'killed: timeout [\d.]+ s', detail):
             return f'Stopped: time limit reached. This is not a verdict on your policy. {details_url}'
-        if name in {'forshor', 'check', 'threshold', 'widths', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies'}:
+        # One table with `classify` in scripts/ci/notify_submitters.js (APPLY_PLAN 3a): limits, tool/setup and recursion-depth stops are "not a verdict";
+        # every other stop the verifier cannot complete is deterministic (the same policy gives the same stop; it may need a change).
+        if unfinished:
+            tool = 'a tool failed' in unfinished.group(0) or 'maximum recursion depth has been reached' in rest or name in {'toolchain', 'setup', 'verification'}
+            if tool and '[deterministic: ' not in rest:
+                return (f'Verification could not complete (not a verdict on your policy): {check_text(rest, "see run summary")}. {details_url}')
+            # Every other stop the verifier cannot complete is deterministic: the same policy gives the same stop, and it may need a change (see the detail).
+            return (f'Verification stopped (deterministic): {check_text(rest, "see run summary")}. Running the same policy again gives the same stop, so do not '
+                    f'retry unchanged; it may need a change to your policy (see the detail), and the maintainers can say if it does not. {details_url}')
+        if name in {'forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies'}:
             return f'Proof check failed ({name}): {check_text(detail, "see run summary")}. {details_url}'
         if name in {'format', 'lexical', 'policy-source', 'summary'}:
             return f'Submission did not pass the {name} check: {check_text(detail, "see run summary")}. {details_url}'
@@ -715,7 +800,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='command', required=True)
     setup_parser = commands.add_parser('setup', help='Prepare pinned Lean and the trusted checker.')
     setup_parser.add_argument('directory', nargs='?', help='Clone a fresh checkout into this new directory first.')
-    commands.add_parser('check', help='Fully verify the edited policy locally, without committing your working files.')
+    check_parser = commands.add_parser('check', help='Fully verify the edited policy locally, without committing your working files.')
+    check_parser.add_argument('--hosted-limits', action='store_true',
+                              help="Stop at the hosted check's time budgets (read from the trusted workflow). Default: no limit, stage seconds are printed.")
     for name in ('submit', 'status'):
         p = commands.add_parser(name, help='Submit a PR and follow publication.' if name == 'submit' else 'Show or follow the last submission.')
         p.add_argument('--timeout', type=int, default=3600, help='Seconds to wait (default 3600).')
@@ -738,7 +825,7 @@ def main(argv=None):
             root = repository()
             with repository_lock(root):
                 if args.command == 'check':
-                    check(root)
+                    check(root, hosted=args.hosted_limits)
                 elif args.command == 'submit':
                     submit(args)
                 else:

@@ -300,6 +300,31 @@ class OptionalSummary(unittest.TestCase):
         (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
         return self.run_pv(env={**self.env, "ENGINE_PYTHON": str(self.tree_engine(wrong)), "TREE_ARGS": str(self.tmp / "tree-args.json")})
 
+    def stopped_tree_engine(self, out):
+        """An ENGINE_PYTHON stand-in whose tree route stops: it writes `out` as its --out file and no verification."""
+        script = self.tmp / "stub_tree_stop.py"
+        script.write_text("import json, sys\n"
+                          "a = sys.argv\n"
+                          f"open(a[a.index('--out') + 1], 'w').write(json.dumps({out!r}))\n")
+        wrapper = self.tmp / "stub_tree_stop.sh"
+        wrapper.write_text(f"#!/bin/sh\nshift 2\nexec {sys.executable} {script} \"$@\"\n")
+        wrapper.chmod(0o755)
+        return wrapper
+
+    def test_a_tree_stop_names_the_check_it_carries_and_old_results_still_name_the_stage(self):
+        """A tool failure that the tree route tags `verification` must be reported under that name (the notifier and the CLI treat it as "could
+        not complete", not as a rejection), not under the stage it stopped at; a result without the tag (an older verifier) keeps naming the stage."""
+        (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
+        for out, name in (({"status": "tool-failure", "stage": "mirror", "check": "verification", "detail": "the Python mirror disagrees [deterministic: x]",
+                            "verified": False, "refused": False, "claim": None}, "verification"),
+                          ({"status": "unverified", "stage": "mirror", "detail": "old shape", "verified": False, "refused": False, "claim": None}, "mirror")):
+            env = {**self.env, "ENGINE_PYTHON": str(self.stopped_tree_engine(out))}
+            code, result = self.run_pv(files=[pv.SUBMISSION], env=env)
+            self.assertEqual(code, 1)
+            last = result["checks"][-1]
+            self.assertEqual((last["name"], last["status"]), (name, "failure"), result["checks"])
+            self.assertTrue(last["details"].startswith("the verification could not complete (not a verdict on the policy): "), last["details"])
+
     def test_a_tree_with_a_summary_passes_the_file_to_the_tree_route_and_its_record_carries_it(self):
         """Regression: the tree route never received the summary, so the record carried none, and the publisher refused every tree that had a summary.tex
         ("Summary evidence does not match") after the whole verification had run."""
@@ -326,6 +351,29 @@ class OptionalSummary(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("does not carry the summary", result["checks"][-1]["details"])
         self.assertIsNone(result["verification"])
+
+    def test_a_tree_stopped_on_a_limit_names_the_memory_or_timeout_check_and_gets_the_banner(self):
+        """The tree route says `check` for a resource stop (its stage stays in `stage`): the check is then `memory` or `timeout`, which `summary()` and the notifier
+        already read as not-a-verdict. An older result without `check` still names the stage."""
+        for check in ("memory", "timeout"):
+            self.tree_stop = {"status": "unverified", "stage": "full-qubits", "check": check, "detail": "x reached while proving", "verified": False, "refused": False}
+            code, result = self.run_tree_stop()
+            self.assertEqual((code, result["checks"][-1]["name"], result["checks"][-1]["status"] == "success"), (1, check, False))
+            text = (self.out / "table-generation-summary.md").read_text()
+            self.assertIn("Stopped: memory limit reached" if check == "memory" else "Stopped: time limit reached", text)
+        self.tree_stop = {"status": "unverified", "stage": "widths", "detail": "d", "verified": False, "refused": False}
+        self.assertEqual(self.run_tree_stop()[1]["checks"][-1]["name"], "widths")
+
+    def run_tree_stop(self):
+        script = self.tmp / "stub_stop.py"
+        script.write_text("import json, sys\n"
+                          f"o = {self.tree_stop!r}\n"
+                          "open(sys.argv[sys.argv.index('--out') + 1], 'w').write(json.dumps(o))\n")
+        wrapper = self.tmp / "stub_stop.sh"
+        wrapper.write_text(f"#!/bin/sh\nshift 2\nexec {sys.executable} {script} \"$@\"\n")
+        wrapper.chmod(0o755)
+        (self.repo / pv.SUBMISSION).write_text("namespace TreePolicySubmission\nend TreePolicySubmission\n")
+        return self.run_pv(files=[pv.SUBMISSION], env={**self.env, "ENGINE_PYTHON": str(wrapper)})
 
     def test_a_summary_alone_is_not_a_submission(self):
         self.summary_path().write_text("hello\n")

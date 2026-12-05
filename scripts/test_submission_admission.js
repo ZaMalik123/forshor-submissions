@@ -145,3 +145,154 @@ test('the integration preserves read-only verification, global slots and PR canc
   assert.equal((workflow + gate).includes('pull_request_target'), false);
   assert.ok(gate.includes('ref: main') && gate.includes('group: forshor-submission-admission') && gate.includes('cancel-in-progress: false'));
 });
+
+// ---- cluster 5 (docs/SUBMISSION_LIMITS.md, "Admission failures"): the handshake race, typed stops, refunds
+// assert.rejects(promise, /^.../) would test "Error: <message>"; the message itself is what a reader sees.
+const rejectsWith = (promise, pattern) => assert.rejects(promise, (error) => { assert.match(error.message, pattern); return true; });
+const prWait = (r, options = {}) => wait({ github: r.github, core: r.core, context: { ...r.context, eventName: 'pull_request', runId: 10 }, attempt: 1, ...options });
+// A fake clock: the admission run appears in the listing only after `appearsAfterMs` of waiting.
+function lagging(r, appearsAfterMs, finish = {}) {
+  let clock = 0, polls = 0;
+  const admission = { ...record(10, NOW, { id: 1000, status: 'completed', conclusion: 'success' }), ...finish };
+  r.runs.length = 0;
+  r.github.rest.actions.listWorkflowRuns = async () => { polls++; return { data: { total_count: 1, workflow_runs: clock >= appearsAfterMs ? [admission] : [] } }; };
+  return { sleep: async (ms) => { clock += ms; }, clockMs: () => clock, polls: () => polls };
+}
+
+test('D-01/B-06: an admission event delivered 656 s late (and 11 minutes late) is still approved; the old 600 s window gave up', async () => {
+  for (const lateMs of [170_000, 215_000, 656_000, 11 * 60_000]) {
+    const r = rig(), t = lagging(r, lateMs);
+    await prWait(r, { sleep: t.sleep });
+    assert.ok(t.clockMs() >= lateMs && t.clockMs() < lateMs + 15_000, `approved soon after the event: ${t.clockMs()}`);
+  }
+});
+
+test('D-01: with no admission at all the step stops with the unavailable code after about 25 minutes and no more than 120 requests', async () => {
+  const r = rig(), t = lagging(r, Infinity);
+  await assert.rejects(prWait(r, { sleep: t.sleep }), (error) => {
+    assert.match(error.message, /^\[admission:unavailable\] Admission decision is unavailable after \d+ s/);
+    assert.match(error.message, /No admission run was created for this attempt/);
+    assert.equal(error.code, 'unavailable');
+    return true;
+  });
+  assert.ok(t.clockMs() >= 1_400_000 && t.clockMs() <= 1_600_000, `waited ${t.clockMs()} ms`);
+  assert.ok(t.polls() <= 120, `${t.polls()} polls`);
+});
+
+test('D-01: an admission run seen but never finished is named in the unavailable message', async () => {
+  const r = rig(), t = lagging(r, 0, { status: 'in_progress', conclusion: null });
+  await assert.rejects(prWait(r, { sleep: t.sleep, tries: 3 }), /\[admission:unavailable\].*seen but had not finished \(in_progress\): https:\/\/github\.com\//);
+});
+
+test('D-02: an admission run that ended cancelled (steps passed or not) fails at once with the cancelled code instead of polling to the deadline', async () => {
+  for (const conclusion of ['cancelled', 'timed_out', 'skipped']) {
+    const r = rig(), t = lagging(r, 0, { conclusion });
+    await rejectsWith(prWait(r, { sleep: t.sleep }), /^\[admission:cancelled\] The admission run ended .* without a decision/);
+    assert.equal(t.polls(), 1, conclusion);
+  }
+});
+
+test('D-06: transient API errors while polling cost one poll each; a long run of them is the api_error code', async () => {
+  const r = rig(), t = lagging(r, 0);
+  const real = r.github.rest.actions.listWorkflowRuns;
+  let failures = 3;
+  r.github.rest.actions.listWorkflowRuns = async (args) => { if (failures-- > 0) throw new Error('502 Bad Gateway'); return real(args); };
+  await prWait(r, { sleep: t.sleep });
+  r.github.rest.actions.listWorkflowRuns = async () => { throw new Error('502 Bad Gateway'); };
+  await rejectsWith(prWait(r, { sleep: t.sleep }), /^\[admission:api_error\] .*kept failing.*502 Bad Gateway/);
+  r.github.rest.actions.getWorkflowRun = async () => { throw new Error('ECONNRESET'); };
+  await rejectsWith(prWait(r, { sleep: t.sleep }), /^\[admission:api_error\] .*before the admission decision could be read.*ECONNRESET/);
+});
+
+test('A-04: every admission stop carries a code: refusals by decision, busy history, stale source, API errors and anything else', async () => {
+  const quota = rig();
+  quota.runs.push(...Array.from({ length: 6 }, (_, i) => record(20 + i, NOW - 1000 * (i + 1))));
+  for (let i = 0; i < 6; i++) quota.byId.set(20 + i, { status: 'completed', run_attempt: 1, html_url: 'https://github.com/s' });
+  quota.github.rest.actions.getWorkflowRunAttempt = async () => ({ data: { status: 'completed', conclusion: 'success' } });
+  assert.equal((await quota.call()).code, 'quota_hour');
+  assert.match(quota.failed[0], /^\[admission:quota_hour\] This GitHub account has reached 6 admitted/);
+  const active = rig(); active.runs.push(record(11)); active.byId.set(11, { status: 'in_progress', run_attempt: 1, html_url: 'https://github.com/active/11' });
+  assert.equal((await active.call()).code, 'quota_active');
+  assert.match(active.failed[0], /^\[admission:quota_active\]/);
+  assert.equal(decision(Array.from({ length: 20 }, (_, i) => ({ key: String(i), at: NOW - 2 * HOUR - i * 1000 })), [], LIMITS, NOW).code, 'quota_day');
+
+  const stale = rig(); stale.source.status = 'completed';
+  await rejectsWith(stale.call(), /^\[admission:stale\]/);
+  const busy = rig(); busy.github.rest.actions.listWorkflowRuns = async () => ({ data: { total_count: 1000, workflow_runs: [] } });
+  await rejectsWith(busy.call(), /^\[admission:busy\]/);
+  const api = rig(); api.github.rest.actions.listWorkflowRuns = async () => { throw Object.assign(new Error('Server Error'), { status: 502 }); };
+  await rejectsWith(api.call(), /^\[admission:api_error\] Server Error/);
+  const identity = rig(); identity.source.actor = { id: 222 }; identity.source.triggering_actor = { id: 222 };
+  await rejectsWith(identity.call(), /^\[admission:refused\] GitHub account or admission workflow identity/);
+});
+
+test('A-04/D-03: the PR step passes a refusal code through, and an uncoded refusal text is coded as refused', async () => {
+  const r = rig(), t = lagging(r, 0, { conclusion: 'failure' });
+  const coded = '[admission:quota_hour] Six attempts/hour: retry after 19:00 UTC.';
+  r.github.rest.checks.listAnnotations = async () => ({ data: [{ annotation_level: 'failure', message: coded }] });
+  await assert.rejects(prWait(r, { sleep: t.sleep }), (error) => error.message.startsWith(`${coded} Admission details`));
+  r.github.rest.checks.listAnnotations = async () => ({ data: [{ annotation_level: 'failure', message: 'Six attempts/hour.' }] });
+  await rejectsWith(prWait(r, { sleep: t.sleep }), /^\[admission:refused\] Six attempts\/hour\. Admission details/);
+  r.github.rest.actions.listJobsForWorkflowRun = async () => { throw new Error('403'); };
+  await rejectsWith(prWait(r, { sleep: t.sleep }), /^\[admission:refused\] .*reason could not be read.* Admission details/);
+});
+
+// The jobs of an earlier attempt's verification run, as listJobsForWorkflowRunAttempt shows them.
+const jobsOf = (gate, jobStatus = 'completed') => ({ data: { jobs: [{ name: 'Verify submission with Lean', status: jobStatus,
+  steps: gate === undefined ? [] : [{ name: 'Check submission quota before setup', status: gate ? 'completed' : 'in_progress', conclusion: gate }] }] } });
+function ledger(outcomes, extra = {}) {
+  const r = rig(); const gates = new Map();
+  outcomes.forEach((gate, i) => { const id = 30 + i; r.runs.push(record(id, NOW - 1000 * (i + 1))); r.byId.set(id, { status: 'completed', run_attempt: 1, html_url: `https://github.com/s/${id}` }); gates.set(id, gate); });
+  r.github.rest.actions.listJobsForWorkflowRunAttempt = async ({ run_id }) => { const g = gates.get(run_id); if (g instanceof Error) throw g; return jobsOf(g, extra.jobStatus); };
+  return r;
+}
+
+test('D-04/A-38: admitted attempts that never passed the quota step are given back, so infrastructure faults do not burn the hourly limit', async () => {
+  const r = ledger(['failure', 'failure', 'cancelled', 'skipped', 'success', 'success']);   // six records in the hour; four never got past the gate
+  const result = await r.call();
+  assert.equal(result.allowed, true, JSON.stringify(result));
+  assert.equal(r.failed.length, 0);
+});
+
+test('D-04: a refund rests on evidence: passed gates, unreadable jobs, unfinished jobs and a missing quota step all stay charged', async () => {
+  for (const [name, outcomes, extra] of [
+    ['all passed the gate', ['success', 'success', 'success', 'success', 'success', 'success'], {}],
+    ['jobs unreadable', [new Error('502'), new Error('502'), new Error('502'), new Error('502'), new Error('502'), new Error('502')], {}],
+    ['jobs still running', ['failure', 'failure', 'failure', 'failure', 'failure', 'failure'], { jobStatus: 'in_progress' }],
+    ['no quota step in that workflow file', [undefined, undefined, undefined, undefined, undefined, undefined], {}],
+    ['quota step unfinished', [null, null, null, null, null, null], {}],
+  ]) {
+    const r = ledger(outcomes, extra);
+    const result = await r.call();
+    assert.equal(result.allowed, false, name);
+    assert.equal(result.code, 'quota_hour', name);
+  }
+});
+
+test('D-04: refunds are looked up only when the account would be refused (no extra requests on the normal path)', async () => {
+  const r = ledger(['success', 'success']);
+  let lookups = 0; const real = r.github.rest.actions.listJobsForWorkflowRunAttempt;
+  r.github.rest.actions.listJobsForWorkflowRunAttempt = async (a) => { lookups++; return real(a); };
+  assert.equal((await r.call()).allowed, true);
+  assert.equal(lookups, 0);
+});
+
+test('D-04: a refunded attempt is not an "active" verification either', async () => {
+  const r = rig(); r.runs.push(record(11)); r.byId.set(11, { status: 'in_progress', run_attempt: 1, html_url: 'https://github.com/active/11' });
+  r.github.rest.actions.listJobsForWorkflowRunAttempt = async () => jobsOf('failure');
+  assert.equal((await r.call()).allowed, true);
+  r.failed.length = 0;
+  r.github.rest.actions.listJobsForWorkflowRunAttempt = async () => jobsOf('success');   // it did start verifying: still active
+  assert.equal((await r.call()).allowed, false);
+  assert.match(r.failed[0], /^\[admission:quota_active\]/);
+});
+
+test('D-32: the step and job names the notifier and the refund read are the names in the workflow file; the notifier knows every code', () => {
+  const workflow = readFileSync('.github/workflows/table-generation-submission.yml', 'utf8');
+  const notify = readFileSync('scripts/ci/notify_submitters.js', 'utf8');
+  const { GATE_STEP, VERIFY_JOB, CODES } = require('./ci/submission_admission.js');
+  assert.ok(workflow.includes(`      - name: ${GATE_STEP}\n`)); assert.ok(workflow.includes(`    name: ${VERIFY_JOB}\n`));
+  assert.ok(notify.includes(`const QUOTA_STEP = '${GATE_STEP}';`));
+  assert.ok(notify.includes(`'${VERIFY_JOB}'`));
+  for (const code of CODES) assert.ok(notify.includes(`'${code}'`), `the notifier knows ${code}`);
+});

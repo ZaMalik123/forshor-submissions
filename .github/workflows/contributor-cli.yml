@@ -10,7 +10,7 @@ jobs:
   check:
     name: Maintenance checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,12 +26,13 @@ jobs:
       - run: python3 -m pip install pytest==9.1.1
       - run: python3 -m pytest scripts/test_check_banded_policy_fast.py -q
       - run: python3 -m pytest evaluation/test_archive_policy.py -q
+      - run: python3 -m pytest evaluation/test_tree_sto_tree_reads.py -q
       - run: python3 -m pytest evaluation/tree_route/tests -q
       - run: python3 -m unittest evaluation/test_summary_tex.py
       - run: python3 scripts/test_contributor_cli.py
       - run: python3 -m py_compile forshor
       - run: node scripts/test_report_trust.js
-      - run: node --test scripts/test_submission_admission.js scripts/test_restart_submission.js
+      - run: node --test scripts/test_submission_admission.js scripts/test_restart_submission.js scripts/test_github_retry.js
       - run: node --test scripts/test_publication.js scripts/test_pr_publication.js scripts/test_policy_publication.js scripts/test_notify_submitters.js scripts/test_submission_citation.js
       - run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
       - run: python3 -m unittest discover -s scripts/backups -p 'test_*.py'

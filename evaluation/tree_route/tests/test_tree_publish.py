@@ -270,6 +270,25 @@ def test_the_kernel_record_names_the_palette_s_own_point_rule():
 
 @pytest.mark.slow
 @pytest.mark.engine
+def test_the_re_check_and_the_request_ignore_the_telemetry_key(tmp_path, monkeypatch):
+    """`telemetry` (the per-stage peaks, `verify.verify`) is data: a record with it, without it (every record verified before it existed) and with other
+    figures publishes the same request."""
+    from export_v2.evidence import EvidenceStore
+    raw = fixture("ref_mixed")["raw"]
+    v, model = record_for(tmp_path, raw)
+    assert v["telemetry"]["stages"]["kernel"]["peakTotalMiB"] == 1001                      # the scripted lake's figure
+    older = {k: x for k, x in v.items() if k != "telemetry"}
+    other = dict(v, telemetry={"capMiB": 1, "leanMemoryMiB": 1, "stages": {}, "extra": [1, 2, 3]})
+    for record in (v, older, other):
+        publish.check_record(record, model=model, store=EvidenceStore(envelope=record["envelope"]))
+    requests = [request_of(r, model, monkeypatch) for r in (v, older, other)]
+    for r in requests:
+        r["evaluation"].pop("evaluatedAt")                                                  # the wall clock of the call
+    assert requests[0] == requests[1] == requests[2]
+
+
+@pytest.mark.slow
+@pytest.mark.engine
 def test_a_record_verified_with_the_earlier_widths_text_still_publishes(tmp_path, monkeypatch):
     """The widths module gained `set_option maxRecDepth` (large trees overran the default limit). A record already verified with
     the text before that change (its source, its hash and the palette's kernel record all name that text) must still be
@@ -291,3 +310,44 @@ def test_a_record_verified_with_the_earlier_widths_text_still_publishes(tmp_path
     other["widthsProof"]["sha256"] = hashlib.sha256(other["widthsProof"]["source"].encode()).hexdigest()
     with pytest.raises(publish.TreeRefused, match="widths"):
         publish.check_record(other, model=model, store=EvidenceStore(envelope=other["envelope"]))
+
+
+@pytest.mark.slow
+@pytest.mark.engine
+def test_the_axiom_report_is_re_checked_at_publication(tmp_path):
+    """`check_record` read the report's KEYS only: a record with `sorryAx` on a module, a malformed value or no `docBinding` was accepted. It now holds
+    the report to `verify.check_axioms`, the check the verifier made, and every record that check lets through is still accepted."""
+    from export_v2.evidence import EvidenceStore
+    raw = fixture("ref_mixed")["raw"]
+    v, model = record_for(tmp_path, raw)
+
+    def check(record):
+        return publish.check_record(record, model=model, store=EvidenceStore(envelope=record["envelope"]))
+
+    def mutated(change):
+        record = copy.deepcopy(v)
+        change(record["axioms"], record)
+        return record
+
+    def refused(change, stage="axioms", match=None):
+        with pytest.raises(publish.TreeRefused, match=match) as caught:
+            check(mutated(change))
+        assert caught.value.stage == stage, caught.value
+
+    assert check(v)["raw"] == raw                                                    # the record as the verifier wrote it
+    refused(lambda a, r: a.__setitem__("TreePolicyWidths.widths", ["propext", "sorryAx"]), match="sorryAx")
+    refused(lambda a, r: a.__setitem__("TreePolicyFullQubits.fullQubits", ["Lean.ofReduceBool"]), match="ofReduceBool")
+    refused(lambda a, r: a.__setitem__("Other.thm", ["Lean.trustCompiler"]), match="trustCompiler")        # a key beyond the required ones
+    refused(lambda a, r: a.pop("TreePolicyAudit.docBinding"), match="docBinding")
+    for bad in ("propext", None, [["propext"]], [1], {"propext": 1}):
+        refused(lambda a, r, bad=bad: a.__setitem__("TreePolicyAudit.docBinding", bad), match="malformed")
+    refused(lambda a, r: r.__setitem__("axioms", ["TreePolicyAudit.docBinding"] + [k for k in a]), match="malformed")
+    # earlier refusals keep their stage: the qubit, width and full-qubit keys are still reported by their own stage first
+    refused(lambda a, r: a.pop("TreePolicyQubits.qubits"), stage="qubits")
+    refused(lambda a, r: a.pop("TreePolicyWidths.widths"), stage="widths")
+    refused(lambda a, r: a.pop("TreePolicyFullQubits.fullQubits"), stage="full-qubits")
+    # controls: what is still accepted
+    check(mutated(lambda a, r: a.__setitem__("TreePolicyAudit.docBinding", [])))                   # no axioms at all
+    check(mutated(lambda a, r: a.__setitem__("TreePolicyAudit.docBinding", ["propext", "Quot.sound", "Classical.choice"])))      # any order
+    check(mutated(lambda a, r: a.__setitem__("Extra.theorem", ["propext"])))                       # an extra key on allowed axioms
+    check(mutated(lambda a, r: r.update(unknownKey=[1, 2], stages={**r["stages"], "x": 1.5})))     # an unknown top-level key

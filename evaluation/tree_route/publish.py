@@ -22,7 +22,7 @@ import hashlib
 from typing import Any, Dict
 
 from . import VERIFICATION_SCHEMA, board as boards, lean_modules, mirror
-from .verify import digest_of
+from .verify import check_axioms, digest_of
 
 N = 2048
 BOARDS = ("pp", "full")
@@ -108,4 +108,13 @@ def check_record(v: Dict[str, Any], *, model: Dict[str, Any], store) -> Dict[str
          and full.get("theorem") == f"{lean_modules.FULL_QUBITS_NAMESPACE}.fullQubits"
          and all(name in axioms for name in lean_modules.FULL_QUBIT_OBLIGATIONS), "full-qubits",
          f"{FULL_PROOF_REFUSAL}: the record's module does not state xW + 8795 + {full_extra}")
+    # The axiom report is re-checked as the verifier checked it (`verify.check_axioms`): every module's declarations present, here including the
+    # audit's `docBinding`, and no declaration (the report may name more) on an axiom outside `ALLOWED_AXIOMS`. A consistency check of the record
+    # (it catches a verifier or parser fault, a stale or hand-edited record), not a trust boundary: the record's claim that each module compiled
+    # is taken from the job that compiled them, as before.
+    required = [*lean_modules.OBLIGATIONS, *lean_modules.QUBIT_OBLIGATIONS, *lean_modules.WIDTH_OBLIGATIONS, *lean_modules.FULL_QUBIT_OBLIGATIONS]
+    need(isinstance(axioms, dict) and all(isinstance(k, str) and isinstance(a, list) and all(isinstance(x, str) for x in a)
+                                          for k, a in axioms.items()), "axioms", "the record's axiom report is malformed")
+    problems = check_axioms(axioms, required)
+    need(not problems, "axioms", "the record's axiom report does not hold: " + "; ".join(problems))
     return {"raw": raw, "policy": policy, "mirror": evidence, "proof": proof, "widths": widths, "fullQubits": full}
