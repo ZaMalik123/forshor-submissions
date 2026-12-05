@@ -22,7 +22,7 @@ def steps(text):
 
 class PublishLane(unittest.TestCase):
     def test_the_publish_battery_and_phase_plan_skip_an_unsuccessful_verification(self):
-        # I-20: failed or cancelled verifications (17% of runs) end in `inspect` with process=false; they need neither the 55-71 s test battery nor a planner runner.
+        # A failed or cancelled verification ends in `inspect` with process=false; it needs neither the 55-71 s test battery nor a planner runner.
         text = code(WORKFLOWS["publish-results.yml"])
         battery = [s for s in steps(text) if "Test archive and recovery trust boundaries" in s]
         self.assertEqual(len(battery), 1)
@@ -35,7 +35,7 @@ class PublishLane(unittest.TestCase):
     def test_the_publisher_still_checks_out_full_history_and_keeps_the_tests_before_any_credentialed_step(self):
         text = code(WORKFLOWS["publish-results.yml"])
         publish = text.split("\n  publish:\n", 1)[1]
-        first = steps(publish)[0]
+        first = [s for s in steps(publish) if "actions/checkout@" in s][0]
         self.assertRegex(first, r"fetch-depth:\s*0")       # export_v2/epoch.py runs `git log -1 -- evaluation/engine` at publication
         self.assertLess(publish.index("Test archive and recovery trust boundaries"), publish.index("Obtain short-lived publisher identity"))
         self.assertLess(publish.index("Test archive and recovery trust boundaries"), publish.index("Inspect the exact source attempt"))
@@ -43,7 +43,7 @@ class PublishLane(unittest.TestCase):
 
 
 class PublishSilence(unittest.TestCase):
-    """LOG cluster 8: a publisher run that fails, is cancelled or times out must leave the author a reason (pr_publication.js `report`)."""
+    """A publisher run that fails, is cancelled or times out must leave the author a reason (pr_publication.js `report`)."""
 
     def publish_job(self):
         return code(WORKFLOWS["publish-results.yml"]).split("\n  publish:\n", 1)[1]
@@ -100,7 +100,7 @@ class PullRequestCode(unittest.TestCase):
                     self.assertRegex(step, r"persist-credentials:\s*false", f"{name}: a checkout keeps the token on disk:\n{step}")
 
     def test_the_restart_workflow_refuses_a_stale_base_from_main_s_own_input_list(self):
-        # I-15: the refusal compares the run's base with main on the publisher's own list of verification inputs, and has an explicit override.
+        # The refusal compares the run's base with main on the publisher's own list of verification inputs, and has an explicit override.
         text = code(WORKFLOWS["restart-submission.yml"])
         self.assertIn("scripts/ci/verification_identity.py", text.split("sparse-checkout:")[1].split("- name:")[0])
         self.assertRegex(text, r"(?m)^      allow_stale_base:\n(?:        .*\n)*?        default: false\n        type: boolean")
@@ -159,7 +159,7 @@ class PullRequestCode(unittest.TestCase):
 
 class IdentityMarker(unittest.TestCase):
     def test_verify_job_still_writes_the_identity_marker_the_publisher_compares(self):
-        # I-21: the receipt lookup is gone (it never hit), the marker is not: publication.js `archive` reads artifacts/verification-identity.json.
+        # There is no receipt lookup; the marker is what the publisher needs: publication.js `archive` reads artifacts/verification-identity.json.
         text = code(WORKFLOWS["table-generation-submission.yml"])
         self.assertNotIn("steps.reuse", text)
         marker = [s for s in steps(text) if "Record the verification identity" in s]
