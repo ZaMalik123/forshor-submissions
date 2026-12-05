@@ -81,13 +81,19 @@ def test_a_failed_build_with_no_lean_error_is_a_tool_failure_never_a_refusal(mon
     assert stop.value.stage == "tool" and not stop.value.deterministic and "not a verdict" in str(stop.value)
 
 
-@pytest.mark.parametrize("wording,stage", [("maximum recursion depth has been reached", "memory"), ("(kernel) deep recursion detected", "memory"),
-                                           ("(kernel) deterministic timeout", "timeout"), ("(deterministic) timeout at `whnf`, maximum number of heartbeats (200000)", "timeout")])
-def test_lean_reaching_its_own_limit_is_a_limit_stop(monkeypatch, tree, wording, stage):
+@pytest.mark.parametrize("wording,stage,deterministic", [
+    ("excessive memory consumption detected", "memory", False), ("(kernel) excessive memory consumption detected", "memory", False),
+    ("maximum recursion depth has been reached", "unverified", True), ("(kernel) deep recursion detected", "unverified", True),
+    ("(kernel) deterministic timeout", "unverified", True), ("(deterministic) timeout at `whnf`, maximum number of heartbeats (200000)", "unverified", True),
+    ("(kernel) interrupted", "tool", False),
+])
+def test_lean_reaching_its_own_limit_is_worded_as_on_the_tree_route(monkeypatch, tree, wording, stage, deterministic):
+    # Memory is a limit; recursion depth and heartbeats repeat on the same input, so the stop says so and is not retried unchanged.
     guard = Guard(build=record(1), build_log=POSITIONED + wording + "\n")
     with pytest.raises(intake_v2.Incomplete) as stop:
         build(monkeypatch, tree, guard)
-    assert stop.value.stage == stage and stage in intake_v2.INCOMPLETE_STAGES
+    assert stop.value.stage == stage and stop.value.deterministic is deterministic
+    assert str(stop.value).startswith(intake_v2.DETERMINISTIC_NOTE) == deterministic
 
 
 @pytest.mark.parametrize("spoof", [

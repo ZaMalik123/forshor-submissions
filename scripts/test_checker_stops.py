@@ -150,11 +150,18 @@ def test_text_that_looks_like_a_kill_cannot_turn_a_verdict_into_a_stop(monkeypat
 
 
 @BOTH
-@pytest.mark.parametrize("wording,stage", [("maximum recursion depth has been reached", "memory"), ("deep recursion detected", "memory"),
-                                           ("(kernel) deterministic timeout", "timeout"), ("(deterministic) timeout at `whnf`, maximum number of heartbeats (200000)", "timeout")])
-def test_lean_saying_it_reached_a_limit_is_a_limit_stop(monkeypatch, tmp_path, module, wording, stage):
+@pytest.mark.parametrize("wording,expected", [
+    ("excessive memory consumption detected", ("limit", "memory")), ("(kernel) excessive memory consumption detected", ("limit", "memory")),
+    ("maximum recursion depth has been reached", ("deterministic", "cert")), ("(kernel) deep recursion detected", ("deterministic", "cert")),
+    ("(kernel) deterministic timeout", ("deterministic", "cert")), ("(deterministic) timeout at `whnf`, maximum number of heartbeats (200000)", ("deterministic", "cert")),
+    ("(kernel) interrupted", ("tool", "cert")),
+])
+def test_lean_saying_it_reached_a_limit_is_the_tree_routes_class(monkeypatch, tmp_path, module, wording, expected):
+    # Lean's memory message is a memory limit; its recursion, heartbeat and stack limits repeat on the same input (deterministic); an interruption is a tool stop.
     _, record, _ = run_checker(monkeypatch, tmp_path, module, {"cert": proc(1, LEAN_ERROR + wording + "\n")})
-    assert stop_of(record) == ("limit", stage)
+    kind, stage = stop_of(record)
+    assert kind == expected[0] and (kind != "limit" or stage == expected[1])
+    assert record["verdict"] == ("rejected" if kind == "limit" else "incomplete")
 
 
 @BOTH
@@ -173,8 +180,7 @@ def test_limit_wording_outside_lean_error_lines_decides_nothing(monkeypatch, tmp
 
 
 @BOTH
-@pytest.mark.parametrize("rc,out,err", [(1, "", "error: could not write to the cache: No space left on device"), (-11, "", ""), (134, "", "Stack overflow detected. Aborting."),
-                                        (1, "", ""), (127, "", "cannot run 'lake'")])
+@pytest.mark.parametrize("rc,out,err", [(1, "", "error: could not write to the cache: No space left on device"), (-11, "", ""), (1, "", ""), (127, "", "cannot run 'lake'")])
 def test_a_failure_without_a_lean_error_message_is_a_tool_failure(monkeypatch, tmp_path, module, rc, out, err):
     for stage in ("data", "cert"):
         answers = {"data": proc(), "cert": proc()}
@@ -350,3 +356,10 @@ def test_exit_codes_tell_the_three_outcomes_apart(monkeypatch, tmp_path, module)
     assert run_checker(monkeypatch, tmp_path / "a", module, {"replay": all_theorems(module)})[0] == 0
     assert run_checker(monkeypatch, tmp_path / "b", module, {"cert": proc(1, LEAN_ERROR + "x\n")})[0] == 1
     assert run_checker(monkeypatch, tmp_path / "c", module, {"cert": proc(1, "")})[0] == 3
+
+
+@BOTH
+@pytest.mark.parametrize("rc", [134, -6, 139])
+def test_a_stack_overflow_that_ends_the_command_is_deterministic(monkeypatch, tmp_path, module, rc):
+    _, record, _ = run_checker(monkeypatch, tmp_path, module, {"cert": proc(rc, "", "Stack overflow detected. Aborting.")})
+    assert stop_of(record)[0] == "deterministic" and record["verdict"] == "incomplete"

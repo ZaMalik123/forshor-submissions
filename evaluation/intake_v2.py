@@ -1412,7 +1412,7 @@ def _guarded_lake(args: List[str], cwd: Path, timeout: float, lock_fd: int, log:
 def _not_a_verdict(returncode: Optional[int], text: str, subject: str, executable: bool = False) -> None:
     """Raise `Incomplete` when a ForShor command that failed ended in a way that is not a verdict on the policy; return when it is one.
     Decided from the command's own exit status and from the error messages Lean itself reported for a source file (`memcap.lean_stop`):
-    a limit Lean reached is a memory or time stop, and a failed build with no Lean error message at all (a crash, a full disk, a missing
+    Lean's memory limit is a memory stop, its recursion, heartbeat and stack limits are deterministic stops (the same policy stops the same way), and a failed build with no Lean error message at all (a crash, a full disk, a missing
     toolchain) is a tool failure. A refusal of the printed checks (`executable`: `lake exe`, a program that exits 1 with its message) is a
     verdict unless the program died of a signal (a negative status, or 128 and above)."""
     if executable:
@@ -1421,6 +1421,8 @@ def _not_a_verdict(returncode: Optional[int], text: str, subject: str, executabl
         return
     stop = memcap.lean_stop(subprocess.CompletedProcess([], returncode, text, ""), subject)
     if stop is not None:
+        if stop.kind == "deterministic":
+            raise Incomplete("unverified", stop.reason, deterministic=True)
         raise Incomplete(stop.kind if stop.kind in INCOMPLETE_STAGES else "tool", stop.reason)
 
 
