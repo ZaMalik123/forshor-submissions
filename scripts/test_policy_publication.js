@@ -418,11 +418,11 @@ test('parseExact reads every other value as JSON.parse does', () => {
 // and scripts/ci/test_exact_json_record.py recomputes the digest of what is written here.
 const LARGE_INTEGER_RECORD = path.join(__dirname, 'tests', 'large_integer_tree_verification.json');
 
-test('the verification record of PR 243 survives the exact read and write byte for byte', () => {
+test('a verification record with integers above 2^53 survives the exact read and write byte for byte', () => {
   const text = fs.readFileSync(LARGE_INTEGER_RECORD, 'utf8').replace(/\n$/, '');
   assert.ok(text.includes(BIG), 'the fixture carries the 70-digit point');
   assert.equal(stringifyExact(parseExact(text)), text, 'the whole record is written back as it was read');
-  assert.notEqual(JSON.stringify(JSON.parse(text)), text, 'control: JSON.parse + JSON.stringify (the defect of PR 243) does change it');
+  assert.notEqual(JSON.stringify(JSON.parse(text)), text, 'control: JSON.parse + JSON.stringify (the defect) does change it');
   assert.ok(/e\+69/.test(JSON.stringify(JSON.parse(text))), 'control: ... into exponent form');
 });
 
