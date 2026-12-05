@@ -49,12 +49,17 @@ OOM_CODES = (-9, 137)
 #: `lake build` does not forward a SIGKILLed `lean` child's code: it logs this line and exits 1; only `lake env lean` and `lake exe` forward 137.
 _LEAN_KILLED = re.compile(r"^error: Lean exited with code 137\b", re.M)
 #: An error message Lean itself reported for a source file, in Lake's form (`error: F.lean:L:C: ...`) or Lean's own (`F.lean:L:C: error: ...`).
-_LEAN_ERROR = re.compile(r"^(?:error: \S+\.lean:\d+:\d+:|\S+\.lean:\d+:\d+: error\b)", re.M)
+_LEAN_ERROR = re.compile(r"^(?:error: .+?\.lean:\d+:\d+:|.+?\.lean:\d+:\d+: error:)(?: (.*))?$")
 
 
 def lean_error_lines(*texts):
     """The lines of `texts` that are error messages Lean reported for a source file."""
     return [line for text in texts for line in text.splitlines() if _LEAN_ERROR.match(line)]
+
+
+def lean_error_messages(*texts):
+    """The first line of the message of each error Lean reported for a source file (what follows the position)."""
+    return [match.group(1) or "" for text in texts for line in text.splitlines() if (match := _LEAN_ERROR.match(line))]
 
 
 def sigkill_code(returncode, *texts):
@@ -69,10 +74,11 @@ def sigkill_code(returncode, *texts):
 
 # --- what a stopped Lean command means -------------------------------------------------------------------------------
 #: Lean's own wordings for reaching one of its limits. Read only from the error messages Lean reported for a source file
-#: (`lean_error_lines`), and only to reach a limit stop: an error message that is none of these is not a limit.
-_LEAN_MEMORY = re.compile(r"maximum recursion depth has been reached|deep recursion detected|stack overflow|out of memory|"
-                          r"excessive memory consumption detected", re.I)
-_LEAN_TIME = re.compile(r"maximum number of heartbeats|\(deterministic\) timeout|\(kernel\) deterministic timeout", re.I)
+#: (`lean_error_messages`), only where the message BEGINS with the wording (Lean's own limit errors do; a message that merely quotes
+#: some text does not), and only to reach a limit stop: an error message that is none of these is not a limit.
+_LEAN_MEMORY = re.compile(r"(?:\(kernel\) )?(?:maximum recursion depth has been reached|deep recursion detected|out of memory|"
+                          r"excessive memory consumption detected)", re.I)
+_LEAN_TIME = re.compile(r"(?:\(kernel\) )?(?:\(deterministic\) timeout|deterministic timeout|maximum number of heartbeats)", re.I)
 DETAIL_TAIL = 3000
 
 
@@ -88,10 +94,10 @@ class LeanStop(Exception):
 
 def lean_limit(*texts):
     """`memory` or `timeout` when a Lean error message in `texts` says Lean reached one of its limits, else None."""
-    errors = lean_error_lines(*texts)
-    if any(_LEAN_MEMORY.search(line) for line in errors):
+    messages = lean_error_messages(*texts)
+    if any(_LEAN_MEMORY.match(message) for message in messages):
         return "memory"
-    if any(_LEAN_TIME.search(line) for line in errors):
+    if any(_LEAN_TIME.match(message) for message in messages):
         return "timeout"
     return None
 
@@ -131,7 +137,7 @@ def exception_stop(error, doing="the checker"):
 
 
 def apply_stop(record, stop):
-    """Write a `LeanStop` into a checker's record. A limit keeps the shape of every earlier record (`verdict: rejected`, the stage `memory` or
+    """Write a `LeanStop` into a checker's record. A limit keeps the record shape consumers read (`verdict: rejected`, the stage `memory` or
     `timeout`) because the intake reads those two stages as resource stops; a tool or deterministic stop is `verdict: incomplete`."""
     if stop.kind in ("memory", "timeout"):
         record["verdict"] = "rejected"

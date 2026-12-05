@@ -158,6 +158,14 @@ def test_lean_saying_it_reached_a_limit_is_a_limit_stop(monkeypatch, tmp_path, m
 
 
 @BOTH
+@pytest.mark.parametrize("message", ["type mismatch: maximum recursion depth has been reached", 'the string "(kernel) deterministic timeout" is not a Nat',
+                                     "unsolved goals\n(deterministic) timeout at `whnf`"])
+def test_limit_wording_quoted_inside_a_message_decides_nothing(monkeypatch, tmp_path, module, message):
+    _, record, _ = run_checker(monkeypatch, tmp_path, module, {"cert": proc(1, LEAN_ERROR + message + "\n")})
+    assert stop_of(record) == ("verdict", "cert")
+
+
+@BOTH
 def test_limit_wording_outside_lean_error_lines_decides_nothing(monkeypatch, tmp_path, module):
     printed = "maximum recursion depth has been reached\n" + LEAN_ERROR + "type mismatch\n"
     _, record, _ = run_checker(monkeypatch, tmp_path, module, {"cert": proc(1, printed)})
