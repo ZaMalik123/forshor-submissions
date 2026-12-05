@@ -117,7 +117,7 @@ def test_the_early_hash_is_the_hash_of_the_text_the_widths_proof_states(tmp_path
 
 
 def test_a_refused_palette_still_leaves_the_evidence_the_diagnostics_step_collects(tmp_path, monkeypatch):
-    """R2: the late gate wrote `work/evidence/*.json` (uploaded as `mirror-diagnostics`) even when it refused (bad STO pins, a palette the policy
+    """The late gate writes `work/evidence/*.json` (uploaded as `mirror-diagnostics`) even when it refused (bad STO pins, a palette the policy
     check rejects); the early dry run writes to `work/preflight/evidence`, so a refusal copies it to the place the workflow collects from."""
     def refusing(policy_json, board, sto, out, fast=False):
         out.mkdir(parents=True, exist_ok=True)

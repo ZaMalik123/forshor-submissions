@@ -25,8 +25,8 @@ pytestmark = pytest.mark.engine
 ALL = ["kernel", "document", "audit", "qubits", "widths", "full-qubits"]
 #: (rows, visits) of the recorded trees, as counted by the lens' independent emulation of the Lean walk (`emu.py`) and by this module.
 RECORDED = {"anneal_free_min_qt": (1_390_030, 87_075), "narrow_live_min_t": (1_213_010, 84_403)}
-#: The same trees counted once per DISTINCT call (the root-table text of item I-01; 33,367 visits is the audit's count for the anneal fixture's 64 roots).
-RECORDED_ROOTS = {"anneal_free_min_qt": (511_094, 33_367), "ssenge_243": (160_923, 5_990)}
+#: The same trees counted once per DISTINCT call (the root-table text; 33,367 visits for the anneal fixture's 64 roots).
+RECORDED_ROOTS = {"anneal_free_min_qt": (511_094, 33_367), "passed_17_nodes": (160_923, 5_990)}
 
 
 def reference_walk(raw, distinct=False):
@@ -78,8 +78,8 @@ def test_the_estimate_matches_the_recorded_trees():
         assert sum(got["byBand"].values()) == got["rows"] and got["ratio"] == round(rows / workload.REFERENCE["rows"]["nomemo"], 2)
 
 
-def test_the_estimate_of_submission_243_is_the_reference_work():
-    raw = fixture("ssenge_243")["raw"]
+def test_the_estimate_of_the_passed_fixture_is_the_reference_work():
+    raw = fixture("passed_17_nodes")["raw"]
     for text in ("nomemo", "roots"):
         got = workload.estimate(raw, text=text)
         assert (got["rows"], got["visits"]) == (workload.REFERENCE["rows"][text], workload.REFERENCE["visits"][text]), text
@@ -171,7 +171,7 @@ def test_the_refusal_switch_ships_off():
 
 def test_a_stop_after_the_estimate_names_the_estimate(tmp_path):
     rows = mixed_rows()
-    for stage in ("qubits", "widths"):         # R2: the estimate is about the full-qubits proof; a limit at another stage does not name it
+    for stage in ("qubits", "widths"):         # the estimate is about the full-qubits proof; a limit at another stage does not name it
         result, _ = run(tmp_path / stage, timeout_at=stage)
         assert (result["status"], result["phase"]) == ("unverified", stage)
         assert "time limit reached" in result["detail"] and "Estimated work" not in result["detail"]

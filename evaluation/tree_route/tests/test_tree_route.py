@@ -84,7 +84,7 @@ def _chain(depth: int, raw: dict | None = None) -> dict:
 
 
 def _parse_recursive(tree):
-    """The recursive definition `mirror.parse_tree` had before it became iterative (kept here as the reference)."""
+    """The recursive definition of `mirror.parse_tree`, kept here as the reference the iterative one is compared with."""
     def parse(position):
         if position >= len(tree):
             raise mirror.BadDocument("tree: truncated")
@@ -492,6 +492,9 @@ def run(tmp_path, doc=None, source=None, summary=None, **lake):
                          full_extras=lambda raw: {4095: 416, 4096: 416}, **({"summary": summary} if summary is not None else {})), fake
 
 
+#: How `lake build` reports an error in the submitted file.
+KERNEL_ERROR = "error: ./././ForShor/ShorVerification/Submission/TreePolicyTemplate.lean:3:4: unsolved goals\n  wellFormed: decide failed\nerror: build failed\n"
+
 SUMMARY_KEYS = ("summarySource", "summarySha256", "summaryBytes")
 
 
@@ -550,17 +553,17 @@ def test_a_well_formed_mixed_tree_is_verified_with_its_proved_qubit_count(tmp_pa
 def test_stages_refuse_or_withhold_at_the_stage_that_fails(tmp_path):
     # Fails if a stage's failure is reported under another stage or status.
     assert run(tmp_path / "a", source="namespace PolicySubmission\n")[0]["phase"] == "source"
-    kernel = run(tmp_path / "b", build_rc=1, build_out="error: wellFormed: decide failed")[0]
-    assert (kernel["status"], kernel["phase"]) == ("refused", "kernel")
+    kernel = run(tmp_path / "b", build_rc=1, build_out=KERNEL_ERROR)[0]
+    assert (kernel["status"], kernel["phase"], kernel["fault"]) == ("refused", "kernel", "verdict")
     audit = run(tmp_path / "c", audit_ok=False)[0]
-    assert (audit["status"], audit["phase"]) == ("unverified", "audit")
+    assert (audit["status"], audit["phase"], audit["fault"]) == ("tool-failure", "audit", "deterministic")      # a module the platform generates: never a verdict
     qubits = run(tmp_path / "d", qubits_ok=False)[0]
-    assert (qubits["status"], qubits["phase"]) == ("refused", "qubits")   # Option R: a kernel that did not confirm the count (no Lean limit) is a verdict
+    assert (qubits["status"], qubits["phase"]) == ("refused", "qubits")   # Lean reported an error in the module that states the count: a verdict
     split = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "e" / "w",
                           lake=FakeLake(tmp_path / "e" / "tree", document()), pricer=fake_pricer,
                           full_extras=lambda raw: {4095: 416, 4096: 417})
     assert (split["status"], split["phase"], split["check"]) == ("tool-failure", "full-qubits", "verification")     # two checkers disagree: not a limit
-    assert verify.DETERMINISTIC_NOTE in split["detail"]
+    assert (split["fault"], split["deterministic"]) == ("deterministic", True)
     slow = run(tmp_path / "e", timeout_at="kernel")[0]
     assert (slow["status"], slow["phase"]) == ("unverified", "kernel") and "time limit" in slow["detail"]
     assert slow["check"] == "timeout"                       # a resource stop names its limit; the stage stays in `phase`
@@ -574,18 +577,22 @@ def test_a_kernel_stage_killed_by_the_out_of_memory_killer_is_a_memory_stop_not_
     """The runner's OOM killer takes `lean` under `lake build`; real Lake does not forward the code: it logs `error: Lean exited with code 137` and exits 1.
     That was `refused kernel`, a verdict on the tree."""
     result = run(tmp_path, build_rc=code, build_out=output)[0]
-    assert (result["status"], result["phase"], result["check"]) == ("unverified", "kernel", "memory")
+    assert (result["status"], result["phase"], result["check"], result["fault"]) == ("unverified", "kernel", "memory", "limit")
     assert "memory limit" in result["detail"] and "out-of-memory killer" in result["detail"]
 
 
-def test_a_failed_proof_is_still_a_refusal_and_names_no_limit(tmp_path):
-    for rc, text in ((1, "error: wellFormed: decide failed"), (2, "error: wellFormed: decide failed"), (-11, "error: wellFormed: decide failed"),
-                     (1, "error: Lean exited with code 1"),                              # another child code
-                     (1, "note: error: Lean exited with code 137"),                       # not at a line start
-                     (0, "error: Lean exited with code 137")):                            # a build that succeeded is not read from its text
-        result = run(tmp_path / f"{rc}-{len(text)}", build_rc=rc, build_out=text)[0]
-        if rc:
-            assert (result["status"], result["phase"]) == ("refused", "kernel") and "check" not in result, (rc, text)
+def test_a_failed_proof_is_a_refusal_only_when_lean_reports_an_error_in_the_submitted_file(tmp_path):
+    for rc in (1, 2):
+        result = run(tmp_path / f"v{rc}", build_rc=rc, build_out=KERNEL_ERROR)[0]
+        assert (result["status"], result["phase"], result["fault"]) == ("refused", "kernel", "verdict") and "check" not in result, rc
+    for index, (rc, text) in enumerate(((-11, KERNEL_ERROR),                                     # a crash is a stop, whatever was printed first
+                                        (1, "error: wellFormed: decide failed"),                    # not Lean's `file:line:col` form: nothing to attribute
+                                        (1, "error: Lean exited with code 1"), (1, ""),
+                                        (1, "error: ./././ForShor/Other/Dependency.lean:3:4: unknown constant"))):   # an error in a file the platform owns
+        result = run(tmp_path / f"s{index}", build_rc=rc, build_out=text)[0]
+        assert (result["status"], result["phase"], result["fault"]) == ("tool-failure", "kernel", "tool"), (rc, text)
+        assert result["check"] == "verification" and "stage kernel:" in result["detail"]
+    assert run(tmp_path / "ok", build_rc=0, build_out="error: Lean exited with code 137")[0]["phase"] != "kernel", "a build that succeeded is not read from its text"
 
 
 def test_the_command_line_summary_carries_the_limit_check_only_when_there_is_one(tmp_path, monkeypatch):
@@ -629,9 +636,9 @@ def test_a_stopped_run_names_peak_memory_in_its_detail(tmp_path):
     assert ("Lean seconds by stage: kernel 1, document 1, audit 1, qubits 1, widths 1, full-qubits 1; "
             "peak memory MiB by stage (resident + swapped): kernel 1001, document 2002, audit 3003, qubits 4004, widths 5005, full-qubits 6006; ") in result["detail"]
     assert "of the 2400 s budget" in result["detail"]
-    nothing = run(tmp_path / "n", build_rc=1, build_out="error: wellFormed: decide failed")[0]
+    nothing = run(tmp_path / "n", build_rc=1, build_out=KERNEL_ERROR)[0]
     assert "peak memory MiB by stage (resident + swapped): kernel 1001;" in nothing["detail"]
-    quiet = run(tmp_path / "q", build_rc=1, build_out="error: x", peaks=False)[0]                 # a lake that reports no peaks adds no sentence
+    quiet = run(tmp_path / "q", build_rc=1, build_out=KERNEL_ERROR, peaks=False)[0]                 # a lake that reports no peaks adds no sentence
     assert "peak memory" not in quiet["detail"] and "Lean seconds by stage: kernel 1;" in quiet["detail"]
     assert result["telemetry"]["stages"]["kernel"]["peakTotalMiB"] == 1001                           # also on a stop
 
@@ -648,7 +655,7 @@ def test_a_printed_document_the_mirror_disagrees_with_is_a_deterministic_tool_fa
     doc["nodes"] = 4
     result = run(tmp_path, doc=doc)[0]
     assert (result["status"], result["phase"], result["check"]) == ("tool-failure", "mirror", "verification")
-    assert result["detail"].count(verify.DETERMINISTIC_NOTE) == 1 and "Lean seconds by stage" in result["detail"]
+    assert (result["fault"], result["deterministic"]) == ("deterministic", True) and "Lean seconds by stage" in result["detail"]
     assert verify.EXIT[result["status"]] == 2
 
 
@@ -660,96 +667,95 @@ def test_the_other_deterministic_stops_say_so_too(tmp_path):
     negative = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "a" / "w",
                              lake=FakeLake(tmp_path / "a" / "t", document()), pricer=cheap, full_extras=lambda raw: {4095: 416, 4096: 416})
     assert (negative["status"], negative["phase"], negative["check"]) == ("tool-failure", "qubits", "verification")
-    assert verify.DETERMINISTIC_NOTE in negative["detail"]
+    assert negative["fault"] == "deterministic" and negative["deterministic"]
     other_width = document(n=1024)
     noprice = run(tmp_path / "b", doc=other_width)[0]
     assert (noprice["status"], noprice["phase"], noprice["check"]) == ("tool-failure", "price", "verification")
-    assert verify.DETERMINISTIC_NOTE in noprice["detail"]
+    assert noprice["fault"] == "deterministic" and noprice["deterministic"]
 
 
 def test_limit_stops_and_verdicts_keep_their_status_and_carry_no_retry_note(tmp_path):
     """Controls: a limit is still `unverified` (only a limit change helps), a kernel error is still a `refused` verdict; neither is a
     deterministic tool failure."""
     slow = run(tmp_path / "a", timeout_at="audit")[0]
-    assert (slow["status"], slow["phase"]) == ("unverified", "audit") and "[deterministic:" not in slow["detail"]
-    refused = run(tmp_path / "b", build_rc=1, build_out="error: wellFormed: decide failed")[0]
-    assert refused["status"] == "refused" and "check" not in refused and "[deterministic:" not in refused["detail"]
+    assert (slow["status"], slow["phase"], slow["fault"], slow["deterministic"]) == ("unverified", "audit", "limit", False)
+    refused = run(tmp_path / "b", build_rc=1, build_out=KERNEL_ERROR)[0]
+    assert refused["status"] == "refused" and "check" not in refused and not refused["deterministic"]
 
 
-def test_a_kernel_that_did_not_confirm_a_proof_is_a_verdict_unless_lean_hit_one_of_its_limits():
-    """D7: `unverified` is a limit (no verdict, "could not complete"); a generated proof the kernel does not accept is a verdict (`refused`, a rejection).
-    Lean's own recursion, heartbeat and stack limits stay `unverified`. Fails if the three `did not confirm` stops go back to `unverified`."""
-    genuine = {"stdout": "", "stderr": "error: tactic 'decide' proved that the proposition is false", "returncode": 1}
-    for text in ("maximum recursion depth has been reached", "(deterministic) timeout at `whnf`, maximum number of heartbeats (200000) has been reached",
-                 "Stack overflow detected. Aborting."):
-        limited = {"stdout": "", "stderr": f"error: {text}", "returncode": 1}
-        stop = verify._not_confirmed("widths", "the kernel did not confirm the widths the price uses: ", limited)
-        assert (stop.status, stop.stage, stop.check, stop.deterministic) == ("unverified", "widths", None, False), text
-    for stage in ("qubits", "widths", "full-qubits"):
-        stop = verify._not_confirmed(stage, "the kernel did not confirm the claim: ", genuine)
-        assert (stop.status, stop.stage, stop.check) == ("refused", stage, None)
-        assert stop.detail.startswith("the kernel did not confirm the claim: error: tactic 'decide'")
-        assert verify.EXIT[stop.status] == 1
-
-
-def test_a_recursion_error_or_any_exception_is_a_tool_failure_named_verification(tmp_path, monkeypatch):
+def test_an_exception_in_the_verifiers_own_code_is_never_a_verdict_and_is_deterministic_only_when_it_repeats(tmp_path, monkeypatch):
+    """The stage is named, the exception's type and message are shown, no traceback; a repeat of the same exception on the same bytes is deterministic."""
     doc = document()
-
     def deep(raw):
         raise RecursionError("maximum recursion depth exceeded")
     monkeypatch.setattr(mirror, "check_raw", deep)
     result = run(tmp_path / "a", doc=doc)[0]
-    assert (result["status"], result["phase"], result["check"]) == ("tool-failure", "toolchain", "verification")
-    assert result["detail"].startswith("RecursionError: maximum recursion depth exceeded") and verify.DETERMINISTIC_NOTE in result["detail"]
+    assert (result["status"], result["phase"], result["check"], result["fault"], result["deterministic"]) == (
+        "tool-failure", "mirror", "verification", "deterministic", True)
+    assert "stage mirror: RecursionError: maximum recursion depth exceeded" in result["detail"] and "Traceback" not in result["detail"]
+
+    def keyed(raw):
+        raise KeyError("leaf")
+    monkeypatch.setattr(mirror, "check_raw", keyed)
+    result = run(tmp_path / "b", doc=doc)[0]
+    assert (result["fault"], result["deterministic"]) == ("deterministic", True) and "KeyError: 'leaf'" in result["detail"]
+
+    calls = []
+
+    def once(raw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("flaky")
+        return {"admissible": True, "problems": [], "well_formed": True, "nodes": 3, "depth": 2}
+    monkeypatch.setattr(mirror, "check_raw", once)
+    result = run(tmp_path / "c", doc=doc)[0]
+    assert (result["fault"], result["deterministic"]) == ("tool", False) and "ValueError: flaky" in result["detail"], "a repeat that succeeds is a transient fault"
 
     def broken(raw):
         raise OSError("disk full")
     monkeypatch.setattr(mirror, "check_raw", broken)
-    result = run(tmp_path / "b", doc=doc)[0]
-    assert (result["status"], result["check"]) == ("tool-failure", "verification")
-    assert "OSError: disk full" in result["detail"] and verify.DETERMINISTIC_NOTE not in result["detail"], "a transient fault may be retried"
+    result = run(tmp_path / "d", doc=doc)[0]
+    assert (result["status"], result["check"], result["fault"], result["deterministic"]) == ("tool-failure", "verification", "tool", False)
+    assert "OSError: disk full" in result["detail"], "a fault of the machine may be retried"
+
+    def exhausted(raw):
+        raise MemoryError()
+    monkeypatch.setattr(mirror, "check_raw", exhausted)
+    result = run(tmp_path / "e", doc=doc)[0]
+    assert (result["status"], result["check"], result["fault"]) == ("unverified", "memory", "limit") and "memory limit" in result["detail"]
 
 
-def test_a_deterministic_stops_note_always_fits_the_900_characters_a_check_keeps():
-    """`policy_verifier.tree_stop_check` keeps the first DETAIL_CHARS (900) of a stop's detail, and the notifier and the CLI tell a deterministic stop from a
-    retryable tool failure by the note inside it. Every `Stop(..., deterministic=True)` in verify.py, the RecursionError handler, and the longest stage
-    suffix `finish` can append must therefore end inside the budget; this fails when a future deterministic stop gets a long message (the stops today
-    end at about 580 characters; the longest, the peak-extras stop, with two 5-digit extras). Each formatted value counts as 60 characters."""
-    import ast
-    from scripts import policy_verifier
-    budget = policy_verifier.DETAIL_CHARS
-    tree = ast.parse(Path(verify.__file__).read_text(encoding="utf-8"))
+def test_an_exception_in_the_pricer_or_the_board_rules_is_a_stop_not_a_rejection(tmp_path):
+    doc = document()
 
-    def size(node) -> int:
-        if isinstance(node, ast.Constant):
-            return len(str(node.value))
-        if isinstance(node, ast.JoinedStr):
-            return sum(size(part) if isinstance(part, ast.Constant) else 60 for part in node.values)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-            return size(node.left) + size(node.right)
-        raise AssertionError(f"a deterministic stop's detail must be a literal, an f-string or a sum of them (line {node.lineno}); measure it by hand")
+    def bad_pricer(raw, rules, deltas):
+        raise ValueError("tree too deep to price")
+    fake = FakeLake(tmp_path / "t", doc)
+    result = verify.verify(starter.template(doc["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "w", lake=fake, pricer=bad_pricer,
+                           full_extras=lambda raw: {4095: 416, 4096: 416})
+    assert (result["status"], result["fault"], result["deterministic"], result["phase"]) == ("tool-failure", "deterministic", True, "price")
+    assert not result["status"] == "refused" and "ValueError: tree too deep to price" in result["detail"]
 
-    sites = [size(call.args[2]) for call in ast.walk(tree) if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "Stop"
-             and any(k.arg == "deterministic" and getattr(k.value, "value", None) is True for k in call.keywords)]
-    assert len(sites) == 4, "mirror, price, negative extra, peak extras: a new deterministic stop must be listed here with its length"
-    worst = {name: {"peakTotalMiB": 99_999_999} for name in ("kernel", "document", "audit", "qubits", "widths", "full-qubits")}
-    suffix = len(verify.budget_note({name: 2399.99 for name in worst}, worst, 86_400, 86_400))
-    recursion = len("RecursionError: ") + 200                       # CPython's own message is about 50 characters
-    for detail in sites + [recursion]:
-        assert detail + len(verify.DETERMINISTIC_NOTE) + suffix <= budget, (detail, len(verify.DETERMINISTIC_NOTE), suffix, budget)
+
+def test_a_pin_mismatch_is_a_deterministic_stop_of_the_verification_and_never_a_rejection():
+    stop = verify._pin_stop("0123456789abcdef", "fedcba9876543210")
+    assert (stop.status, stop.stage, stop.fault, stop.deterministic, stop.check) == ("tool-failure", "setup", "deterministic", True, "verification")
+    assert "012345678" in stop.detail and "fedcba987" in stop.detail and "inconsistent" in stop.detail
+    assert verify._pin_stop(None, "fedcba9876543210").fault == "deterministic"
 
 
 def test_the_command_line_result_carries_the_check(tmp_path, monkeypatch):
-    stopped = {"status": "tool-failure", "phase": "mirror", "detail": "d", "check": "verification"}
+    stopped = {"status": "tool-failure", "phase": "mirror", "detail": "d", "check": "verification", "fault": "deterministic", "deterministic": True}
     monkeypatch.setattr(verify, "verify", lambda *a, **k: stopped)
     source, out = tmp_path / "Policy.lean", tmp_path / "out.json"
     source.write_bytes(b"x")
     code = verify.main(["--lean-policy", str(source), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
     written = json.loads(out.read_text())
     assert code == verify.EXIT["tool-failure"] and written["check"] == "verification" and written["status"] == "tool-failure" and not written["verified"]
+    assert (written["fault"], written["deterministic"]) == ("deterministic", True)
     monkeypatch.setattr(verify, "verify", lambda *a, **k: {"status": "refused", "phase": "kernel", "detail": "d"})
     verify.main(["--lean-policy", str(source), "--forshor-tree", str(tmp_path), "--workdir", str(tmp_path / "w"), "--out", str(out)])
-    assert "check" not in json.loads(out.read_text()), "no check key unless the stop carries one: older consumers see the old shape"
+    assert "check" not in json.loads(out.read_text()), "no check key unless the stop carries one"
 
 
 @pytest.mark.engine
