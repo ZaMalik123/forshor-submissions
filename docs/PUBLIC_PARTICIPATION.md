@@ -34,8 +34,9 @@ queue can wait while another is idle; this is not a shared work-stealing queue.
 Publication has its own single queue with 100 waiting jobs. Organization-wide
 runner limits can further reduce available capacity.
 
-The 90-minute verifier limit covers setup, ForShor, and the STO mirror together.
-The mirror also has a 10-minute overall limit. The 40-minute `POLICY_STAGE_TIMEOUT` is the tree route's total Lean budget and bounds
+The 90-minute verifier limit covers setup, ForShor, and the STO mirror together, under one deadline: the job start plus 90 minutes minus a 420 s reporting reserve.
+Every Lean cap is taken from what is left of it, so the job always writes its result before the platform could cancel it (see [POLICY_CI.md](POLICY_CI.md), "The job deadline").
+The mirror is limited to 10 minutes. The 40-minute `POLICY_STAGE_TIMEOUT` is the tree route's total Lean budget at most (it shrinks when setup or the admission wait used time) and bounds
 individual STO replay stages; it does not set a ForShor deadline. The separately trusted main cache warmer may
 take up to 180 minutes; that is maintenance, not a per-submission allowance.
 Warm the pinned caches before testing the largest supported policies. Cold
@@ -45,10 +46,10 @@ trusted dependency caches.
 
 An updated commit cancels only the older verification of that same PR. The
 publisher is never automatically canceled during archive or snapshot writes.
-Timeouts, exhausted queues and missing artifacts are visible failures, not
-mathematical rejections. Retry a canceled queued verification after capacity is
-available. Rerunning upstream jobs requires a maintainer. If Lean passed and
-publication failed, a maintainer reruns the publisher rather than Lean; the
+A time or memory limit, a tool failure, an exhausted queue and a missing artifact are visible stops, not
+mathematical rejections: the PR comment says so and says what to do for each class (see [CLI.md](CLI.md)). Retry a canceled queued verification after capacity is
+available. Rerunning upstream jobs requires a maintainer, and a verification re-run is refused once the verification inputs on `main` changed since the pull request's base (the author pushes a new commit instead). If Lean passed and
+publication failed, a maintainer reruns the publisher rather than Lean; the accepted verification is reused, and the
 participant follows with `./forshor status --watch`. This bounded queue cannot absorb a 10,000-submission burst.
 
 ## Rules enforced by GitHub
