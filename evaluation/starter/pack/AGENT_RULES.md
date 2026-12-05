@@ -6,21 +6,24 @@
 - Use it when you prepare a ForShor challenge submission for a human.
 - Each rule has a stable id, `RULE-nnn`.
 - Each section groups rules of one kind.
-- Tell the human the true state of the work.
+- If a document of the `forshor-submissions` repository differs from this document, follow that document (RULE-234).
+- Tell the human the actual result of each check.
 
 ## Warnings
 
-WARNING: Do not run a submitted file or a pull request artifact with credentials in the environment (RULE-145).
+WARNING: Do not run code from a pull request of another account with credentials in the environment (RULE-200).
 
-WARNING: Do not edit any file under `evaluation/engine/` (RULE-148).
+WARNING: Do not edit any file under `evaluation/engine/` (RULE-203).
 
-WARNING: Run `./forshor submit` only when the human asks you to submit (RULE-143).
+WARNING: Run `./forshor submit` only when the human asks you to submit (RULE-198).
 
-CAUTION: A hosted check that fails still uses quota (RULE-137).
+CAUTION: A hosted check that fails uses quota (RULE-189).
 
-CAUTION: A stop is not a refusal and is not a pass (RULE-131).
+CAUTION: A stop is not a refusal, and a stop is not a pass (RULE-178).
 
-CAUTION: A local price is a preview, and the boards decide the price (RULE-122).
+CAUTION: A local price can be different from the board price (RULE-161).
+
+CAUTION: The `slicedAdd` line changes the price (RULE-080).
 
 ## Glossary
 
@@ -28,14 +31,48 @@ CAUTION: A local price is a preview, and the boards decide the price (RULE-122).
 
 | Term | Meaning in this document |
 |---|---|
-| submission | One pull request that adds `Policy.lean` and, optionally, `summary.tex`. |
-| policy | The Lean value `def policy`. It lists the bands, the thresholds, and the tables. A tree is a policy of another shape. |
-| board | A ranked list with its own score Q times T. The boards are `pp`, `ptp`, and `full`. |
-| refusal | A verdict that the submission is not valid. The message starts with `Rejected:`. |
-| stop | An end of the check that is not a verdict. A stop is a limit stop, a tool stop, or a deterministic stop. |
-| limit | A fixed number that the harness enforces. A limit stop is the stop that follows a time or memory limit. |
-| source gate | The text check of `Policy.lean` that runs before Lean compiles the file. |
-| selector | A `def` whose name starts with `submitted`, or the name `slicedAdd`. It selects a design option. |
+| human | The person who gave you the task. |
+| checkout | Your clone of `zapatacomputing/forshor-submissions`. |
+| submission | One pull request that adds `Policy.lean` and, if wanted, `summary.tex`. |
+| policy | The Lean value `def policy`. It lists the bands, the thresholds, and the tables. |
+| tables file | A JSON file that holds the tables of a band policy. The pack documents call it a `table policy JSON` file. `starter.py` reads it. |
+| band | One table and the threshold from which it applies. |
+| threshold | The width from which a band applies. |
+| `k` | The arity of a band table. It is a whole number from 2 to 8. |
+| tree | A policy that chooses a band for each call of the recursion. |
+| board | A ranked list with its own score, `Q times T`. The boards are `pp`, `ptp`, and `full`. |
+| local check | `./forshor check`. It runs on your machine. It does not use quota. |
+| hosted check | The check that runs on GitHub after the pull request exists. The harness calls it verification. It uses quota. |
+| proof check | The Lean stage of a check. A failure gives `Rejected: proof check failed`. |
+| source gate | The text check of `Policy.lean` before Lean builds the file. |
+| refusal | A message that says the submission is not valid. It starts with `Rejected:`. A source gate message is a refusal. It follows `Rejected: submission not accepted`. |
+| stop | An end of a check that is not a verdict. A stop is a limit stop, a tool stop, or a deterministic stop. |
+| limit stop | A stop that follows a time limit or a memory limit. |
+| quota | The number of hosted checks that the harness allows for one GitHub account. |
+| selector | A `def` that selects a design option. Table 5 lists the names. |
+| design option | A choice that changes the circuit that the harness prices. |
+| readout | How the run reads the exponent. The default is `.coherent`. The option is `.semiclassical`. |
+| QFT family | A group of QFT transforms of the run. The families are `data`, `work`, `scratch`, `exponent`, and `comparator`. |
+| full-run design | The record `submittedFullRunDesign`. It sets QFT families, steps, and synthesis methods. |
+| catalytic step | A step of a full-run design in the form `stepN := some (.catalytic ⟨...⟩)`. |
+| synthesis method | A rule that prices a rotation. Table 6 lists the methods. |
+| HRS comparator | The streamed comparator that `submittedComparator := .hrsPPHybrid` selects. |
+| driver | The record `submittedAqftDriver`. It sets approximate QFT roles. |
+| leaf | The record `submittedPhaseLeaf`. It selects how the harness prices a leaf rotation. |
+
+## Setup
+
+Do these steps in order before the first check.
+
+1. Install Python 3.12, Git, and GitHub CLI (`gh`). `./forshor` needs Python 3.12 or newer. The pack needs Python 3.11 or 3.12.
+2. Ask the human to sign in to GitHub: `gh auth login --hostname github.com`. `./forshor` stops with a message when you did not sign in to GitHub.
+3. In the pack directory, make a virtual environment: `python3.12 -m venv .venv`. Then run `. .venv/bin/activate`.
+4. Install the pack requirements: `pip install -r requirements.txt`. Do not run `pip install qualtran`.
+5. Run `python starter.py examples --check`. Make sure that every example prints `MATCHES`. If an example prints `DIFFERS FROM`, stop. Tell the human. Do not price a policy.
+6. Clone the checkout: `gh repo clone zapatacomputing/forshor-submissions`. Work inside the clone.
+7. Ask the human before you run `./forshor setup` in the checkout for the first time. Then run it.
+8. `./forshor submit` creates a fork on the GitHub account of the human, if the account has none. It pushes a branch of the name `submission/...` to the fork.
+9. `./forshor submit` opens a public pull request. The pull request starts a hosted check, and the check uses quota.
 
 ## How to use the rules
 
@@ -44,109 +81,125 @@ CAUTION: A local price is a preview, and the boards decide the price (RULE-122).
 3. Use the tables when a rule names a table.
 4. Use the checklist at the end before you submit.
 
-Each rule names one action or one fact. A rule that names an `R:` id gives the refusal id that the harness prints. Quote the text of a refusal exactly.
+Each rule names one action or one fact. A rule that names an `R:` id gives the id that the harness prints. Copy the text of a refusal without changes.
 
 ## A. The submission and its files
 
-A submission is one pull request. The harness reads two files from it.
+A submission is one pull request. The harness reads two files from it. A rule that starts with Advice is guidance. The harness does not enforce it.
 
 - **RULE-001** Submit one Lean file: `TableGeneration/Submission/Policy.lean`.
 - **RULE-002** Add `TableGeneration/Submission/summary.tex` only if the human wants a summary.
-- **RULE-003** Send `summary.tex` only together with `Policy.lean`.
-- **RULE-004** Change no other file in the pull request.
-- **RULE-005** Do not add a helper file under `TableGeneration/Submission/Policy/`.
-- **RULE-006** Do not delete or rename `summary.tex`.
+- **RULE-003** Send `summary.tex` only with `Policy.lean`. The harness refuses a summary alone.
+- **RULE-004** Change only `Policy.lean` and `summary.tex` in the pull request. If the human asks for another file, tell the human that the harness refuses the pull request.
+- **RULE-005** Do not add a helper file under `TableGeneration/Submission/Policy/`. A helper file is a changed file, and the harness refuses it.
+- **RULE-006** Do not delete or rename `summary.tex`. A submission can add the file or edit it.
 - **RULE-007** Make both files regular files. Do not use a symbolic link.
-- **RULE-008** Keep `Policy.lean` at 1,000,000 bytes or less.
-- **RULE-009** Keep `summary.tex` at 102,400 bytes or less.
-- **RULE-010** Do not leave `summary.tex` empty.
-- **RULE-011** Write `summary.tex` in valid UTF-8.
-- **RULE-012** Use no control character in `summary.tex`, except tab, line feed, and carriage return.
-- **RULE-013** Write LaTeX only in `summary.tex`. Do not put LaTeX in `Policy.lean`.
-- **RULE-014** Do not use `\input` or `\include` in `summary.tex`. No tool compiles or runs the file.
-- **RULE-015** Do not put private reasoning or secrets in `summary.tex`.
-- **RULE-016** Do not write a table-generator file. That format is not part of the challenge.
-- **RULE-017** Do not submit a policy that your account submitted before.
-- **RULE-018** Do not submit from an account with the handle `forshor`. The harness reserves it.
-- **RULE-019** Send the pull request from your own fork with `./forshor submit`. Do not push to the upstream `main`.
-- **RULE-020** Do not merge the pull request. The publisher closes it and does not merge it.
+- **RULE-008** Keep `Policy.lean` at 1,000,000 bytes or less. The source gate refuses a larger file.
+- **RULE-009** Write `Policy.lean` in UTF-8. A file in another encoding gives a stop.
+- **RULE-010** Keep `summary.tex` at 102,400 bytes or less.
+- **RULE-011** Do not leave `summary.tex` empty. Do not leave it with white space only.
+- **RULE-012** Write `summary.tex` in valid UTF-8.
+- **RULE-013** Use no control character in `summary.tex`, except tab, line feed, and carriage return.
+- **RULE-014** Advice: write LaTeX in `summary.tex` only. Do not put LaTeX in `Policy.lean`.
+- **RULE-015** Advice: do not use `\input` or `\include` in `summary.tex`. No tool compiles the file, so an `\input` finds no file.
+- **RULE-016** Advice: do not put private reasoning or secrets in `summary.tex`.
+- **RULE-017** Do not write a table-generator file. That format is not part of the challenge.
+- **RULE-018** Do not submit a policy that the human account submitted before. A repeat has the same tables, bands, readout, design options, leaf, and adder style.
+- **RULE-019** The publisher keeps one full-board design for each readout of one set of tables. It refuses a second design for that readout as a repeat.
+- **RULE-020** `./forshor check` does not test the repeat rules. The publisher tests them after the hosted check passes.
+- **RULE-021** Do not submit from a GitHub account with the handle `forshor`. The harness reserves the handle.
+- **RULE-022** Send the pull request from the fork of the human with `./forshor submit`. Do not push to the upstream `main`.
+- **RULE-023** Keep one open pull request for one commit. The publisher stops when two pull requests have the same head commit.
+- **RULE-024** Do not merge the pull request. The publisher closes it and does not merge it.
 
-## B. Boards
+## B. Boards and file types
 
-The harness ranks each board by the score Q times T. Lower is better. Q is the live-qubit peak. T is the T count. The size is n = 2048 and the failure budget is δ = 0.01.
+The harness ranks each board by the score `Q times T`. Lower is better. Q is the live-qubit peak. T is the T count. By owner rule, work at size n = 2048 and failure budget δ = 0.01.
 
-- **RULE-021** Put a PhaseProduct policy in `namespace PolicySubmission`. The harness prices it on the `pp` board and on the `full` board.
-- **RULE-022** Put a PhaseTripleProduct policy in `namespace PTPPolicySubmission`. It enters the `ptp` board.
-- **RULE-023** An order-finding submission (full board) must take policies that already exist on the PhaseProduct leaderboard. To add a new policy, submit it to the PhaseProduct challenge first.
-- **RULE-024** Put a tree in `namespace TreePolicySubmission`. The harness prices a tree on the `pp` board and on the `full` board.
-- **RULE-025** Do not declare widths. The board derives the exact widths.
-- **RULE-026** Use the one-qubit negation. Do not set `negation := .scratch`.
-- **RULE-027** Use from 1 to 256 bands.
-- **RULE-028** Give each band a `k` from 2 to 8.
-- **RULE-029** In a tree, give each node of a band `2k − 1` children.
-- **RULE-030** In a band policy, list the bands widest first. Make the thresholds strictly decrease.
-- **RULE-031** In a band policy, set each threshold so that the band shrinks the width where it applies. Keep `k` at most that width. The stage `threshold` refuses a band that breaks this rule.
-- **RULE-032** Prove the conditions C1 to C4 for each band with `decide +kernel`.
-- **RULE-033** Write each table so that its program consumes the points in order and restores the registers.
-- **RULE-034** Use in a PhaseTripleProduct table only the points 0, infinity, the signed powers of two, and their reciprocals.
-- **RULE-035** Use distinct points in a table.
+- **RULE-025** Put a PhaseProduct policy in `namespace PolicySubmission`. The harness prices it on the `pp` board.
+- **RULE-026** Put a PhaseTripleProduct policy in `namespace PTPPolicySubmission`. The harness prices it on the `ptp` board.
+- **RULE-027** An order-finding submission (full board) must take policies that already exist on the PhaseProduct leaderboard. To add a new policy, submit it to the PhaseProduct challenge first.
+- **RULE-028** Put a tree in `namespace TreePolicySubmission`. A tree uses the PhaseProduct board rules.
+- **RULE-029** Do not write a width ladder. The board derives the exact widths and ignores a declared ladder.
+- **RULE-030** In a band policy, do not write `widthRule := .scan`. The check prints the policy with exact widths.
+- **RULE-031** In a tree, keep the line `widthRule := .exact` in `def bands`, as the template has it. The default is `.scan`, and the board refuses `.scan`.
+- **RULE-032** Use the one-qubit negation. Do not write `negation := .scratch`.
+- **RULE-033** Use from 1 to 256 bands. The harness tests this limit after it builds the file.
+- **RULE-034** Give each band a `k` from 2 to 8. The harness tests this limit after it builds the file.
+- **RULE-035** In a tree, write each band node as `.node b m ![c0, ...]`. Use `m` equal to `2*k - 1` for band `b`, and give `m` children.
+- **RULE-036** In a band policy, list the bands widest first. Make the thresholds strictly decrease.
+- **RULE-037** Set each threshold so that the band shrinks the width where it applies. Keep `k` at most that width. Stage `threshold` refuses a band that breaks this rule.
+- **RULE-038** Read the exact ladder that `starter.py price` prints. Make sure that every arrow goes to a smaller width and that no `k` is above its width.
+- **RULE-039** Prove the conditions C1 to C4 for each band with `decide +kernel`. Do not use `decide +native`.
+- **RULE-040** Use only the axioms `propext`, `Classical.choice`, and `Quot.sound`. The audit stage refuses a proof that uses another axiom.
+- **RULE-041** Write each table so that its program consumes the points in order and restores the registers.
+- **RULE-042** In a PhaseTripleProduct table, use only the points 0, infinity, the signed powers of two, and their reciprocals.
+- **RULE-043** Use distinct points in a table.
+- **RULE-044** In a tree, expect the Lean stages to share one time budget of 2400 seconds. A tree of more than about 17 nodes can reach this limit.
+- **RULE-045** The `full-qubits` stage is the slow stage of a tree. It took 753 seconds for the largest tree known to pass.
 
 **Table 2. Namespaces, entry points, and boards**
 
 | Namespace | Entry point | Boards |
 |---|---|---|
-| `PolicySubmission` | `def policy : ShorPolicySubmission` | `pp` and `full` |
+| `PolicySubmission` | `def policy : ShorPolicySubmission` | `pp` |
 | `PTPPolicySubmission` | `def policy : PTP.PTPPolicy` | `ptp` |
-| `TreePolicySubmission` | `def policy : ShorTreeSubmission` | `pp` and `full` |
+| `TreePolicySubmission` | `def policy : ShorTreeSubmission` | `pp` |
 
 ## C. Namespaces, entry points, and the file header
 
 The namespace tells the harness which board the file is for. The entry point is the `def policy`.
 
-- **RULE-036** Declare exactly one of `namespace PolicySubmission` and `namespace PTPPolicySubmission`. Do not declare both.
-- **RULE-037** Name the entry point of a PhaseProduct policy `def policy : ShorPolicySubmission`.
-- **RULE-038** Name the entry point of a PhaseTripleProduct policy `def policy : PTP.PTPPolicy`.
-- **RULE-039** Name the entry point of a tree `def policy : ShorTreeSubmission`. Write it once, at column 0.
-- **RULE-040** Put every `import` in the header, before the first command.
-- **RULE-041** Give each `import` a module name.
-- **RULE-042** Import only the modules of Table 3 that your file type accepts.
-- **RULE-043** Start the first command after the imports with `namespace`, `open`, `section`, `end`, `def`, `abbrev`, `theorem`, `lemma`, `example`, `variable`, or `universe`.
-- **RULE-044** Open the tree namespace directly after the imports. Open no other namespace in a tree file.
-- **RULE-045** End a tree file with one `end TreePolicySubmission`. Write nothing after it.
-- **RULE-046** Import `ForShor.ShorVerification.Framework.Policy` in a tree file. Import each module once.
-- **RULE-047** Do not use `_root_`, `private`, `mutual`, `include`, `local`, or `scoped` in a tree file.
-- **RULE-048** Do not use `@[` in a tree file.
-- **RULE-049** Do not declare a name that starts with `policy.` in a tree file.
+- **RULE-046** Declare exactly one of the three namespaces of Table 2. Do not declare two of them.
+- **RULE-047** Do not write a line that starts with `namespace PolicySubmission`, `namespace PTPPolicySubmission`, or `namespace TreePolicySubmission` in a comment. The harness reads these lines in comments too.
+- **RULE-048** Name the entry point of a PhaseProduct policy `def policy : ShorPolicySubmission`.
+- **RULE-049** Name the entry point of a PhaseTripleProduct policy `def policy : PTP.PTPPolicy`.
+- **RULE-050** Name the entry point of a tree `def policy : ShorTreeSubmission`. Write it once, at column 0.
+- **RULE-051** Put every `import` in the header, before the first command.
+- **RULE-052** Give each `import` a module name.
+- **RULE-053** Copy the imports of the shipped template for your file type. Add an import of Table 3 only when its condition is true.
+- **RULE-054** Start the first command after the imports with `namespace`, `open`, `section`, `end`, `def`, `abbrev`, `theorem`, `lemma`, `example`, `variable`, or `universe`.
+- **RULE-055** Open the tree namespace directly after the imports. Open no other namespace in a tree file.
+- **RULE-056** End a tree file with one `end TreePolicySubmission`. Write nothing after it.
+- **RULE-057** Import `ForShor.ShorVerification.Framework.Policy` in a tree file. Import each module once.
+- **RULE-058** Do not use `_root_`, `private`, `mutual`, `include`, `local`, or `scoped` in a tree file.
+- **RULE-059** Do not use `@[` in a tree file.
+- **RULE-060** Do not declare a name that starts with `policy.` in a tree file.
 
-**Table 3. Approved imports**
+**Table 3. Imports**
 
-| Module | Band policy file | Tree file |
+| Module | The gate accepts it in | Add it when |
 |---|---|---|
-| `ForShor.ShorVerification.Framework.Policy` | Always | Required |
-| `ForShor.ShorVerification.Framework.ToomCookTable` | Always | Always |
-| `ForShor.ShorVerification.Submission.Decide` | Always | Always |
-| `ForShor.ShorVerification.Framework.PrimitiveSynthesis` | Always | Only beside `submittedPrimitive` |
-| `ForShor.ShorVerification.Implementation.PhaseTripleProduct.Statement` | Always | Not accepted |
-| `ForShor.ShorVerification.Framework.FullRunDesign` | Only beside `submittedFullRunDesign` or `submittedPhaseLeaf` | Same |
-| `ForShor.ShorVerification.Framework.ComparatorChoice` | Only beside a comparator selector | Same |
-| `ForShor.ShorVerification.Framework.AqftDriver` | Only beside `submittedAqftDriver` | Same |
-| `ForShor.ShorVerification.Framework.PhaseLeaf` | Only beside `submittedPhaseLeaf` | Same |
+| `ForShor.ShorVerification.Framework.Policy` | Every file type | The template of your file type has it. A tree needs it. |
+| `ForShor.ShorVerification.Framework.ToomCookTable` | Every file type | The template of your file type has it. |
+| `ForShor.ShorVerification.Submission.Decide` | Every file type | The template of your file type has it. |
+| `ForShor.ShorVerification.Framework.PrimitiveSynthesis` | Band policy files. A tree only with `submittedPrimitive`. | You declare `submittedPrimitive`. |
+| `ForShor.ShorVerification.Implementation.PhaseTripleProduct.Statement` | Band policy files. Not a tree. | The PhaseTripleProduct template has it. |
+| `ForShor.ShorVerification.Framework.FullRunDesign` | PhaseProduct files and trees, with `submittedFullRunDesign` or `submittedPhaseLeaf` | You declare `submittedFullRunDesign`. |
+| `ForShor.ShorVerification.Framework.ComparatorChoice` | PhaseProduct files and trees, with a comparator selector | You declare a comparator selector. |
+| `ForShor.ShorVerification.Framework.AqftDriver` | PhaseProduct files and trees, with `submittedAqftDriver` | You declare `submittedAqftDriver`. |
+| `ForShor.ShorVerification.Framework.PhaseLeaf` | PhaseProduct files and trees, with `submittedPhaseLeaf` | You declare `submittedPhaseLeaf`. |
 
-## D. Forbidden constructs in `Policy.lean`
+## D. The source gate
 
-The source gate reads the file before the harness compiles it. It refuses every construct in this section. The gate message starts with `Policy.lean line N:`.
+The source gate reads the file before Lean builds it. The refusal text starts with `Policy.lean line N:` or with a selector name. The gate reads the file as text. It does not run it.
 
-- **RULE-050** Do not write a word from Table 4. The refusal text is `Policy.lean line N: WORD is outside the policy source rules`.
-- **RULE-051** Do not write a forbidden word in a comment.
-- **RULE-052** Do not use `#`, except in the array literal `#[...]`. The refusal text says that the file contains build-time commands.
-- **RULE-053** Do not use the escaped identifier marks « and ».
-- **RULE-054** Do not use an interpolated string such as `s!"..."`.
-- **RULE-055** Use at most 32 attribute openers (`@[` or `attribute [`) in the whole file. The harness counts them in comments and strings too.
-- **RULE-056** Write each selector as one `def` at column 0, directly in the board namespace. Use the type that Table 5 names. Write the value on the same line.
-- **RULE-057** Put no modifier line and no attribute line directly before a selector.
-- **RULE-058** Write each selector once. The refusal text for a second declaration contains `is declared twice`.
-- **RULE-059** Do not mention a selector name outside its declaration. The refusal text is `the name is used here but does not declare a selector`.
-- **RULE-060** Do not use `abbrev` or an indented `def` for a selector.
+- **RULE-061** Do not write a word of Table 4 in code. The refusal text is `Policy.lean line N: WORD is outside the policy source rules`.
+- **RULE-062** The gate matches a word of Table 4 as a whole word. It matches the word in code, in a string, and after a dot.
+- **RULE-063** The gate removes comments before it tests a word, a `#`, a guillemet, or an interpolated string. A word of Table 4 in a comment passes this gate.
+- **RULE-064** The ForShor build has a second gate. Its message starts with `ForShor's lexical gate refused the file:`. It blanks comments. It scans strings as code.
+- **RULE-065** The second gate refuses `unsafe`, `run_cmd`, `initialize`, `elab`, `macro`, `syntax`, `notation`, `import Lean`, and `set_option debug`, in code and in strings.
+- **RULE-066** Do not use `#`, except in the array literal `#[...]`. The refusal text says that the file contains build-time commands.
+- **RULE-067** Do not use the escaped identifier marks « and ».
+- **RULE-068** Do not use an interpolated string such as `s!"..."`.
+- **RULE-069** Use at most 32 `@[` openers in the whole file. The gate counts `@[` and `attribute [` in comments and strings too.
+- **RULE-070** The word `attribute` is in Table 4. The gate refuses a line `attribute [...]` before the limit of 32 matters.
+- **RULE-071** Write each selector as one `def` at column 0, in the board namespace. Use the type that Table 5 names. Write the value on the same line.
+- **RULE-072** Write the value of a `where` form of `submittedDesign` on the next line.
+- **RULE-073** Put no modifier line and no attribute line directly before a selector.
+- **RULE-074** Declare each selector once. A second declaration gives a refusal. The text can contain `is declared twice` or `not in the shipped form`.
+- **RULE-075** Do not write the name of a selector outside its declaration. The refusal for most selectors contains `the name is used here but does not declare a selector`.
+- **RULE-076** Do not use `abbrev` or an indented `def` for a selector.
 
 **Table 4. Forbidden words**
 
@@ -160,232 +213,488 @@ The source gate reads the file before the harness compiles it. It refuses every 
 | Operators | `infixl`, `infixr`, `infix`, `prefix`, `postfix` |
 | Options and system | `set_option`, `Lean`, `IO`, `System`, `prelude` |
 
+## E. Design options
+
+A design option changes the circuit that the harness prices. Declare an option in `Policy.lean` only. The default design needs no declaration. Write `.m` as one method name of Table 6.
+
+- **RULE-077** Do not declare a selector for the default design. Leaving it out has the same effect.
+- **RULE-078** Do not put a design key in a tables file. The refusal text is `table policy JSON cannot select circuit design options`.
+- **RULE-079** Write an explicit default selector only in the exact form of Table 5. The gate then treats it as if the file had no declaration.
+- **RULE-080** `slicedAdd` is not a default. The line `def slicedAdd : Bool := true` changes the price. It does not change the circuit, the printed document, or a proof.
+- **RULE-081** With the `slicedAdd` line, the board prices each shifted add as one adder of width `w2 - sh`. Without the line, the board prices the adder at the child width.
+- **RULE-082** `starter.py template` writes `def slicedAdd : Bool := true` at the end of every PhaseProduct file. A PhaseTripleProduct file and a tree file do not get the line.
+- **RULE-083** `starter.py price` prices a policy without the `slicedAdd` line. A file with the line has another board price. Tell the human.
+- **RULE-084** Delete the `slicedAdd` line before you declare an option of Table 10. The gate refuses the pair with the listed id.
+- **RULE-085** Declare `slicedAdd` only as `def slicedAdd : Bool := true`, once, in `namespace PolicySubmission`. Another form gives `R:sliced-form`.
+- **RULE-086** Do not declare `slicedAdd` in a PhaseTripleProduct file or in a tree. The ids are `R:sliced-ptp` and `R:sliced-tree`.
+- **RULE-087** Do not declare `slicedAdd` twice. The id is `R:sliced-twice`.
+- **RULE-088** Declare the semiclassical readout only as `def submittedDesign : Shor.SubmissionDesign := { readout := .semiclassical }`, or in its `where` form.
+- **RULE-089** Do not declare the semiclassical readout in a PhaseTripleProduct file. The refusal text is `readout qualification only supports PhaseProduct`.
+- **RULE-090** Do not declare `submittedFullRunDesign` in a PhaseTripleProduct file. This includes the default `.reference`.
+- **RULE-091** Do not declare `submittedComparator` in a PhaseTripleProduct file. This includes the default `.scratch`.
+- **RULE-092** Do not declare `submittedAqftDriver`, `submittedHybridApproxCT`, `submittedScaledCatalyticRoute`, `submittedHybridStep3`, or `submittedPhaseLeaf` in a PhaseTripleProduct file. This includes their defaults.
+- **RULE-093** Do not declare `submittedPrimitive := .catalyticB2` in a PhaseTripleProduct file. The full-board primitive is for a PhaseProduct file or a tree.
+- **RULE-094** Declare the semiclassical readout in the same file as every `submittedFullRunDesign`. You can declare two forms with the coherent readout: RULE-095 and RULE-096.
+- **RULE-095** Allowed form 1: With the coherent readout, declare a design that sets only the `exponent` family.
+- **RULE-096** Allowed form 2 needs the coherent readout and the HRS comparator. Set only these fields: `synthesis`, `dataRotations`, `workRotations`, `comparatorRotations`, `step1`, `step2`, and `step5`.
+- **RULE-097** Set in `submittedFullRunDesign` only the fields of Table 7. Any other field gives a refusal.
+- **RULE-098** Write `submittedFullRunDesign` as one structure literal. Do not copy another record with `with`.
+- **RULE-099** Do not name the `exponent` family in the same file as the semiclassical readout.
+- **RULE-100** Do not set `exponentRotations`.
+- **RULE-101** Write a synthesis method as `<family>Rotations := some .m` for `data`, `work`, and `scratch`. Write `synthesis := some .m` for all sites. Write `stepN := some .m` for a step.
+- **RULE-102** With the HRS comparator, `comparator` is a family for `comparatorRotations`. Do not set `scratchRotations` there.
+- **RULE-103** A step takes `some (.catalytic ⟨...⟩)`, `some .m`, or `some .rossSelinger`. The gate refuses `selectiveKick` by name.
+- **RULE-104** Add `import ForShor.ShorVerification.Framework.FullRunDesign` when you declare `submittedFullRunDesign`. The gate accepts this import when the file declares `submittedFullRunDesign` or `submittedPhaseLeaf`.
+- **RULE-105** Add the allowances of the QFT families and of the catalytic steps. Keep the sum below 5e-3. At δ = 0.01 the synthesis pool is half of δ.
+- **RULE-106** Set the allowance of a catalytic step. The pricer selects the register width `W` from 32 to 64 qubits. It refuses an allowance with no width, or with the cheapest width at 32 or 64.
+- **RULE-107** Advice: run `suggest_phase_allowance.py` to find allowances for catalytic steps and approximate QFT families.
+- **RULE-108** Do not set a catalytic step in the same file as the HRS comparator. The refusal text contains `sets a catalytic phase-product step`.
+- **RULE-109** Do not set a catalytic step and a synthesis method in one design.
+- **RULE-110** Do not set a catalytic step in the same file as `submittedAqftDriver`. The id is `R:aqft-catalytic-step`.
+- **RULE-111** Do not set a catalytic step in the same file as `submittedPrimitive`. The id is `R:catalytic-step-primitive`.
+- **RULE-112** Do not set a synthesis method on `step4` in the same file as the HRS comparator.
+- **RULE-113** Do not set a synthesis method in the same file as `submittedAqftDriver`. If the file declares the HRS comparator, this rule does not apply. The id is `R:aqft-synthesis`.
+- **RULE-114** Do not set a QFT family choice on a family that the HRS comparator cuts with `submittedHybridApproxCT`. The id is `R:cmp-approx-stacked`.
+- **RULE-115** Do not set an approximate QFT choice on the `comparator` family. The id is `R:cmp-approx-inside`.
+- **RULE-116** Do not set the `scratch` role of `submittedAqftDriver` in the same file as the HRS comparator. The id is `R:aqft-hybrid-scratch`.
+- **RULE-117** Do not set a driver role and a design family on the same transform. Do not set a driver role and a hybrid cut on the same slot. The id is `R:aqft-stacked`.
+- **RULE-118** Do not set the `scratch` QFT family in the same file as the HRS comparator. The id is `R:cmp-scratch-family`.
+- **RULE-119** Declare the HRS comparator only as `def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid`. The refusal text starts with `submittedComparator is not accepted as written`.
+- **RULE-120** Add `import ForShor.ShorVerification.Framework.ComparatorChoice` when you declare a comparator selector. Do not add it in another file.
+- **RULE-121** Use three selector forms only in the same file as the HRS comparator. They are: `submittedHybridApproxCT` with a cut, `submittedScaledCatalyticRoute` with a route other than `.inPlaceMultiply`, and `submittedHybridStep3 := .flagCarry`.
+- **RULE-122** Write the cut literal of `submittedHybridApproxCT` with the slots of Table 8.
+- **RULE-123** A route `.leafY`, `.extendedHalf`, or `.partialProductKicks` needs a catalytic `comparator` family in `submittedFullRunDesign`. The id is `R:cmp-route-without-catalytic`.
+- **RULE-124** Declare `submittedAqftDriver` only as one literal that sets `work`, `dataCarry`, or `scratch` to `.exact`, `.classic m`, `.directCT t`, or `.arithmeticCT t`. Here `m` and `t` are whole numbers.
+- **RULE-125** Add `import ForShor.ShorVerification.Framework.AqftDriver` when you declare `submittedAqftDriver`. Do not add it in another file.
+- **RULE-126** Declare `submittedPrimitive` only as `.rossSelinger` (the default) or `.catalyticB2`, in the form `def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2`.
+- **RULE-127** Do not declare `.adaptiveB3`. The harness prints `R:exclusive` for it.
+- **RULE-128** Do not declare `.catalyticB2` in the same file as `submittedAqftDriver`. The source gate says `aqftExclusive`. The stages that follow the source gate say `R:exclusive`.
+- **RULE-129** Declare `submittedPhaseLeaf` only in a form of Table 9. The refusal text starts with `submittedPhaseLeaf is not accepted as written`.
+- **RULE-130** Add `import ForShor.ShorVerification.Framework.PhaseLeaf` when you declare `submittedPhaseLeaf`.
+- **RULE-131** Name a method for the wide leaves of `.cma` only with `(some k)`. The id is `R:leaf-rest`.
+- **RULE-132** Do not write `(some 0)` in a `.cma` leaf. The id is `R:leaf-max-leaf-bits`.
+- **RULE-133** Declare no leaf other than the default in the same file as `submittedPrimitive := .catalyticB2`. The id is `R:leaf-twice`.
+- **RULE-134** Do not use a multiplier topology, a profile, or a `selectiveKick` step in `submittedFullRunDesign`. This applies when the file declares a rotations leaf or a `.cma` leaf. The id is `R:leaf-design`.
+- **RULE-135** Do not set a `step4` field in `submittedFullRunDesign`. This applies when the file declares the HRS comparator and a rotations leaf or a `.cma` leaf. The id is `R:leaf-design`.
+- **RULE-136** Do not declare a `.uniform` leaf or a `.cma` leaf in the same file as an approximating `submittedAqftDriver`. The id is `R:leaf-aqft`.
+- **RULE-137** Do not declare a rotations leaf other than the default in the same file as an approximating `submittedAqftDriver`. If the file declares the HRS comparator, this rule does not apply. The id is `R:leaf-aqft`.
+- **RULE-138** Do not set an explicit `stepN := some .rossSelinger` in the same file as `.catalyticB2` or the `.uniform` leaf. The id is `R:primitive-default-step`.
+- **RULE-139** Do not declare a full-run design with a leaf on the coherent readout. This rule does not apply to the forms of RULE-095 and RULE-096. The id is `R:semiclassical`.
+- **RULE-140** Keep the ceiling of a `.cma` leaf below 5e-3. The id is `R:cma-budget`.
+- **RULE-141** The pricer selects the register width `W` of a `.cma` leaf from 4 to 64. It refuses a cheapest width at the upper end of the range with `R:cma-grid-edge`. Change the ceiling.
+- **RULE-142** The harness can refuse a leaf for other reasons. Look up the id in Table 14.
+- **RULE-143** Price a design option at δ = 0.01 only. The harness does this for a design, the HRS comparator, a rotations leaf, and a `.cma` leaf.
+- **RULE-144** Keep every allowance of the HRS comparator inside the rotation pool of δ = 0.01. The id is `R:budget`.
+- **RULE-145** Build and check the file that you submit. Make sure that the compiled design is the same as the declared design.
+- **RULE-146** Do not offer a local-only option as a way to score. The options `.adaptiveB3` and a standalone primitive run locally and do not publish.
+
 **Table 5. Selectors, types, and shipped forms**
 
-| Selector | Type | Default form | Other accepted forms | Namespaces for other forms |
-|---|---|---|---|---|
-| `submittedDesign` | `Shor.SubmissionDesign` | `{ readout := .coherent }` | `{ readout := .semiclassical }`. The `where` form of each is also accepted. | `PolicySubmission`, `TreePolicySubmission` |
-| `submittedPrimitive` | `Shor.PrimitiveSynthesis` | `.rossSelinger` | `.catalyticB2` | `PolicySubmission`, `TreePolicySubmission` |
-| `submittedFullRunDesign` | `Shor.FullRunDesign` | `.reference` | One structure literal | `PolicySubmission`, `TreePolicySubmission` |
-| `submittedComparator` | `Shor.ComparatorChoice` | `.scratch` | `.hrsPPHybrid` | `PolicySubmission`, `TreePolicySubmission` |
-| `submittedHybridApproxCT` | `Shor.HybridApproxCT` | `{}` | A literal of cut slots, beside the HRS comparator | `PolicySubmission`, `TreePolicySubmission` |
-| `submittedScaledCatalyticRoute` | `Shor.ScaledCatalyticRoute` | `.inPlaceMultiply` | `.leafY`, `.extendedHalf`, or `.partialProductKicks`, beside the HRS comparator | `PolicySubmission`, `TreePolicySubmission` |
-| `submittedHybridStep3` | `Shor.HybridStep3` | `.borrowedHelper` | `.flagCarry`, beside the HRS comparator | `PolicySubmission`, `TreePolicySubmission` |
-| `submittedAqftDriver` | `Shor.AqftDriver` | `{ }` | One literal of the roles `work`, `dataCarry`, `scratch` | `PolicySubmission`, `TreePolicySubmission` |
-| `submittedPhaseLeaf` | `Shor.PhaseLeaf` | `.rotations .rossSelinger` | `.rotations .m`, `.uniform`, or `.cma` | `PolicySubmission`, `TreePolicySubmission` |
-| `slicedAdd` | None | `def slicedAdd : Bool := true` | Only that form | `PolicySubmission` |
+| Selector | Type | Default form | Other accepted forms | Default form accepted in | Other forms accepted in |
+|---|---|---|---|---|---|
+| `submittedDesign` | `Shor.SubmissionDesign` | `{ readout := .coherent }` | `{ readout := .semiclassical }`. Each of these forms has a `where` form that the gate accepts. | All three namespaces | `PolicySubmission`, `TreePolicySubmission` |
+| `submittedPrimitive` | `Shor.PrimitiveSynthesis` | `.rossSelinger` | `.catalyticB2` | All three namespaces | `PolicySubmission`, `TreePolicySubmission` |
+| `submittedFullRunDesign` | `Shor.FullRunDesign` | `.reference` | One structure literal (Table 7) | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
+| `submittedComparator` | `Shor.ComparatorChoice` | `.scratch` | `.hrsPPHybrid` | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
+| `submittedHybridApproxCT` | `Shor.HybridApproxCT` | `{}` | A cut literal of Table 8, with the HRS comparator | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
+| `submittedScaledCatalyticRoute` | `Shor.ScaledCatalyticRoute` | `.inPlaceMultiply` | `.leafY`, `.extendedHalf`, or `.partialProductKicks`. Needs the HRS comparator and a catalytic `comparator` family. | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
+| `submittedHybridStep3` | `Shor.HybridStep3` | `.borrowedHelper` | `.flagCarry`, with the HRS comparator | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
+| `submittedAqftDriver` | `Shor.AqftDriver` | `{ }` | One literal of the roles `work`, `dataCarry`, `scratch` | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
+| `submittedPhaseLeaf` | `Shor.PhaseLeaf` | `.rotations .rossSelinger` | A form of Table 9 | `PolicySubmission`, `TreePolicySubmission` | `PolicySubmission`, `TreePolicySubmission` |
+| `slicedAdd` | `Bool` | None. It is not a default. | `def slicedAdd : Bool := true`. Only that form. | Not applicable | `PolicySubmission` |
 
-## E. Design options and declarations
+**Table 6. Synthesis methods**
 
-A design option changes the circuit that the harness prices. Declare an option in `Policy.lean` only. The default design needs no declaration.
+| Method name | How the harness prices a rotation |
+|---|---|
+| `.rossSelinger` | The mean of the Ross-Selinger method: `3.075*log2(1/ε) + 0.86` T. This is the default. |
+| `.fallback` | The mean T of a controlled fallback word, at the tolerance of the run. |
+| `.mixedFallback` | The mean T of the KLMPP 2023 mixture. The run draws the mixture again at every site on every shot. |
+| `.direct` | The measured mean T per angle from the pinned table, at the upper 95 percent. |
 
-- **RULE-061** Leave out every selector for the default design. Omission is the safest form.
-- **RULE-062** Put no design key in a table policy JSON file. The refusal text is `table policy JSON cannot select circuit design options`.
-- **RULE-063** Write an explicit default selector only in the exact form of Table 5. The harness treats it as omission.
-- **RULE-064** Declare the semiclassical readout only as `def submittedDesign : Shor.SubmissionDesign := { readout := .semiclassical }`, or in its `where` form.
-- **RULE-065** Do not declare the semiclassical readout in a PhaseTripleProduct file. The refusal text is `readout qualification only supports PhaseProduct`.
-- **RULE-066** Do not declare `submittedFullRunDesign` in a PhaseTripleProduct file. This includes the default `.reference`.
-- **RULE-067** Do not declare `submittedComparator` in a PhaseTripleProduct file. This includes the default `.scratch`.
-- **RULE-068** Declare the semiclassical readout beside every `submittedFullRunDesign`. Two coherent forms are the exception: the `exponent` family alone, and synthesis methods beside the HRS comparator.
-- **RULE-069** Set in `submittedFullRunDesign` only the fields `data`, `work`, `scratch`, `step1`, `step2`, `step4`, `step5`, and `synthesis`. Beside the HRS comparator, add `comparator` and the `Rotations` fields.
-- **RULE-070** Write `submittedFullRunDesign` as one structure literal. Do not copy another record with `with`.
-- **RULE-071** Add `import ForShor.ShorVerification.Framework.FullRunDesign` only beside a `submittedFullRunDesign` declaration or a `submittedPhaseLeaf` declaration.
-- **RULE-072** Do not name the `exponent` family beside the semiclassical readout.
-- **RULE-073** Do not set `exponentRotations`.
-- **RULE-074** Keep the QFT family allowances and the catalytic step allowances together below 5e-3. The synthesis pool at δ = 0.01 is half of δ.
-- **RULE-075** Choose a step allowance with a register width from 32 to 64 qubits. Avoid the edge of that range.
-- **RULE-076** Do not combine a catalytic step with the HRS comparator. The refusal text contains `sets a catalytic phase-product step`.
-- **RULE-077** Do not combine a catalytic step with a synthesis method in one design.
-- **RULE-078** Do not combine a catalytic step with `submittedAqftDriver`. The refusal id is `R:aqft-catalytic-step`.
-- **RULE-079** Do not combine a catalytic step with `submittedPrimitive`. The refusal id is `R:catalytic-step-primitive`.
-- **RULE-080** Do not set a synthesis method on `step4` beside the HRS comparator.
-- **RULE-081** Do not set a synthesis method beside `submittedAqftDriver` unless the file declares the HRS comparator. The refusal id is `R:aqft-synthesis`.
-- **RULE-082** Do not set the `scratch` role of `submittedAqftDriver` beside the HRS comparator. The refusal id is `R:aqft-hybrid-scratch`.
-- **RULE-083** Do not set a driver role and a design family on the same transform. Do not set a driver role and a hybrid cut on the same slot. The refusal id is `R:aqft-stacked`.
-- **RULE-084** Do not set the `scratch` QFT family beside the HRS comparator. The refusal id is `R:cmp-scratch-family`.
-- **RULE-085** Declare the HRS comparator only as `def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid`. The refusal text starts with `submittedComparator is not accepted as written`.
-- **RULE-086** Add `import ForShor.ShorVerification.Framework.ComparatorChoice` only beside a comparator selector in a form that the gate accepts.
-- **RULE-087** Use three selector forms only beside the HRS comparator. They are `submittedHybridApproxCT` with a literal that cuts, `submittedScaledCatalyticRoute` with a route other than `.inPlaceMultiply`, and `submittedHybridStep3` with `.flagCarry`.
-- **RULE-088** Declare `submittedAqftDriver` only as one literal that sets `work`, `dataCarry`, or `scratch` to `.exact`, `.classic m`, `.directCT t`, or `.arithmeticCT t`. The refusal text starts with `submittedAqftDriver is not accepted as written`.
-- **RULE-089** Add `import ForShor.ShorVerification.Framework.AqftDriver` only beside a `submittedAqftDriver` declaration.
-- **RULE-090** Declare `submittedPrimitive` only as `.rossSelinger` (the default) or `.catalyticB2`, in the form `def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2`.
-- **RULE-091** Do not declare `.adaptiveB3`. The refusal id is `R:exclusive`.
-- **RULE-092** Do not declare `.catalyticB2` beside `submittedAqftDriver`. The refusal id is `R:exclusive`.
-- **RULE-093** Declare `submittedPhaseLeaf` only as `.rotations .m`, `.uniform`, or `.cma ⟨u, s, by decide, by decide, by decide⟩`, with an optional `(some k)` and a method. The refusal text starts with `submittedPhaseLeaf is not accepted as written`.
-- **RULE-094** Do not declare `submittedPhaseLeaf` in a PhaseTripleProduct file. The refusal id is `R:leaf-ptp`.
-- **RULE-095** Name a method for the wide leaves of `.cma` only with `(some k)`. The refusal id is `R:leaf-rest`.
-- **RULE-096** Do not write `(some 0)` in a `.cma` leaf. The refusal id is `R:leaf-max-leaf-bits`.
-- **RULE-097** Declare no leaf other than the default beside `submittedPrimitive := .catalyticB2`. The refusal id is `R:leaf-twice`.
-- **RULE-098** Do not declare a rotations leaf or a `.cma` leaf beside a multiplier topology, a profile, or a `selectiveKick` step. The refusal id is `R:leaf-design`.
-- **RULE-099** Do not declare a `.uniform` leaf or a `.cma` leaf beside `submittedAqftDriver`. The refusal id is `R:leaf-aqft`.
-- **RULE-100** Do not set an explicit `stepN := some .rossSelinger` beside `.catalyticB2` or the `.uniform` leaf. The refusal id is `R:primitive-default-step`.
-- **RULE-101** Do not declare a full-run design beside a leaf on the coherent readout. The refusal id is `R:semiclassical`.
-- **RULE-102** Keep the ceiling of a `.cma` leaf below 5e-3. The refusal id is `R:cma-budget`.
-- **RULE-103** Declare `slicedAdd` only as `def slicedAdd : Bool := true`, once, in `namespace PolicySubmission`. The refusal id for another form is `R:sliced-form`.
-- **RULE-104** Do not declare `slicedAdd` in a PhaseTripleProduct file or in a tree. The refusal ids are `R:sliced-ptp` and `R:sliced-tree`.
-- **RULE-105** Do not declare `slicedAdd` beside the HRS comparator, `submittedAqftDriver`, `submittedPrimitive`, `.catalyticB2`, a synthesis method, a catalytic step, or a leaf. The refusal ids are `R:sliced-hybrid`, `R:sliced-aqft`, `R:sliced-primitive`, `R:sliced-full-primitive`, `R:sliced-synthesis`, `R:sliced-phase-step`, and `R:sliced-leaf`.
-- **RULE-106** Do not declare `slicedAdd` twice. The refusal id is `R:sliced-twice`.
-- **RULE-107** Price a design option at δ = 0.01 only. The harness refuses a design at another δ with `R:design-delta`.
-- **RULE-108** Keep every allowance of the HRS comparator inside the rotation pool of δ = 0.01. The refusal id is `R:budget`.
-- **RULE-109** Build and check the file that you submit. The compiled design must equal the declared design.
+**Table 7. Fields of `submittedFullRunDesign`**
 
-## F. Structural limits
+| Field | Value | Condition |
+|---|---|---|
+| `data`, `work`, `scratch` | A QFT family choice, as in `SUBMISSION_FORMAT.md` | The semiclassical readout. Not `scratch` with the HRS comparator. |
+| `exponent` | A QFT family choice | The coherent readout only, and no other field. |
+| `comparator` | An exact catalytic choice for a QFT family | The HRS comparator only. |
+| `dataRotations`, `workRotations`, `scratchRotations` | `some .m` | The semiclassical readout. Not `scratchRotations` with the HRS comparator. |
+| `comparatorRotations` | `some .m` | The HRS comparator only. |
+| `synthesis` | `some .m`, for all sites | The semiclassical readout. |
+| `step1`, `step2`, `step4`, `step5` | `some (.catalytic ⟨...⟩)`, `some .m`, or `some .rossSelinger` | No catalytic step with the HRS comparator. No `step4` method with the HRS comparator. |
 
-Each limit is a fixed number. Table 6 lists them. The rules in this section tell you what to do about the limits that you control.
+**Table 8. Cut slots of `submittedHybridApproxCT`**
 
-- **RULE-110** Keep the attribute openers, the file size, the band count, and `k` inside the limits of Table 6. The harness refuses the file before it checks the proofs.
-- **RULE-111** Run at most two Lean processes at the same time on your machine. The band checkers wait for a free slot.
-- **RULE-112** Give a long local run a stage limit and a memory cap. Set `TMPDIR` to a directory that you control.
-- **RULE-113** Start with a small policy: `k` up to 6 and few bands. A PhaseProduct policy with a first band of `k` = 8 needs about 2.4 hours in the report stage.
-- **RULE-114** Keep a table policy JSON file at 2,000,000 bytes or less. Put at most 8 policies in the file. Use a name of at most 200 characters. These limits apply to local pricing only.
+| Slots | Values |
+|---|---|
+| `t1`, `t2`, `t5` | `none`, `some (.truncated t)`, `some (.leadingBit t)`, or `some (.classic m)` |
+| `wide`, `carry`, `accum`, `low` | `none` or `some t` |
 
-**Table 6. Limits**
+**Table 9. Forms of `submittedPhaseLeaf`**
+
+| Value after `def submittedPhaseLeaf : Shor.PhaseLeaf :=` | Meaning |
+|---|---|
+| `.rotations .m` | A rotations leaf with the method `.m` of Table 6. `.rossSelinger` is the default. |
+| `.uniform` | The uniform leaf. It is the same leaf as `.catalyticB2`. |
+| `.cma ⟨u, s, by decide, by decide, by decide⟩` | A `.cma` leaf with the ceiling `u` times 10 to the power of minus `s`. Here `u` and `s` are whole numbers. |
+| `.cma ⟨...⟩ (some k)` or `.cma ⟨...⟩ none`, with an optional method after it | `k` is `maxLeafBits`. The optional method is the rest method for the leaves wider than `k`. It needs `(some k)`. |
+
+**Table 10. Options that the gate refuses with `slicedAdd`**
+
+| Option in the same file | Id |
+|---|---|
+| `namespace PTPPolicySubmission` | `R:sliced-ptp` |
+| `namespace TreePolicySubmission` | `R:sliced-tree` |
+| The HRS comparator | `R:sliced-hybrid` |
+| `submittedAqftDriver` | `R:sliced-aqft` |
+| `submittedPrimitive`, in any form | `R:sliced-primitive` |
+| `.catalyticB2` | `R:sliced-full-primitive` |
+| A synthesis method | `R:sliced-synthesis` |
+| A catalytic step | `R:sliced-phase-step` |
+| A leaf other than the default | `R:sliced-leaf` |
+
+## F. Time, memory, and size limits
+
+Table 11 lists each limit. The rules in this section tell you what to do about the limits that you control.
+
+- **RULE-147** Keep the file size and the number of `@[` openers inside the limits of Table 11. The source gate refuses the file before Lean builds it.
+- **RULE-148** Keep the band count and `k` inside the limits of Table 11. The harness tests them after Lean builds the file, so check them first.
+- **RULE-149** Run at most two Lean processes at the same time on your machine. On your machine, a band checker waits up to 300 seconds for a free slot. Then it stops with a time limit stop.
+- **RULE-150** Give a long local run a stage limit and a memory cap. Set `TMPDIR` to a directory that you control.
+- **RULE-151** Advice: start with a policy of `k` up to 6 and a few bands.
+- **RULE-152** A first band of `k` = 8 takes 2.4 hours in the report stage. Only a PhaseProduct policy check without `--fast` runs that stage. The hosted check and `./forshor check` skip that stage.
+- **RULE-153** Keep a tables file at 2,000,000 bytes or less. These limits apply to local pricing only.
+- **RULE-154** Put at most 8 policies in a tables file.
+- **RULE-155** Use a policy name of at most 200 characters.
+
+**Table 11. Limits**
 
 | Limit | Value |
 |---|---|
 | `Policy.lean` size | 1,000,000 bytes |
 | `summary.tex` size | 102,400 bytes |
-| Bands in one policy | 1 to 256 |
-| `k` of one band | 2 to 8 |
-| Attribute openers (`@[`, `attribute [`) | At most 32 |
+| Bands in one policy, tested after the build | 1 to 256 |
+| `k` of one band, tested after the build | 2 to 8 |
+| `@[` openers in one file, counted on the raw text | At most 32 |
 | Hosted checks active for one account | 1 |
 | Hosted checks in a rolling hour | 6 |
 | Hosted checks in a rolling day | 20 |
-| Hosted verification job | 90 minutes |
-| One Lean stage | 2400 seconds, and less when the job deadline is closer |
-| Mirror replay stage | 600 seconds |
-| Mirror replay memory | 12 GiB |
+| Hosted check job, all stages together | 90 minutes |
+| Lean time of a band policy, for each stage | 2400 seconds. It is less when the job deadline is closer. |
+| Lean time of a tree, for all Lean stages together | 2400 seconds |
+| Mirror replay, all stages together | 600 seconds |
+| Memory of one mirror replay stage | 12 GiB |
+| Wait for a free Lean slot | 300 seconds by default |
 | Publication job | 40 minutes |
-| Table policy JSON file (local pricing) | 2,000,000 bytes, 8 policies, 200 characters in a name |
+| Tables file, local pricing | 2,000,000 bytes, 8 policies, 200 characters in a name |
 
 ## G. Pricing conventions
 
-The boards price at fixed conventions. Do not state or use a number that contradicts them.
+The boards price at fixed conventions. Do not state a number that contradicts them.
 
-- **RULE-115** Use the failure budget δ = 0.01 only. Do not select another δ.
-- **RULE-116** Price a rotation with the Ross–Selinger mean of 3.075 log2(1/ε) + 0.86 T. Use ε = 0.5 δ / R for R rotations.
-- **RULE-117** Never price a rotation at a flat 11 T.
-- **RULE-118** Say that every T count is counted in Python with Qualtran and is not proved in Lean.
-- **RULE-119** Say that Q is the live-qubit peak. Say that Q is a formula over the policy widths and is not proved in Lean for this policy.
-- **RULE-120** Say that a synthesis method gives an expected T, which the harness prices and does not prove in Lean. For mixed fallback, state the fresh-draw assumption.
-- **RULE-121** Do not replace the engine or Qualtran in the starter pack. Do not run `pip install qualtran`.
-- **RULE-122** Treat a local price as a preview. The boards price the policy again with the same engine, and their numbers count.
+- **RULE-156** By owner rule, use the failure budget δ = 0.01 only. Do not select another δ for a number that you report.
+- **RULE-157** Price a rotation at `3.075*log2(1/ε) + 0.86` T. This is the mean of the Ross-Selinger method. Use ε = 0.5 δ / R for R rotations.
+- **RULE-158** A synthesis method prices a rotation with its own rule. Table 6 lists the methods.
+- **RULE-159** Never price a rotation at a flat 11 T.
+- **RULE-160** Do not replace the engine or Qualtran in the starter pack. Do not run `pip install qualtran`.
+- **RULE-161** A local price can be different from the board price. The board price is the price that counts.
+- **RULE-162** Say the trust words of Table 12 exactly. Do not make them stronger.
 
-## H. Outcomes and what to do
+**Table 12. Trust words**
 
-A check that does not pass ends in one of four outcomes. Table 7 gives the words that you see. The words are the same in the pull request comment, in `./forshor check`, and in the run summary.
+| Case | Say this exactly |
+|---|---|
+| Any T count | `T counted in Python (Qualtran), not proved in Lean.` |
+| Any Q | `Q is the live-qubit peak, a formula over the policy's widths, not proved in Lean for this policy.` |
+| A PhaseProduct policy that passed the policy check | `Policy Lean-verified at exact widths` |
+| A PhaseTripleProduct policy that passed the harness | `Policy Lean-verified at exact widths (PhaseTripleProduct harness, ForShor's Shor.PTP)` |
+| A full run that passed the ForShor check | `ForShor policy-verified` |
+| A QFT design | `ForShor attests the declared design; its approximate or catalysed QFTs are priced, not proved in Lean.` |
+| A catalytic step | `ForShor attests the declared design; the catalytic steps' T, widths and error bounds are priced, not proved in Lean.` |
+| A synthesis method | `An expected T, priced, not proved in Lean.` |
+| Mixed fallback, in addition | `It assumes a fresh, independent random draw at every rotation on every shot.` |
+| A tree that passed `./forshor check` | `Tree Lean-verified: the lowered circuit is the signed phase product at every width. Its PhaseProduct-board live-qubit peak at n = 2048 is proved, and so is the live-qubit peak of the plain balanced order-finding circuit through the tree.` |
 
-- **RULE-123** Decide the outcome from the first words of the message. Do not decide it from the detail text. A refusal starts with `Rejected:`.
-- **RULE-124** After a refusal, change the policy or the file. Then run `./forshor check` again.
-- **RULE-125** After a limit stop, do not rewrite the policy because of the message.
-- **RULE-126** After a limit stop, push another commit or ask a maintainer to run the check again.
-- **RULE-127** After a tool stop, change nothing in the policy. Run the check again.
-- **RULE-128** After a second tool stop with the same message, tell the human to open an issue.
-- **RULE-129** After a deterministic stop, do not run the same submission again.
-- **RULE-130** After a deterministic stop, change the policy only if the detail says what to change. Otherwise report the stop to the maintainers.
-- **RULE-131** Do not report a stop as a refusal. Do not report a stop as a pass.
-- **RULE-132** After `Verification out of date`, push another commit. A re-run cannot clear this message.
-- **RULE-133** After `Publication could not complete`, change nothing and do not run Lean again. A maintainer runs the publisher again.
-- **RULE-134** After `Not published: you already submitted this policy`, do not submit the same policy again.
+## H. Messages and what to do
 
-**Table 7. The four outcomes**
+Table 13 lists the messages of the harness. A local message comes from `./forshor check`. A hosted message comes from the pull request comment or from `./forshor status`.
 
-| Outcome | Words that you see | What it means | What you do |
+- **RULE-163** Find the class of a message from its first words. Do not use the detail text. Find the words in Table 13.
+- **RULE-164** A source gate message shows after `Rejected: submission not accepted`. It starts with `Policy.lean line N:` or with a selector name.
+- **RULE-165** A message can contain an `R:` id. Find the id in Table 14. The table gives the meaning and the fix.
+- **RULE-166** Copy the message of the harness without changes. Name the class of the message.
+- **RULE-167** After a refusal, change the policy or the file. Run `./forshor check` again.
+- **RULE-168** Do not run a refused file again before you change it. The result stays the same.
+- **RULE-169** To start another hosted check after a change, run `./forshor submit`. It pushes a commit to the same pull request.
+- **RULE-170** To start another hosted check with no change, run `git commit --allow-empty -m "Run the check again"`. Then run `./forshor submit`.
+- **RULE-171** After a local limit stop, run `./forshor check` again without `--hosted-limits`.
+- **RULE-172** After a hosted limit stop, do not change the policy because of the message. Ask a maintainer to run the check again, or start another check.
+- **RULE-173** After a second limit stop with the same message, tell the human. Give the message.
+- **RULE-174** After a tool stop, change nothing in the policy. Start another check, or ask a maintainer to run the check again.
+- **RULE-175** After a second tool stop with the same message, tell the human to open an issue in `zapatacomputing/forshor-submissions`. Give the message.
+- **RULE-176** After a deterministic stop, do not run the same submission again. Another run changes nothing and uses quota.
+- **RULE-177** After a deterministic stop, change the policy only when the detail says what to change. If it does not, tell the human to report the stop in an issue.
+- **RULE-178** A stop is not a refusal. A stop is not a pass.
+- **RULE-179** After `Waiting for a maintainer to approve the run`, change nothing. A maintainer approves the run. After one day, tell the human to open an issue.
+- **RULE-180** After `Verification out of date`, push another commit. A re-run does not remove this message.
+- **RULE-181** After `Publication refused`, read the reason. If it names the policy, such as its error budget or format, change the policy and push another commit. If it names the platform, change nothing.
+- **RULE-182** After `Publication could not complete`, change nothing and do not run Lean again. A maintainer runs the publisher again.
+- **RULE-183** After `Not published: you already submitted this policy`, do not submit the same policy again. The CLI prints `Not published: you already submitted this exact policy`.
+- **RULE-184** After `Not published: this policy is already published`, do not submit the same policy again. The harness allows a repeat of another account. It prints this text only if the owner sets that rule to refuse.
+- **RULE-185** After `Verification passed`, follow the check `Estimate resources with Qualtran and publish results`. A pass of the proof check is not a publication.
+- **RULE-186** After `Local verification passed.`, tell the human. A local pass does not use quota, does not publish, and does not give a rank.
+
+**Table 13. Messages**
+
+| The message starts with | Where | Class | What you do |
 |---|---|---|---|
-| Refusal | `Rejected: proof check failed` or `Rejected: submission not accepted` | The submission is not valid. | Change the policy or the file. Check again. |
-| Limit stop | `Stopped: memory limit reached.` or `Stopped: time limit reached.` | A time or memory limit ended the run. It is not a verdict. | Do not rewrite the policy. Push another commit or ask a maintainer. |
-| Tool stop | `Verification could not complete (not a verdict on your policy)` | A tool or the runner failed. It is not a verdict. | Change nothing. Run again. Open an issue after a second stop. |
-| Deterministic stop | `Verification stopped (deterministic)` | The same submission always gives the same stop. It is not a verdict. | Do not run it again unchanged. Change the policy if the detail says so. Otherwise report it. |
+| `Local verification passed.` | Local | Pass of the local check | Tell the human. Do not submit until the human asks. |
+| `Queued` | Hosted | Waiting | Wait. |
+| `Verifying` | Hosted | Waiting | Wait. |
+| `Verification passed` | Hosted | Pass of the proof check | Watch the publication check. It can fail. |
+| `Waiting for a maintainer to approve the run` | Hosted, and `./forshor status` | Waiting. It is not a verdict. | Change nothing. After one day, tell the human to open an issue. |
+| `Rejected: proof check failed` | Local and hosted | Refusal | Read the failed stage. Change the policy. Run `./forshor check`. |
+| `Rejected: submission not accepted` | Local and hosted | Refusal. A source gate message shows here. | Read the detail. Change the file. Run `./forshor check`. |
+| `Stopped: memory limit reached.` | Local and hosted | Limit stop | Do not rewrite the policy. See the rules of section H. |
+| `Stopped: time limit reached.` | Local and hosted | Limit stop | Do not rewrite the policy. See the rules of section H. |
+| `Verification could not complete (not a verdict on your policy)` | Local and hosted | Tool stop | Change nothing. Start another check. After a second stop, tell the human to open an issue. |
+| `Verification stopped (deterministic)` | Local and hosted | Deterministic stop | Do not run it again unchanged. Change the policy only if the detail says so. |
+| `Not started: submission limit reached` | Hosted | Quota. It is not a verdict. | Wait. Do not open another account. |
+| `Not started: the admission check did not finish` | Hosted | Platform fault. It is not a verdict. | Change nothing. Start another check. |
+| `Publication refused` | Hosted | Publisher refusal. It is not a verdict on the proofs. | Read the reason. Change the policy if the reason names it. |
+| `Publication could not complete` | Hosted | Publication stop. It is not a verdict. | Change nothing. A maintainer runs the publisher again. |
+| `Verification out of date` | Hosted | Stale base. It is not a verdict. | Push another commit. |
+| `Not published: you already submitted this policy` | Hosted. The CLI prints `Not published: you already submitted this exact policy`. | Repeat of the same account | Do not submit the same policy again. |
+| `Not published: this policy is already published` | Hosted | Repeat of another account | Do not submit the same policy again. |
+
+**Table 14. Refusal ids**
+
+| Id | Meaning | Fix |
+|---|---|---|
+| `R:aqft-budget` | The driver allowance and the design allowances leave no synthesis budget in the pool. | Lower the allowances. |
+| `R:aqft-catalytic-step` | A catalytic step and `submittedAqftDriver` are in one file. | Remove the step or the driver. |
+| `R:aqft-census` | The harness cross-check of its own record failed. The rotation count of the driver does not match the engine. | Change nothing. Report the message to the maintainers. |
+| `R:aqft-design` | The harness does not price the QFT design in a file with a driver. | Read the detail. Change the design or remove the driver. |
+| `R:aqft-epoch` | The driver rule is for another engine model. | Change nothing. Report the message to the maintainers. |
+| `R:aqft-format` | The driver record has a wrong format. | Change nothing. Report the message to the maintainers. |
+| `R:aqft-hybrid-scratch` | A file sets the `scratch` role of the driver and declares the HRS comparator. | Remove the `scratch` role. |
+| `R:aqft-parameter` | A driver parameter is not a whole number of 1 or more. | Use a whole number of 1 or more. |
+| `R:aqft-qubits` | The harness cross-check of its own record failed. The qubit count of the driver does not close. | Change nothing. Report the message to the maintainers. |
+| `R:aqft-reference` | The driver rule needs the current exact reference price. | Change nothing. Report the message to the maintainers. |
+| `R:aqft-stacked` | A driver role and a design family, or a driver role and a hybrid cut, are on one transform. | Use one of them for each transform. |
+| `R:aqft-synthesis` | A synthesis method and `submittedAqftDriver` are in one file without the HRS comparator. | Remove one of them, or declare the HRS comparator. |
+| `R:b2-preparation` | The tool that prepares the catalyst of `.catalyticB2` failed. | Change nothing. Report the message to the maintainers. |
+| `R:b2-preparation-unpriced` | The tool that prepares the catalyst of `.catalyticB2` is not on the checker. | Change nothing. Report the message to the maintainers. |
+| `R:budget` | An allowance is outside the rotation pool of δ = 0.01. | Lower the allowances. Keep their sum below 5e-3. |
+| `R:catalyst` | The catalyst register of a catalytic family has a size that the pricer does not accept. | Change the allowance of that family. |
+| `R:catalytic-step-primitive` | A catalytic step and `submittedPrimitive` are in one file. | Remove one of them. |
+| `R:cma-allowance` | The ceiling of a `.cma` leaf admits no register width. | Change the ceiling. |
+| `R:cma-budget` | The ceiling of a `.cma` leaf is outside the range from 0 to the pool. | Use a ceiling below 5e-3. |
+| `R:cma-catalyst` | The catalyst of the chosen width of a `.cma` leaf is not valid. | Change the ceiling. |
+| `R:cma-ceiling` | The ceiling of a `.cma` leaf has no form `<units>e-<scale>`, or it is outside the range from 0 to 1. | Write the ceiling as `<units>e-<scale>`. |
+| `R:cma-cutoff` | `maxLeafBits` of a `.cma` leaf is not a whole number of 1 or more. | Write `(some k)` with `k` of 1 or more. |
+| `R:cma-grid-edge` | The cheapest width or guard of a `.cma` leaf is at an end of the grid. | Change the ceiling. |
+| `R:cma-inputs` | The `.cma` pricer got an input that is not valid. | Change nothing. Report the message to the maintainers. |
+| `R:cma-ledger` | The error ledger of a `.cma` leaf does not close. | Change the ceiling. If the message stays, report it to the maintainers. |
+| `R:cma-no-catalytic-shape` | `maxLeafBits` leaves no catalytic leaf shape. | Use a larger `maxLeafBits`. |
+| `R:cma-rest` | The method for the wide leaves is not a method of Table 6, or it has no `maxLeafBits`. | Use a method of Table 6 with `(some k)`. |
+| `R:cmp-approx-inside` | An approximate QFT choice is on the `comparator` family. | Use an exact catalytic choice. |
+| `R:cmp-approx-stacked` | A QFT choice and a hybrid cut are on the same family. | Remove the QFT choice or the cut. |
+| `R:cmp-catalytic-step` | A catalytic step is in a file with the HRS comparator. | Remove the step. |
+| `R:cmp-multiplier` | The HRS comparator is in a file with a multiplier profile. | Remove the profile. |
+| `R:cmp-route-without-catalytic` | A route other than `.inPlaceMultiply` has no catalytic `comparator` family. | Set a catalytic `comparator` family, or use `.inPlaceMultiply`. |
+| `R:cmp-scaled-route` | The harness does not accept the route of the `a = -M` member. | Use `.inPlaceMultiply`, `.leafY`, `.extendedHalf`, or `.partialProductKicks`. |
+| `R:cmp-scratch-family` | The `scratch` QFT family is in a file with the HRS comparator. | Remove the `scratch` family. |
+| `R:cmp-selective-kick` | The harness does not price `selectiveKick`. | Remove `selectiveKick`. |
+| `R:cmp-step4-method` | A synthesis method is on `step4` in a file with the HRS comparator. | Remove the method. Use `step1`, `step2`, or `step5`. |
+| `R:delta` | The δ of the request is not a δ of the boards. | A file cannot set δ. Report the message to the maintainers. |
+| `R:design-delta` | The harness prices a design at δ = 0.01 only. | A file cannot set δ. Report the message to the maintainers. |
+| `R:epoch` | The comparator rule is for another engine model. | Change nothing. Report the message to the maintainers. |
+| `R:exclusive` | Two options exclude each other. These are `.adaptiveB3`, or a driver with `submittedPrimitive`. | Remove one option. Do not declare `.adaptiveB3`. |
+| `R:exponent-measured` | A design names an `exponent` choice that the semiclassical readout does not take. | Remove the `exponent` family. |
+| `R:fallback-catalytic` | A synthesis method is on a catalytic family. | Remove the method from that family. |
+| `R:fallback-catalytic-step` | A synthesis method and a catalytic step are in one design. | Remove one of them. |
+| `R:fallback-census` | A family has no rotation for a method, or the rotation count does not match the engine. | If the detail names a family with no rotation, remove its method. If it does not, report it. |
+| `R:fallback-exponent` | A synthesis method is on the `exponent` family. | Remove the method. |
+| `R:fallback-family` | A synthesis method names a family with no rotation on this route, or no site has a method. | Name a family of the list in the detail. |
+| `R:fallback-route` | The synthesis rule needs the current engine model or the measured run. | Change nothing. Report the message to the maintainers. |
+| `R:fallback-value` | A name is not a synthesis method. | Use a method of Table 6. |
+| `R:hybrid-approx-ct` | The harness does not allow a cut of `submittedHybridApproxCT`, or the block differs from the document. | Use the slots and values of Table 8. If the message stays, report it. |
+| `R:hybrid-balanced` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-census` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-comparator` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-convention` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-even-convention` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-ir` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-lowerer` | A hybrid block of a band policy has no lowerer record. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-malformed` | The hybrid block has a wrong format. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-policy` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-pools` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-provider` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-readout` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-retained` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-schema` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-selection` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-static` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:hybrid-step3` | The harness does not know the Step 3 form of the hybrid. | Use `.borrowedHelper` or `.flagCarry`. |
+| `R:hybrid-timeline` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:leaf-allowance` | The harness cross-check of its own record failed. The catalytic groups of a leaf have no positive count. | Change nothing. Report the message to the maintainers. |
+| `R:leaf-aqft` | A leaf and an approximating `submittedAqftDriver` are in one file. | Remove the leaf or the driver. You can use a rotations leaf in a file with the HRS comparator. |
+| `R:leaf-census` | The harness cross-check of its own record failed. The census of a leaf does not match the engine. | Change nothing. Report the message to the maintainers. |
+| `R:leaf-cma` | The harness cross-check of its own record failed. A `.cma` census check failed. | Change nothing. Report the message to the maintainers. |
+| `R:leaf-cma-census` | The harness cross-check of its own record failed. The twiddle walk of a `.cma` leaf is not the engine walk. | Change nothing. Report the message to the maintainers. |
+| `R:leaf-cma-none` | `maxLeafBits` leaves no catalytic leaf in the run. | Declare the rest method as a rotations leaf, or use a larger `maxLeafBits`. |
+| `R:leaf-default` | A Ross-Selinger rotations leaf is the default. The harness does not price it as a leaf. | Leave out the declaration. |
+| `R:leaf-delta` | The harness prices a leaf at δ = 0.01 only. | A file cannot set δ. Report the message to the maintainers. |
+| `R:leaf-design` | A rotations leaf or a `.cma` leaf is in a file with a design part that the leaf refuses. See RULE-134 and RULE-135. | Remove that part of the design. |
+| `R:leaf-full-pending` | The full board does not price this leaf form yet. | Remove the leaf. Report the message to the maintainers. |
+| `R:leaf-malformed` | A leaf record has a wrong format. | Change nothing. Report the message to the maintainers. |
+| `R:leaf-max-leaf-bits` | `maxLeafBits` of a `.cma` leaf is 0. | Write `(some k)` with `k` of 1 or more. |
+| `R:leaf-no-site` | Other options set every site that the leaf prices. | Remove an option that sets those sites, or remove the leaf. |
+| `R:leaf-ptp` | A PhaseProduct leaf is in a PhaseTripleProduct file. | Remove the leaf. |
+| `R:leaf-rest` | A file sets a method for the wide leaves and has no `(some k)`. | Write `(some k)` before the method. |
+| `R:leaf-route` | The harness cross-check of its own record failed. The leaf price has no measured run to start from. | Change nothing. Report the message to the maintainers. |
+| `R:leaf-scope` | The harness cross-check of its own record failed. The harness does not know a synthesis scope. | Change nothing. Report the message to the maintainers. |
+| `R:leaf-twice` | `.catalyticB2` and another leaf are in one file. `.catalyticB2` is the uniform leaf. | Declare one of them. |
+| `R:leaf-uniform` | The leaf pricer got a `.uniform` leaf. The primitive pricer prices that leaf. | Change nothing. Report the message to the maintainers. |
+| `R:ledger` | The error ledger of a design is above the pool. | Lower the allowances. If the detail says S1, report it. |
+| `R:primitive-default-step` | An explicit `stepN := some .rossSelinger` is in a file with `.catalyticB2` or the `.uniform` leaf. | Remove the line. |
+| `R:primitive-expected` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:primitive-global-synthesis` | `synthesis := some .m` is in a file with `.catalyticB2`. | Remove it. Name the families and steps instead. |
+| `R:primitive-selector` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:primitive-sites` | `.catalyticB2` is on a run with no phase-product site. | Change nothing. Report the message to the maintainers. |
+| `R:qft-design` | A QFT design is not valid. | Read the detail. Write each family as in `SUBMISSION_FORMAT.md`. |
+| `R:qubits` | The harness cross-check of its own record failed. The qubit count of a design does not close. | Change nothing. Report the message to the maintainers. |
+| `R:reference` | The harness cross-check of its own record failed. The coherent parts are not the parts of the reference run. | Change nothing. Report the message to the maintainers. |
+| `R:semiclassical` | A full-run design is in a file with the coherent readout and a leaf, or with a design that this readout does not take. | Declare the semiclassical readout, or remove the design. |
+| `R:sliced-aqft` | `slicedAdd` and `submittedAqftDriver` are in one file. | Delete the `slicedAdd` line. |
+| `R:sliced-form` | `slicedAdd` is not in the form `def slicedAdd : Bool := true`. | Write that form. |
+| `R:sliced-full-primitive` | `slicedAdd` and `.catalyticB2` are in one file. | Delete the `slicedAdd` line. |
+| `R:sliced-hybrid` | `slicedAdd` and the HRS comparator are in one file. | Delete the `slicedAdd` line. |
+| `R:sliced-leaf` | `slicedAdd` and a leaf other than the default are in one file. | Delete the `slicedAdd` line. |
+| `R:sliced-lean-peak` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:sliced-panels` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:sliced-phase-step` | `slicedAdd` and a catalytic step are in one file. | Delete the `slicedAdd` line. |
+| `R:sliced-primitive` | `slicedAdd` and a `submittedPrimitive` declaration are in one file. | Delete the `slicedAdd` line. |
+| `R:sliced-ptp` | `slicedAdd` is in a PhaseTripleProduct file. | Delete the `slicedAdd` line. |
+| `R:sliced-reference` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:sliced-source` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:sliced-synthesis` | `slicedAdd` and a synthesis method are in one file. | Delete the `slicedAdd` line. |
+| `R:sliced-tree` | `slicedAdd` is in a tree. | Delete the `slicedAdd` line. |
+| `R:sliced-twice` | A file declares `slicedAdd` twice. | Declare it once. |
+| `R:sliced-unpriced` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
+| `R:synthesis-malformed` | `synthesis` or a step backend is not in an accepted form. | Write `synthesis := some .m`, or a step as in Table 7. |
+| `R:synthesis-table` | The pinned table of a synthesis method has no entry for the precision. | Use another method. Or report the message to the maintainers. |
+| `R:tree-lowerer-proofs` | A selector of a tree waits for proofs that the harness does not have yet. | Remove that selector from the tree. |
 
 ## I. Quota and base freshness
 
-The harness counts hosted checks for each GitHub account. Local checks are not counted.
+The harness counts hosted checks for each GitHub account. It does not count local checks.
 
-- **RULE-135** Keep at most one hosted check active for the account.
-- **RULE-136** Start at most 6 hosted checks in one rolling hour. Start at most 20 in one rolling day.
-- **RULE-137** Count every pushed commit and every re-run as one hosted check. A check that fails later still uses quota.
-- **RULE-138** Run `./forshor check` as often as you need. Quota does not limit local checks.
-- **RULE-139** After `Not started: submission limit reached`, wait for the time in the message. Do not open another account.
-- **RULE-140** After `Not started: the admission check did not finish`, do not change the policy. Run the check again.
-- **RULE-141** Run `./forshor check` again when the upstream `main` changes. `./forshor submit` checks again when the base or the files change.
-- **RULE-142** Push a fresh pull request commit when the verification rules on `main` change. A re-run keeps the old base and cannot clear a stale base.
-- **RULE-143** Run `./forshor submit` only when the human asks you to submit. A submission is public. It uses quota of the account of the human.
-- **RULE-144** Do not edit a workflow file, a script, or any file outside the two submission files in the pull request.
+- **RULE-187** Keep at most one hosted check active for the account.
+- **RULE-188** Start at most 6 hosted checks in one rolling hour. Start at most 20 in one rolling day.
+- **RULE-189** Count every pushed commit and every re-run as one hosted check. A hosted check that fails uses quota.
+- **RULE-190** Advice: count the commits that you pushed in the last hour and in the last day before you push again.
+- **RULE-191** Another commit on a pull request cancels the check of the commit before it. The cancelled check uses quota.
+- **RULE-192** Run `./forshor check` after each change. The harness does not count local checks.
+- **RULE-193** After `Not started: submission limit reached`, read the error message of the run. For an hourly or daily limit, wait for the time in the message. Do not open another account.
+- **RULE-194** After `Not started: submission limit reached` for the one-at-a-time limit, wait for the hosted check that runs to end.
+- **RULE-195** After `Not started: the admission check did not finish`, do not change the policy. Start another check, or ask a maintainer to run it again.
+- **RULE-196** Run `./forshor check` again when the upstream `main` changes. `./forshor submit` checks again when the base or the files change.
+- **RULE-197** Push another commit when the verification rules on `main` change. A re-run keeps the old base and cannot remove a stale base.
+- **RULE-198** Run `./forshor submit` only when the human asks you to submit. A submission is public. It uses quota of the human account.
+- **RULE-199** Do not edit a workflow file, a script, or any file outside the two submission files in the pull request.
 
 ## J. Actions that you must never do
 
 These rules protect the live challenge and the human. Each rule applies for the whole task.
 
-- **RULE-145** Do not run a submitted file or a pull request artifact with credentials in the environment.
-- **RULE-146** Run a policy that you did not write only in a disposable VM or container.
-- **RULE-147** Do not add `pull_request_target` or a step that runs pull request code with credentials.
-- **RULE-148** Do not edit any file under `evaluation/engine/`. A change there changes the model identifier, and the publisher refuses the change.
-- **RULE-149** Do not edit `evaluation/export_v2/evidence-archive/`, `TableGeneration/Policies/Accepted`, `TableGeneration/BestKnown.lean`, `leaderboard/`, or `BENCHMARK.md`. Do not edit the `submission-results` branch.
-- **RULE-150** Do not edit the verifier, the source gate, or any file that the verification identity lists. The harness uses its own trusted copy.
-- **RULE-151** Do not edit any ForShor file other than the template that you submit.
-- **RULE-152** Do not submit bare tables. A submission is a full policy with thresholds.
-- **RULE-153** Do not say that a result is proved in Lean unless a Lean check of that exact file passed.
-- **RULE-154** Do not offer a local-only option as a way to score. Do not present its local number as a board number.
-- **RULE-155** Do not quote the T of a synthesis method as a worst case. It is an expected T.
-- **RULE-156** Do not claim a rank. The boards decide the rank after publication.
+- **RULE-200** Do not run code from a pull request of another account with credentials in the environment. Do not run an artifact of a pull request job with credentials in the environment.
+- **RULE-201** You can run `./forshor check` on the file of the human. Run a policy that you did not write only in a disposable VM or container.
+- **RULE-202** Do not add `pull_request_target` or a step that runs pull request code with credentials.
+- **RULE-203** Do not edit any file under `evaluation/engine/`. A change there changes the model identifier, and the publisher refuses the change.
+- **RULE-204** Do not edit `evaluation/export_v2/evidence-archive/`, `TableGeneration/Policies/Accepted`, `TableGeneration/BestKnown.lean`, `leaderboard/`, or `BENCHMARK.md`. Do not edit the `submission-results` branch.
+- **RULE-205** Do not edit the verifier, the source gate, or any file that the verification identity lists. The harness uses its own trusted copy.
+- **RULE-206** Do not edit a ForShor file other than the template that you submit.
+- **RULE-207** Do not submit bare tables. A submission is a full policy with thresholds.
+- **RULE-208** Say that Lean proves a result only after a Lean check of that exact file passes.
+- **RULE-209** Do not present the local number of a local-only option as a board number.
+- **RULE-210** Do not report the T of a synthesis method as a worst case. It is an expected T.
+- **RULE-211** Do not claim a rank. The boards give the rank after publication.
 
 ## K. Local commands
 
-Table 8 lists the local commands. It states what each command proves and what it does not prove.
+Table 15 lists the local commands. It gives the input of each command, what it proves, and what it does not prove.
 
-- **RULE-157** Run `python starter.py examples --check` once after you install the pack.
-- **RULE-158** Run `./forshor setup` once in the submissions checkout. Do this before the first `./forshor check`.
-- **RULE-159** Run `./forshor check` before `./forshor submit`. Pricing and template generation are not proof checks.
-- **RULE-160** Run `./forshor check --hosted-limits` to stop at the time budgets of the hosted check. The default local check has no time limit.
-- **RULE-161** Read the failed stage and the reason when a check fails. Then read `artifacts/forshor/verification/table-generation-summary.md`.
-- **RULE-162** Use `./forshor status` to follow the hosted check of the last submission.
-- **RULE-163** Use `./forshor submit --no-wait` when you do not want to wait for the hosted check.
-- **RULE-164** Price a band policy with `starter.py price`. It does not price a tree.
-- **RULE-165** Do not use `starter.py price` for a design option. It prices the tables under the default design only.
+- **RULE-212** Ask the human before the first `./forshor setup`. It builds the pinned Lean and the checker, and it takes a while.
+- **RULE-213** Run `./forshor setup` to prepare in advance. `./forshor check` prepares by itself, and it prepares again when the upstream `main` changes.
+- **RULE-214** Run `./forshor check` before `./forshor submit`. Pricing and template generation are not proof checks.
+- **RULE-215** To stop at the time budgets of the hosted check, run `./forshor check --hosted-limits`. The default local check has no time limit.
+- **RULE-216** When a check fails, read the failed stage and the reason. Then read `artifacts/forshor/verification/table-generation-summary.md`.
+- **RULE-217** To follow the hosted check of the last submission, run `./forshor status --watch`. `./forshor status` prints one snapshot.
+- **RULE-218** If you do not want to wait for the hosted check, run `./forshor submit --no-wait`.
+- **RULE-219** To price a band policy, run `starter.py price`. It does not price a tree.
+- **RULE-220** `starter.py price` prices the tables under the default design only. It does not price a design option.
+- **RULE-221** To price the document that ForShor prints for a design, run `starter.py forshor-doc`. The pack does not price the streamed comparator.
 
-**Table 8. Local commands**
+**Table 15. Local commands**
 
-| Command | What it proves | What it does not prove |
-|---|---|---|
-| `python starter.py examples --check` | The pack installs and its engine reproduces the shipped examples. | Nothing about your policy. |
-| `python starter.py price FILE` | The Python price: T, Q, Q times T, and the exact widths. | It does not verify the policy. It prices band policies only, under the default design. |
-| `python starter.py template FILE --out Policy.lean` | It writes a `Policy.lean` from a table policy. | It is not a proof check. |
-| `python starter.py forshor-doc FILE` | The price of the document that ForShor printed for the file. | It does not verify the file. It does not price the streamed comparator. |
-| `./forshor setup` | The pinned Lean and the trusted verifier build. | Nothing about your policy. |
-| `./forshor check` | The source gate, the Lean build, the policy check, and the summary rules pass on your machine. | It does not use quota. It does not publish. It does not give a rank. |
-| `./forshor check --hosted-limits` | The same checks, stopped at the hosted time budgets. | It does not use quota. It does not publish. |
-| `./forshor submit` | It opens the pull request for the hosted check. | A pass of the hosted check is not a publication. |
-| `./forshor status` | The state of the last submission. | It does not change the submission. |
+| Command | Input | What it proves | What it does not prove |
+|---|---|---|---|
+| `python starter.py examples --check` | None | The pack installs and its engine reproduces the shipped examples. | Nothing about your policy. |
+| `python starter.py price FILE` | A tables file | The Python price: T, Q, Q times T, and the exact widths. | It does not check the policy in Lean. It prices band policies only, under the default design, and without the `slicedAdd` line. |
+| `python starter.py template FILE --out Policy.lean` | A tables file | Nothing. It writes a `Policy.lean`. | It is not a proof check. It adds the `slicedAdd` line to a PhaseProduct file. |
+| `python starter.py forshor-doc FILE` | The document that ForShor printed | The price of that document. | It does not check the file in Lean. It does not price the streamed comparator. |
+| `./forshor setup` | None | The pinned Lean and the trusted checker build. | Nothing about your policy. |
+| `./forshor check` | `Policy.lean` in the checkout | The source gate, the Lean build, the policy check, and the summary rules pass on your machine. | It does not use quota. It does not publish. It gives no rank. It does not test the repeat rules. |
+| `./forshor check --hosted-limits` | `Policy.lean` in the checkout | The same checks, stopped at the hosted time budgets. | It does not use quota. It does not publish. |
+| `./forshor submit` | `Policy.lean` in the checkout | It opens the pull request for the hosted check. | A pass of the hosted check is not a publication. |
+| `./forshor status --watch` | None | The state of the last submission, until it ends. | It does not change the submission. |
 
 ## L. What you tell the human
 
-Report the true state. Do not round a result up.
+Report the actual result of each check. Do not report a result as better than it is.
 
-- **RULE-166** Give the human the policy file, the exact commands that you ran, and the exact output of each command.
-- **RULE-167** Give the build date of the starter pack. It is in `MANIFEST.json`.
-- **RULE-168** Say which checks you ran and which checks you did not run.
-- **RULE-169** Say that `starter.py price` runs Python only and does not verify the policy.
-- **RULE-170** Say that `./forshor check` runs the checks that the hosted verification runs.
-- **RULE-171** Say that a pass of the hosted check is not yet a publication. Follow the publication check.
-- **RULE-172** Give the failure message in the exact words of the harness. Name the outcome: refusal, limit stop, tool stop, or deterministic stop.
-- **RULE-173** State when a number is an expected T. State when a result is not proved in Lean.
-- **RULE-174** Name what you reused. Credit a policy of the pack, a leaderboard policy, or a published table.
-- **RULE-175** Follow the instructions of the `forshor-submissions` repository when they differ from this document.
+- **RULE-222** Give the human the policy file, the exact commands that you ran, and the exact output of each command.
+- **RULE-223** Give the build date of the starter pack. It is the key `built` in `MANIFEST.json`.
+- **RULE-224** Tell the human which checks you ran. Tell the human which checks you did not run.
+- **RULE-225** Say that `starter.py price` runs Python only and does not check the policy in Lean.
+- **RULE-226** Say that `./forshor check` runs the checks that the hosted check runs.
+- **RULE-227** Say that a pass of the hosted check is not yet a publication. Watch the publication check until it ends.
+- **RULE-228** Give the failure message in the exact words of the harness. Name the class: refusal, limit stop, tool stop, or deterministic stop.
+- **RULE-229** Use the trust words of Table 12 exactly.
+- **RULE-230** Tell the human if a number is an expected T. Tell the human if Lean does not prove a result.
+- **RULE-231** Tell the human which policy, table, or leaderboard entry you copied.
+- **RULE-232** Tell the human that the board price can be different from the local price. An example is a file with the `slicedAdd` line.
+- **RULE-233** Ask the human to check the challenge dates on the challenge page before you submit.
+- **RULE-234** If a document in the `forshor-submissions` repository differs from this document, follow that document.
 
 ## Before you submit
 
-1. Confirm that the human asks you to submit (RULE-143).
-2. Check that the pull request changes only `Policy.lean` and, if wanted, `summary.tex` (RULE-004).
-3. Check that the file declares one board namespace (RULE-036).
-4. Check the file sizes against Table 6 (RULE-008).
-5. Check that the source has no word from Table 4 (RULE-050).
-6. Check that every selector is omitted or is in a form of Table 5 (RULE-056).
-7. Check that each band has `k` from 2 to 8 and that the thresholds strictly decrease (RULE-028).
-8. Check that the file declares no widths and no scratch negation (RULE-025).
-9. Check that an order-finding submission (full board) takes policies that already exist on the PhaseProduct leaderboard (RULE-023).
-10. For a new policy, submit it to the PhaseProduct challenge first (RULE-023).
-11. Check that every price uses δ = 0.01 and no flat 11 T per rotation (RULE-117).
-12. Run `./forshor check` and read the whole result (RULE-159).
-13. Check that the quota of the account allows one more hosted check (RULE-136).
-14. Run `./forshor submit` only after every step above passes (RULE-143).
-15. Tell the human the outcome, the exact message, and the checks that you did not run (RULE-168).
+Do the steps in order.
+
+1. Finish the setup of the section Setup.
+2. Ask the human to check the challenge dates on the challenge page (RULE-233).
+3. Run `starter.py price` for a band policy. Read the exact ladder (RULE-038).
+4. Put the file at `TableGeneration/Submission/Policy.lean` in the checkout. Add `summary.tex` if the human wants it.
+5. Check that the working tree changes only `Policy.lean` and `summary.tex`, and that both are regular files (RULE-004).
+6. Check the file sizes against Table 11 (RULE-008).
+7. Check that the file declares one namespace of Table 2 (RULE-046). Check that no comment line starts with a namespace line (RULE-047).
+8. Check the imports against Table 3 (RULE-053).
+9. Check that the code has no word of Table 4 (RULE-061).
+10. Check that every selector is in a form of Table 5 (RULE-071). Check that the file has one declaration for each selector (RULE-074).
+11. Check that the file has no `slicedAdd` line if it declares an option of Table 10 (RULE-084).
+12. Check that each band has `k` from 2 to 8 (RULE-034). Check that the thresholds strictly decrease (RULE-036).
+13. Check that the ladder shrinks at every arrow (RULE-037).
+14. Check that a band policy has no `widthRule := .scan` (RULE-030) and no `negation := .scratch` (RULE-032). In a tree, check that `widthRule := .exact` stays (RULE-031).
+15. Check that the policy is not a repeat of a submission that the account made before (RULE-018).
+16. Check the order-finding rule (RULE-027).
+17. Check that every price uses δ = 0.01 and no flat 11 T per rotation (RULE-159).
+18. Run `./forshor check`. Read the whole result (RULE-214).
+19. Count the hosted checks of the account in the last hour and in the last day. Make sure that one more is inside Table 11 (RULE-188).
+20. Ask the human if you can submit. Tell the human the effects of `./forshor submit` (RULE-198).
+21. Run `./forshor submit` only after the human asks (RULE-198).
+22. Check that the pull request changes only the two submission files (RULE-004).
+23. Run `./forshor status --watch` until the check ends (RULE-217).
+24. Tell the human the outcome, the exact message, and the checks that you did not run (RULE-224).

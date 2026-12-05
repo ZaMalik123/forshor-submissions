@@ -102,6 +102,8 @@ PRIVATE_NOTE = re.compile(r"\b20\d\d-\d\d-\d\d\b|\bOption [A-Z]\b|by decision|Re
 #: Paths the document names that are not files of this repository: the optional second submission file, the helper directory the
 #: gate refuses, and the report the local check writes. Each must still be named by the harness code or docs.
 NAMED_NOT_TRACKED = {"TableGeneration/Submission/summary.tex", "TableGeneration/Submission/Policy/", "artifacts/forshor/verification/table-generation-summary.md"}
+#: Slash names that are not paths: the prefix of the branch that `./forshor submit` pushes, and the GitHub repository of the challenge.
+NOT_PATHS = {"submission/...", "zapatacomputing/forshor-submissions"}
 rules_doc = pack / "AGENT_RULES.md"
 if not rules_doc.is_file():
     bad.append("AGENT_RULES.md is missing from the pack")
@@ -130,6 +132,10 @@ else:
     for ref in sorted(set(re.findall(r"`R:([a-z][a-z0-9-]*)`", rules_text))):
         if f"R:{ref}" not in everything:
             bad.append(f"AGENT_RULES.md: the refusal id R:{ref} is not in the pack or the repository")
+    # Completeness: every `R:` id that the code can emit is in the document, the document names no other id, and the limits are the code's numbers.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import agent_rules_check
+    bad += [f"AGENT_RULES.md: {p}" for p in agent_rules_check.problems(rules_text, REPO)]
     for token in sorted(set(re.findall(r"`([^`\n]+)`", rules_text))):
         command = re.match(r"(\./forshor|python starter\.py) ([a-z-]+)((?: --[a-z-]+)*)", token)
         if command:
@@ -146,6 +152,8 @@ else:
         if "/" not in token:
             if token not in names_in_pack and token not in names_in_repo:
                 bad.append(f"AGENT_RULES.md names the file {token!r}, which is not in the pack or the repository")
+        elif token in NOT_PATHS:
+            continue
         elif token in NAMED_NOT_TRACKED:
             if token not in everything and token.rstrip("/") not in everything:
                 bad.append(f"AGENT_RULES.md names the path {token!r}, which no harness file names")

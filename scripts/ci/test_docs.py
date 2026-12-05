@@ -139,6 +139,20 @@ class Docs(unittest.TestCase):
         named = {token.rstrip("/") for token in re.findall(r"`([A-Za-z0-9_./-]+)`", listed)}
         self.assertEqual(named, {path.rstrip("/") for path in verification_identity.INPUTS})
 
+    def test_agent_rules_name_every_refusal_id_and_every_limit_of_the_code(self):
+        """`pack/AGENT_RULES.md` lists each `R:` id that the source gate, the intake and the export can emit, and no other id; its limits table equals the constants of the code."""
+        import sys
+        sys.path.insert(0, str(ROOT / "evaluation" / "starter"))
+        import agent_rules_check
+        text = read(ROOT / agent_rules_check.DOC)
+        self.assertEqual(agent_rules_check.problems(text, ROOT), [])
+        # The check itself: it must notice a missing id, a made-up id and a changed limit.
+        code = sorted(agent_rules_check.emitted_ids(ROOT))
+        self.assertGreater(len(code), 100)
+        self.assertTrue(agent_rules_check.problems(text.replace(f"`R:{code[0]}`", "`R:none`"), ROOT))
+        self.assertTrue(agent_rules_check.problems(text + "\n`R:made-up-id`\n", ROOT))
+        self.assertTrue(agent_rules_check.problems(text.replace("| 1,000,000 bytes |", "| 999,999 bytes |"), ROOT))
+
     def test_operations_has_the_queue_and_recovery_text_that_left_the_readme(self):
         text = read(ROOT / "docs/OPERATIONS.md")
         for needle in ("## Queues and recovery", "### Recover a failed publication", "gh run rerun PUBLISH_RUN_ID", "four active verification jobs"):
