@@ -57,7 +57,7 @@ The full order-finding board prices the PP policies that are already on the Phas
   the `ShorLoweringSetup` record with C1 to C4 proved (`decide +kernel`). Then
   `def policy : ShorPolicySubmission where bands := [(threshold, setup), ...]`, widest first, with
   `sorted := by decide`. PhaseProduct only.
-* Banned anywhere, comments included: `#eval` and the other `#` commands, `run_cmd`/`run_meta`/`run_elab`,
+* Banned in code and in strings (the gate blanks comments before it reads this list; the count of `@[` openers reads comments too): `#eval` and the other `#` commands, `run_cmd`/`run_meta`/`run_elab`,
   `native_decide`, `decide +native`, `sorry`, `admit`, `axiom`, `constant`, `opaque`, `unsafe`, `implemented_by`,
   `extern`, `csimp`, `initialize`, macros, `syntax` and `notation`, `set_option`, `import Lean` and `import Mathlib`,
   and `IO.`/`System.`. On top of this, ForShor's lexical gate (`scripts/check_template_lexical.sh`) applies.
