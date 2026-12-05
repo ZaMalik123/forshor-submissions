@@ -14,7 +14,13 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tree_route import guard, verify  # noqa: E402
+from tree_route import classify, guard, verify  # noqa: E402
+
+
+def limit_of(record, source="json"):
+    """`(kind, sentence)` when the record is a limit stop, else None."""
+    outcome = classify.judge(record, source=source, files=())
+    return (outcome.kind, outcome.what) if outcome is not None and outcome.fault == classify.LIMIT else None
 
 FAKE_LEAN = '''
 import os, sys, time, json
@@ -77,7 +83,7 @@ def test_a_timeout_ends_the_whole_process_group(fake):
     record = lake.lean(tmp / "x.lean", tmp / "log.json")
     took = time.monotonic() - started
     time.sleep(0.3)
-    assert record["returncode"] is None and verify._limit(record)[0] == "timeout"
+    assert record["returncode"] is None and limit_of(record)[0] == "timeout"
     assert took < 9, f"returned after {took:.1f} s"
     assert alive() == [], "the grandchild lean outlived the timeout"
 
@@ -90,7 +96,7 @@ def test_the_5s_minimum_slice_and_the_lean_limit_are_exactly_as_before(fake):
     spent = verify.Lake(tmp / "tree", -100.0)
     assert spent.remaining() == 5.0 and verify.Lake(tmp / "tree", 600).remaining() > 5.0
     record = spent.lean(tmp / "x.lean", tmp / "log.json")                 # runs, and finishes, although the deadline has passed
-    assert record["returncode"] == 0 and verify._limit(record) is None
+    assert record["returncode"] == 0 and limit_of(record) is None
     assert verify.MEMORY_MB == 16384 and "16384" in record["args"]
 
 
@@ -100,7 +106,7 @@ def test_a_memory_cap_kills_the_group_and_is_named_memory(fake):
     lake = verify.Lake(tmp / "tree", 60, cap_mb=200)
     record = lake.lean(tmp / "x.lean", tmp / "log.json")
     time.sleep(0.3)
-    kind, sentence = verify._limit(record)
+    kind, sentence = limit_of(record)
     assert kind == "memory" and "memory limit" in sentence and "killed: memory" in sentence
     assert re.search(r"killed: memory \d+ MiB > cap 200 MiB", sentence), sentence      # MiB, not a GiB figure labelled GB
     assert record["peakTotalMiB"] >= 150 and record["seconds"] < 30
@@ -109,7 +115,7 @@ def test_a_memory_cap_kills_the_group_and_is_named_memory(fake):
 
 @pytest.mark.parametrize("code", [137, -9])
 def test_an_oom_kill_without_a_message_is_memory_not_a_refusal(code):
-    kind, sentence = verify._limit({"returncode": code, "stdout": "", "stderr": "", "seconds": 5.0})
+    kind, sentence = limit_of({"returncode": code, "stdout": "", "stderr": "", "seconds": 5.0})
     assert kind == "memory" and "out-of-memory killer" in sentence
 
 
@@ -118,7 +124,7 @@ def test_a_signalled_child_is_seen_by_the_guard_as_a_kill_not_a_limit_it_asked_f
     mode("oom")                                                    # the fake lean kills itself with SIGKILL, as the OOM killer would
     record = verify.Lake(tmp / "tree", 30).lean(tmp / "x.lean", tmp / "log.json")
     assert record["outcome"] is None and record["returncode"] in (-9, 137), record["returncode"]
-    assert verify._limit(record)[0] == "memory"
+    assert limit_of(record)[0] == "memory"
 
 
 def test_sigkill_code_reads_the_exit_code_and_the_line_real_lake_build_logs_for_its_killed_lean():
@@ -129,11 +135,12 @@ def test_sigkill_code_reads_the_exit_code_and_the_line_real_lake_build_logs_for_
     assert guard.sigkill_code(None, kill) is None and guard.sigkill_code(0, kill) is None
     for text in ("error: Lean exited with code 1", "warning: error: Lean exited with code 137", "Lean exited with code 137", "error: Lean exited with code 1370"):
         assert guard.sigkill_code(1, text) is None, text
-    assert verify._limit({"returncode": 1, "stdout": kill, "stderr": ""})[0] == "memory"
+    assert limit_of({"returncode": 1, "stdout": kill, "stderr": ""}, source="build")[0] == "memory"
+    assert limit_of({"returncode": 1, "stdout": kill, "stderr": ""}, source="json") is None, "only `lake build` logs that line for its killed child"
 
 
 def test_a_printed_line_cannot_turn_a_real_lean_error_into_an_out_of_memory_stop():
-    """V5, real Lake: a submission's `trace` message can contain a line `error: Lean exited with code 137` at a line start while the build fails on a
+    """Real Lake: a submission's `trace` message can contain a line `error: Lean exited with code 137` at a line start while the build fails on a
     genuine Lean error (`error: <file>.lean:<l>:<c>: ...`); that is a refusal of the policy. The line Lake writes for a SIGKILLed child has no such error."""
     spoof = ("trace: .> lean ...\nerror: ForShor/X.lean:3:2: Tactic `decide` proved that the proposition\n  1 = 2\nis false\n"
              "info: ForShor/X.lean:2:2: hello\nerror: Lean exited with code 137\nSome required targets logged failures:\n- X\n")
@@ -141,18 +148,20 @@ def test_a_printed_line_cannot_turn_a_real_lean_error_into_an_out_of_memory_stop
     assert guard.sigkill_code(1, spoof) is None and guard.sigkill_code(1, real) == 137
     assert guard.sigkill_code(1, "", real, spoof) is None          # any text with a genuine error: a refusal (the band route also passes the log)
     assert guard.sigkill_code(137, spoof) == 137                   # the command's own exit code is still the OOM killer's
-    assert verify._limit({"returncode": 1, "stdout": spoof, "stderr": ""}) is None
+    assert limit_of({"returncode": 1, "stdout": spoof, "stderr": ""}, source="build") is None
 
 
 def test_a_plain_failure_and_a_clean_run_are_not_limits():
-    assert verify._limit({"returncode": 1, "stdout": "error: x", "stderr": "", "seconds": 1.0}) is None
-    assert verify._limit({"returncode": 0, "stdout": "", "stderr": "", "seconds": 1.0}) is None
-    assert verify._limit({"returncode": -11, "stdout": "", "stderr": "", "seconds": 1.0}) is None      # a crash is still what it was
+    assert limit_of({"returncode": 1, "stdout": "error: x", "stderr": "", "seconds": 1.0}) is None
+    assert limit_of({"returncode": 0, "stdout": "", "stderr": "", "seconds": 1.0}) is None
+    assert limit_of({"returncode": -11, "stdout": "", "stderr": "", "seconds": 1.0}) is None      # a crash is still what it was
 
 
-def test_the_memory_message_and_a_bare_timeout_are_still_limits_as_before():
-    assert verify._limit({"returncode": 1, "stdout": "(kernel) excessive memory consumption detected", "stderr": ""})[0] == "memory"
-    assert verify._limit({"returncode": None, "stdout": "", "stderr": ""}) == ("timeout", "time limit")
+def test_a_printed_memory_message_is_not_a_limit_but_a_bare_timeout_is():
+    """A limit is read from the process record (the guard, the exit status), never from a phrase in the output."""
+    assert limit_of({"returncode": 1, "stdout": "(kernel) excessive memory consumption detected", "stderr": ""}) is None
+    assert limit_of({"returncode": 1, "stdout": "", "stderr": "excessive memory consumption detected"}) is None
+    assert limit_of({"returncode": None, "stdout": "", "stderr": ""}) == ("timeout", "time limit")
 
 
 def test_a_command_that_ends_by_itself_returns_what_subprocess_run_returned(tmp_path):
@@ -274,3 +283,146 @@ def test_the_platform_sampler_reports_a_real_process_tree(tmp_path):
     finally:
         guard.kill_group(proc.pid)
         proc.wait()
+
+
+# ---------------------------------------------------------------- no process of a command outlives the guard, on every way out
+
+def gone(pid, wait=3.0):
+    """True once `pid` is no longer a live process (a zombie of someone else's child does not count)."""
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        state = subprocess.run(["ps", "-o", "state=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if not state or state.startswith("Z"):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def pid_from(path, wait=10.0):
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if path.exists() and path.read_text().strip():
+            return int(path.read_text())
+        time.sleep(0.05)
+    raise AssertionError(f"{path} was never written")
+
+
+def leaver(marker, seconds=60):
+    """A shell command that starts a python process in a new session (it leaves the command's process group), then runs `tail`."""
+    code = f"import os,time; os.setsid(); open('{marker}','w').write(str(os.getpid())); time.sleep({seconds})"
+    return f"{sys.executable} -c \"{code}\" &"
+
+
+def test_a_descendant_that_left_the_process_group_dies_with_a_timeout(tmp_path):
+    marker = tmp_path / "pid"
+    got = guard.run(["sh", "-c", leaver(marker) + " wait"], cwd=tmp_path, timeout=2.0, poll=0.1)
+    assert got["outcome"] == "timeout"
+    assert gone(pid_from(marker)), "a process that called setsid outlived the timeout"
+    assert (got["orphans"], got["cleanup"]) == ([], "complete")
+
+
+def test_a_descendant_that_left_the_group_dies_when_its_parent_command_ends_by_itself(tmp_path):
+    marker = tmp_path / "pid"
+    got = guard.run(["sh", "-c", leaver(marker) + " sleep 1"], cwd=tmp_path, timeout=30, poll=0.1)
+    assert got["returncode"] == 0 and got["outcome"] is None
+    assert gone(pid_from(marker)), "a process that called setsid outlived its finished parent"
+
+
+def test_a_descendant_dies_when_the_memory_cap_ends_the_command(tmp_path):
+    marker = tmp_path / "pid"
+    hog = f"{sys.executable} -c \"b = bytearray(300 << 20); b[::4096] = b'x' * len(b[::4096]); import time; time.sleep(60)\" &"
+    got = guard.run(["sh", "-c", leaver(marker) + " " + hog + " wait"], cwd=tmp_path, timeout=60, cap_bytes=100 << 20, poll=0.1)
+    assert got["outcome"] == "memory"
+    assert gone(pid_from(marker))
+
+
+def test_an_exception_inside_the_guard_still_kills_the_command(tmp_path, monkeypatch):
+    marker = tmp_path / "pid"
+
+    def interrupted(root):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(guard, "usage", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        guard.run(["sh", "-c", leaver(marker) + " wait"], cwd=tmp_path, timeout=60, poll=0.3)
+    assert gone(pid_from(marker))
+
+
+def test_sigterm_of_the_verifier_kills_a_descendant_that_left_the_group(tmp_path):
+    marker = tmp_path / "pid"
+    script = tmp_path / "parent.py"
+    script.write_text(textwrap.dedent(f'''
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, {str(Path(__file__).resolve().parents[2])!r})
+        from tree_route import guard
+        guard.run(["sh", "-c", {leaver(marker) + " wait"!r}], cwd=Path("."), timeout=120, poll=0.1)
+    '''))
+    parent = subprocess.Popen([sys.executable, str(script)], cwd=tmp_path)
+    child = pid_from(marker)
+    time.sleep(0.8)                                                   # let the guard sample the tree
+    parent.send_signal(signal.SIGTERM)
+    assert parent.wait(timeout=20) == 128 + signal.SIGTERM
+    assert gone(child), "a process that called setsid outlived SIGTERM of the verifier"
+
+
+def test_sigint_of_the_verifier_kills_the_command(tmp_path):
+    marker = tmp_path / "pid"
+    script = tmp_path / "parent.py"
+    script.write_text(textwrap.dedent(f'''
+        import signal, sys
+        signal.signal(signal.SIGINT, signal.default_int_handler)      # a job started in the background inherits SIGINT ignored
+        from pathlib import Path
+        sys.path.insert(0, {str(Path(__file__).resolve().parents[2])!r})
+        from tree_route import guard
+        guard.run(["sh", "-c", {leaver(marker) + " wait"!r}], cwd=Path("."), timeout=120, poll=0.1)
+    '''))
+    parent = subprocess.Popen([sys.executable, str(script)], cwd=tmp_path)
+    child = pid_from(marker)
+    time.sleep(0.8)
+    parent.send_signal(signal.SIGINT)
+    parent.wait(timeout=20)
+    assert gone(child)
+
+
+def test_without_a_process_table_the_group_is_still_killed_and_the_record_says_so(tmp_path, monkeypatch):
+    marker = tmp_path / "pid"
+
+    def no_ps():
+        raise FileNotFoundError("ps")
+    monkeypatch.setattr(guard, "process_table", no_ps)
+    monkeypatch.setattr(guard, "usage", lambda root: (_ for _ in ()).throw(FileNotFoundError("ps")))
+    plain = f"{sys.executable} -c \"import os,time; open('{marker}','w').write(str(os.getpid())); time.sleep(60)\" &"
+    got = guard.run(["sh", "-c", plain + " wait"], cwd=tmp_path, timeout=1.5, poll=0.1)
+    assert got["outcome"] == "timeout" and got["cleanup"] == "group-only"
+    assert gone(pid_from(marker)), "the group kill must not depend on `ps`"
+
+
+def test_a_group_that_is_already_gone_is_not_an_error(tmp_path, monkeypatch):
+    def vanished(group, number):
+        raise ProcessLookupError
+    monkeypatch.setattr(os, "killpg", vanished)
+    got = guard.run(["true"], cwd=tmp_path, timeout=30)
+    assert got["returncode"] == 0 and got["orphans"] == []
+    monkeypatch.undo()
+
+
+def test_a_reused_pid_is_never_signalled(tmp_path):
+    bystander = subprocess.Popen(["sleep", "60"])
+    try:
+        started = guard.process_table()[bystander.pid][3]
+        survivors, how = guard.reap(2 ** 22 + 1, {bystander.pid: "an earlier process that had this pid"})
+        assert (survivors, how) == ([], "complete") and bystander.poll() is None, "its start time does not match: another process"
+        guard.reap(2 ** 22 + 1, {bystander.pid: started})
+        assert bystander.wait(timeout=5) == -9, "its pid and start time match: the same process"
+    finally:
+        bystander.kill()
+        bystander.wait()
+
+
+def test_a_command_that_leaves_nothing_behind_reports_a_clean_cleanup(tmp_path):
+    got = guard.run(["sh", "-c", "echo done"], cwd=tmp_path, timeout=30)
+    assert (got["orphans"], got["cleanup"]) == ([], "complete")
