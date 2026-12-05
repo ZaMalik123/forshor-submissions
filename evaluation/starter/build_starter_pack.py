@@ -136,7 +136,7 @@ WORDING = Path(__file__).resolve().parent / "engine_wording.json"
 
 def reword_engine(pack: Path) -> int:
     """Apply `engine_wording.json` to the pack's engine copy: the published pack names no repository or project and calls the Lean policy check "policy check", while
-    `evaluation/engine` (epoch-locked, so not edited) still carries the older wording. Each passage must be present; a missing one stops the build, because it means the
+    `evaluation/engine` (epoch-locked, so not edited) carries different wording. Each passage must be present; a missing one stops the build, because it means the
     engine's text moved and the wording file must be updated, not that the wording can be skipped. Returns the number of passages applied."""
     passages = json.loads(WORDING.read_text(encoding="utf-8"))["rewordings"]
     missing = []
