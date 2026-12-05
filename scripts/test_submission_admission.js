@@ -204,7 +204,7 @@ test('transient API errors while polling cost one poll each; a long run of them 
   await rejectsWith(prWait(r, { sleep: t.sleep }), /^\[admission:api_error\] .*before the admission decision could be read.*ECONNRESET/);
 });
 
-test('every admission stop carries a code: refusals by decision, busy history, stale source, API errors and anything else', async () => {
+test('every admission stop carries a code: refusals, busy history, stale source, API errors and anything else', async () => {
   const quota = rig();
   quota.runs.push(...Array.from({ length: 6 }, (_, i) => record(20 + i, NOW - 1000 * (i + 1))));
   for (let i = 0; i < 6; i++) quota.byId.set(20 + i, { status: 'completed', run_attempt: 1, html_url: 'https://github.com/s' });

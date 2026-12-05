@@ -390,7 +390,7 @@ test('the rebuilt archive receipt is byte-equal to the artifact the original run
 
 // A tree's printed bands carry points of 2^230 and more. The record is read here and written back for the Python publisher, which hashes
 // it: JSON.parse + JSON.stringify turned 1725436586697640946858688965569256363112777243042596638790631055949824 into 1.725436586697641e+69
-// and the publisher refused the record ("the record's printed tree does not match its digest"; ssenge, PR 243).
+// and the publisher refused the record ("the record's printed tree does not match its digest").
 const BIG = '1725436586697640946858688965569256363112777243042596638790631055949824';
 const { parseExact, stringifyExact } = require('./ci/exact_json.js');
 
@@ -413,13 +413,13 @@ test('parseExact reads every other value as JSON.parse does', () => {
   assert.equal(exact.n, plain.n); assert.equal(exact.f, plain.f);
 });
 
-// The real record of PR 243 (scripts/tests/pr243_verification_slim.json: its printed tree and digest, as the verifier wrote them).
-// The synthetic test above holds one made-up integer; this one holds the integers ssenge's tree printed, through the same read and write,
+// A real verification record (scripts/tests/large_integer_tree_verification.json: its printed tree and digest, as the verifier wrote them).
+// The synthetic test above holds one made-up integer; this one holds the integers a real tree printed, through the same read and write,
 // and scripts/ci/test_exact_json_record.py recomputes the digest of what is written here.
-const RECORD243 = path.join(__dirname, 'tests', 'pr243_verification_slim.json');
+const LARGE_INTEGER_RECORD = path.join(__dirname, 'tests', 'large_integer_tree_verification.json');
 
 test('the verification record of PR 243 survives the exact read and write byte for byte', () => {
-  const text = fs.readFileSync(RECORD243, 'utf8').replace(/\n$/, '');
+  const text = fs.readFileSync(LARGE_INTEGER_RECORD, 'utf8').replace(/\n$/, '');
   assert.ok(text.includes(BIG), 'the fixture carries the 70-digit point');
   assert.equal(stringifyExact(parseExact(text)), text, 'the whole record is written back as it was read');
   assert.notEqual(JSON.stringify(JSON.parse(text)), text, 'control: JSON.parse + JSON.stringify (the defect of PR 243) does change it');
@@ -427,7 +427,7 @@ test('the verification record of PR 243 survives the exact read and write byte f
 });
 
 test('prepare writes the printed tree of PR 243 back with every integer exact', () => fixture(async f => {
-  const exact = parseExact(fs.readFileSync(RECORD243, 'utf8'));
+  const exact = parseExact(fs.readFileSync(LARGE_INTEGER_RECORD, 'utf8'));
   const rawText = stringifyExact(exact.printed.raw);                              // the printed tree as the verifier wrote it
   assert.ok(rawText.includes(BIG));
   asTreeRecord(f.verification); f.verification.printed = { raw: '__RAW243__' };
