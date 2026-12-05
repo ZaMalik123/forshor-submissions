@@ -155,6 +155,10 @@ class Docs(unittest.TestCase):
         self.assertTrue(agent_rules_check.problems(text.replace("at 1,000,000 bytes or less", "at 900,000 bytes or less"), ROOT))
         self.assertTrue(agent_rules_check.problems(text.replace("| `Verification out of date` |", "| `Verification is old` |"), ROOT))
         self.assertTrue(agent_rules_check.problems(text.replace("not proved in Lean for this policy.`", "proved in Lean for this policy.`"), ROOT))
+        for title in ("Submission accepted and published", "Superseded submission", "Publication reporting needs recovery", "Not run: verification did not pass"):
+            self.assertTrue(agent_rules_check.problems(text.replace(f"| `{title}` |", "| `Other title` |"), ROOT), title)
+        self.assertTrue(agent_rules_check.problems(text.replace("approve the GitHub Actions run.", "approve the run."), ROOT))
+        self.assertTrue(agent_rules_check.problems(text.replace("The local message of `./forshor check` starts with `ForShor: <python> <path>/policy_source.py failed.`", "The local message of `./forshor check` starts with `Rejected:`"), ROOT))
 
     def test_operations_has_the_queue_and_recovery_text_that_left_the_readme(self):
         text = read(ROOT / "docs/OPERATIONS.md")
