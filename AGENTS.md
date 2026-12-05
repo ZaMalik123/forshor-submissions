@@ -61,7 +61,9 @@ with "This is not a verdict on your policy."; **Verification could not complete 
 Use Python 3.12 with `evaluation/engine/requirements.txt` plus pytest. Run what your change touches. The hosted **Maintenance checks** job (`.github/workflows/contributor-cli.yml`, Python 3.12 with `pytest` only: no engine, no Lean) runs these:
 
 ```sh
-python3 -m pytest scripts/test_check_banded_policy_fast.py evaluation/test_archive_policy.py evaluation/test_tree_sto_tree_reads.py -q
+python3 -m pytest scripts/test_check_banded_policy_fast.py -q
+python3 -m pytest evaluation/test_archive_policy.py -q
+python3 -m pytest evaluation/test_tree_sto_tree_reads.py -q
 python3 -m pytest evaluation/tree_route/tests -q                # tree submissions; the tests marked `engine` skip without the engine
 python3 -m unittest evaluation/test_summary_tex.py
 python3 scripts/test_contributor_cli.py                         # the CLI and the shared wording of every stop
