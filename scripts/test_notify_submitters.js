@@ -670,25 +670,26 @@ test('a tree-route limit stop is incomplete with its cause, whatever the stage i
 });
 
 // ---- The stop table: stop -> check name -> notifier class. Each row is asserted here and in scripts/test_contributor_cli.py (the CLI wording).
-// A stop that repeating the same submission cannot change carries its note straight after the verifier's sentence.
+// A stop that repeating the same submission cannot change (a Lean recursion, heartbeat or stack limit included) carries its note straight after the verifier's sentence.
 const DET = '[deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers] ';
 const STOP_TABLE = [
   // [stop, check name, rest of the details, outcome, cause]
   ['time limit', 'full-qubits', TIME_LIMIT, 'incomplete', 'timed_out'],
   ['time limit (stage seconds)', 'kernel', TIME_LIMIT_STAGES, 'incomplete', 'timed_out'],
   ['memory limit', 'kernel', 'memory limit (16384 MB) reached while checking the submission', 'incomplete', 'memory'],
-  ['maxRecDepth', 'widths', MAX_REC_DEPTH, 'incomplete', 'tool'],
-  ['toolchain', 'toolchain', 'OSError: No space left on device', 'incomplete', 'tool'],
-  ['setup', 'setup', '--forshor-tree must name a built ForShor checkout with the tree route', 'incomplete', 'tool'],
+  ['recursion depth', 'verification', DET + 'stage widths: ' + MAX_REC_DEPTH, 'incomplete', 'deterministic'],
+  ['toolchain', 'verification', 'stage toolchain: OSError: No space left on device', 'incomplete', 'tool'],
+  ['setup', 'verification', 'stage setup: --forshor-tree must name a built ForShor checkout with the tree route', 'incomplete', 'tool'],
+  ['the sentence without the note, any check name', 'widths', MAX_REC_DEPTH, 'incomplete', 'tool'],
   ['transient exception', 'verification', 'OSError: disk full', 'incomplete', 'tool'],
   ['mirror disagrees', 'verification', DET + 'the Python mirror disagrees with the kernel-checked submission', 'incomplete', 'deterministic'],
   ['no price at the board width', 'verification', DET + 'ForShor printed no Lean-model price at the board width 2048', 'incomplete', 'deterministic'],
   ['negative extra qubits', 'verification', DET + 'the price claims fewer qubits than the two operands', 'incomplete', 'deterministic'],
   ['peak extras differ', 'verification', DET + "the full board's peak extra differs between the exponent widths ({4095: 416, 4096: 417}); ForShor's claim states one number for both", 'incomplete', 'deterministic'],
   ['RecursionError', 'verification', DET + 'RecursionError: maximum recursion depth exceeded', 'incomplete', 'deterministic'],
-  ['mirror disagrees (check named mirror)', 'mirror', 'the Python mirror disagrees with the kernel-checked submission', 'incomplete', 'deterministic'],
-  ['audit binding', 'audit', 'the kernel did not bind the printed document to the submission', 'incomplete', 'deterministic'],
-  ['axiom obligation missing', 'axioms', 'an obligation is missing from the axiom report', 'incomplete', 'deterministic'],
+  ['audit binding', 'verification', DET + 'stage audit: the kernel did not bind the printed document to the submission', 'incomplete', 'deterministic'],
+  ['axiom obligation missing', 'verification', DET + 'stage axioms: an obligation is missing from the axiom report', 'incomplete', 'deterministic'],
+  ['mirror disagrees (sentence only)', 'mirror', 'the Python mirror disagrees with the kernel-checked submission', 'incomplete', 'tool'],
 ];
 
 test('every row of the stop table is classified as the table says', () => {
@@ -714,6 +715,23 @@ test('a deterministic stop never says "nothing to change"; limits and tool stops
       assert.doesNotMatch(b, /Fix the problem|Rejected/, stop);
     }
   }
+});
+
+test('verdicts carry the verifier prefix, which the comment does not repeat', () => {
+  const kernel = 'Rejected: ' + 'x.lean:3:1: error: type mismatch';
+  const c = notify.classify({ conclusion: 'failure', result: result(failed('kernel', kernel)) });
+  assert.deepEqual([c.outcome, c.stage, c.reason], ['rejected', 'kernel', kernel]);
+  const b = body(c);
+  assert.match(b, /```text\nx\.lean:3:1: error: type mismatch\n```/); assert.doesNotMatch(b, /```text\nRejected: /);
+  assert.doesNotMatch(body({ outcome: 'rejected', stage: 'forshor', reason: 'Rejected: Rejected: x' }), /```text\nRejected: Rejected/, 'only the verifier\'s own prefix is dropped, once');
+});
+
+test('the deterministic note is not repeated in the comment, and the stop says not to retry unchanged', () => {
+  const c = notify.classify(unfinished('verification', DET + 'stage kernel: deterministic timeout'));
+  assert.equal(c.cause, 'deterministic');
+  const b = body(c);
+  assert.match(b, /```text\nstage kernel: deterministic timeout\n```/); assert.doesNotMatch(b, /\[deterministic:/);
+  assert.match(b, /do not retry unchanged/); assert.doesNotMatch(b, /nothing to change|do not need to change/i);
 });
 
 test('refused stops (no sentence) and ordinary verdicts stay rejections', () => {
@@ -751,7 +769,7 @@ test('the verifier sentence is anchored: participant text before it, or the same
   // a note in the middle of the rest does not make the stop deterministic
   assert.equal(notify.classify(unfinished('verification', 'OSError: x ' + DET)).cause, 'tool');
   assert.equal(notify.classify(unfinished('verification', DET + 'x')).cause, 'deterministic');
-  assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('verification', DET + 'x')) }).cause, 'deterministic', 'a note at index 0 of the detail');
+  assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('verification', DET + 'x')) }).cause, 'tool', 'a note without the verifier sentence before it');
   assert.equal(notify.classify({ conclusion: 'failure', result: result(failed('verification', 'x ' + DET)) }).cause, 'tool', 'a note not at the start');
 });
 test('the real signals still classify', () => {

@@ -627,10 +627,11 @@ def check_text(text, fallback):
 # Participant-controlled text (Lean output, file contents) follows that sentence and can never produce or mimic it, so no phrase elsewhere in a detail counts.
 STOP_SENTENCE = re.compile(r'the verification could not complete \((a tool failed, )?not a verdict on the policy\):\s*')
 DETERMINISTIC_MARK = '[deterministic: '
+VERDICT_PREFIX = 'Rejected: '
 GUARD_KILL = {'memory': re.compile(r'killed: memory [\d.]+ [KMG]i?B > cap [\d.]+ [KMG]i?B'), 'timeout': re.compile(r'killed: timeout [\d.]+ s')}
 NOT_A_VERDICT_CHECKS = {'trees', 'verification', 'verifier exception'}
 LIMIT_CHECKS = {'harness', 'killed', 'epoch', 'publisher'}
-PROOF_CHECKS = {'forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies'}
+PROOF_CHECKS = {'forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies', 'kernel', 'axioms'}
 CHANGED_FILES_VERDICTS = ('only TableGeneration/Submission/Policy.lean', 'a submission needs a policy')
 NOT_A_VERDICT = 'This is not a verdict on your policy.'
 
@@ -658,7 +659,7 @@ def stop_message(failed, where):
         return limit_stop('memory', where)
     if name == 'timeout' or GUARD_KILL['timeout'].match(detail) or rest.startswith('time limit reached'):
         return limit_stop('time', where)
-    deterministic = detail.startswith(DETERMINISTIC_MARK) or rest.startswith(DETERMINISTIC_MARK)
+    deterministic = rest.startswith(DETERMINISTIC_MARK)
     if name in NOT_A_VERDICT_CHECKS:
         kind = 'deterministic' if deterministic else 'tool'
     elif name == 'changed files' and not detail.startswith(CHANGED_FILES_VERDICTS):
@@ -666,11 +667,15 @@ def stop_message(failed, where):
     elif name in LIMIT_CHECKS:
         kind = 'limits'
     elif sentence:
-        tool = not deterministic and (bool(sentence.group(1)) or 'maximum recursion depth has been reached' in rest or name in {'toolchain', 'setup'})
-        kind = 'tool' if tool else 'deterministic'
+        kind = 'deterministic' if deterministic else 'tool'
     else:
         kind = 'verdict'
-    what = check_text(rest or detail, 'see run summary')
+    shown = rest or detail
+    if kind == 'deterministic' and shown.startswith(DETERMINISTIC_MARK) and '] ' in shown:
+        shown = shown.split('] ', 1)[1]                      # the note is ours: the advice below says what it says
+    elif kind == 'verdict' and shown.startswith(VERDICT_PREFIX):
+        shown = shown[len(VERDICT_PREFIX):]
+    what = check_text(shown, 'see run summary')
     if kind == 'tool':
         return f'Verification could not complete (not a verdict on your policy): {what}. {where}'
     if kind == 'limits':
@@ -679,8 +684,8 @@ def stop_message(failed, where):
         return (f'Verification stopped (deterministic): {what}. Running the same policy again gives the same stop, so do not retry unchanged; '
                 f'it may need a change to your policy (see the detail), and the maintainers can say if it does not. {where}')
     if name in PROOF_CHECKS:
-        return f'Rejected: proof check failed ({name}): {check_text(detail, "see run summary")}. {where}'
-    return f'Rejected: submission not accepted ({name}): {check_text(detail, "see run summary")}. {where}'
+        return f'Rejected: proof check failed ({name}): {what}. {where}'
+    return f'Rejected: submission not accepted ({name}): {what}. {where}'
 
 
 def hosted_failure(verification, result=None):

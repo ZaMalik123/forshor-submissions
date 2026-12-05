@@ -39,15 +39,17 @@ const QUOTA_STEP = 'Check submission quota before setup';
 const NOT_A_VERDICT = new Set(['trees', 'verification', 'verifier exception']);
 // Mirror/intake stages that are a limit or an infrastructure fault, not a mathematical rejection.
 const LIMIT_STAGES = new Set(['timeout', 'harness', 'killed', 'epoch', 'publisher']);
-// How scripts/policy_verifier.py words a stop that is not a verdict (the tree route's `unverified`/`tool-failure` stops and the band route's tool failure). The verifier
-// puts these at the start of a check's detail, and participant-controlled text (Lean output, file contents) only ever follows them, so a stop is recognised from
-// them ONLY at index 0 of the detail, or from the check's own name (`memory`, `timeout`). Nothing anywhere else in the detail can make a stop or a limit.
-// A stop that repeating the same submission cannot change carries `[deterministic: ...]` right after the sentence (or at index 0).
+// How scripts/policy_verifier.py words each fault (FAULT_SENTENCES). The verifier puts its sentence at the start of a check's detail, and participant-controlled
+// text (Lean output, file contents) only ever follows it, so a stop is recognised ONLY from the sentence at index 0 of the detail or from the check's own name
+// (`memory`, `timeout`); nothing anywhere else in the detail can make a stop or a limit. A stop that repeating the same submission cannot change (including a
+// Lean recursion, heartbeat or stack limit) has `[deterministic: ...]` straight after the sentence. A verdict detail starts with VERDICT_PREFIX. The check
+// results carry no status or fault field, only the name and the detail, so those are all a consumer reads.
 const NOT_A_VERDICT_TEXT = /^the verification could not complete \((?:a tool failed, )?not a verdict on the policy\):\s*/;
 const DETERMINISTIC_MARK = /^\[deterministic: /;
+const VERDICT_PREFIX = 'Rejected: ';
 // A guard kill reported under another stage name by a verifier that did not name the stage `memory`/`timeout`: matched only at the very start of the detail.
 const GUARD_KILL = { memory: /^killed: memory [\d.]+ [KMG]i?B > cap [\d.]+ [KMG]i?B/, timeout: /^killed: timeout [\d.]+ s/ };
-const PROOF_STAGES = new Set(['forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies']);
+const PROOF_STAGES = new Set(['forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies', 'kernel', 'axioms']);
 
 // What each check or stage means, in plain words. Anything not listed is shown by its own (sanitised) name.
 const STAGES = {
@@ -57,6 +59,11 @@ const STAGES = {
   format: 'The file is not a valid ForShor policy submission (its format, size, widths or arity).',
   lexical: "The file was refused by ForShor's lexical gate.",
   forshor: "ForShor's Lean build or policy check did not pass.",
+  kernel: 'Lean reported an error in the submitted policy (a type or proof error).',
+  axioms: 'The submission depends on an axiom that is not allowed.',
+  source: 'The file is not a valid tree policy submission (its namespace or encoding).',
+  points: "A tree's points or palette are outside what the board allows.",
+  board: "The policy does not fit the board's rules.",
   parse: "The policy could not be read by the STO mirror.",
   data: "The STO mirror could not build the policy's data.",
   check: "A band does not meet STO's table contract.",
@@ -96,6 +103,10 @@ function neutralize(text, { chars = MAX_REASON_CHARS, lines = MAX_REASON_LINES }
   return cut ? `${value}\n[shortened]` : value;
 }
 
+/** The reason as shown to the author: the verifier's own prefix and note are ours, not part of what failed. */
+const withoutVerdictPrefix = text => (text.startsWith(VERDICT_PREFIX) ? text.slice(VERDICT_PREFIX.length) : text);
+const withoutNote = text => { const end = DETERMINISTIC_MARK.test(text) ? text.indexOf('] ') : -1; return end < 0 ? text : text.slice(end + 2); };
+
 /** A check or stage name from the artifact, reduced to a short plain label (anything else becomes "unknown"). */
 function cleanName(name) {
   return typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9 _.:-]{0,40}$/.test(name) ? name : 'unknown';
@@ -124,16 +135,12 @@ function classify({ conclusion, result }) {
   // everything else is a verdict.
   if (stage === 'memory' || GUARD_KILL.memory.test(details) || /^memory limit \(/.test(rest)) return incomplete('memory');
   if (stage === 'timeout' || GUARD_KILL.timeout.test(details) || /^time limit reached/.test(rest)) return incomplete('timed_out');
-  const deterministic = DETERMINISTIC_MARK.test(details) || DETERMINISTIC_MARK.test(rest);
+  const deterministic = DETERMINISTIC_MARK.test(rest);
   if (NOT_A_VERDICT.has(stage)) return incomplete(deterministic ? 'deterministic' : 'tool');
   if (stage === 'changed files' && !CHANGED_FILES_VERDICTS.some(prefix => details.startsWith(prefix))) return incomplete('tool');
   if (LIMIT_STAGES.has(stage)) return incomplete('limits');
-  if (sentence) {
-    // Limits and tool, setup and recursion-depth stops are not a verdict. Every other stop the verifier cannot complete (mirror, price, qubit and peak-extra
-    // disagreements, an audit that could not bind the document) is deterministic: running it again gives the same stop, and the policy may need a change.
-    const tool = !deterministic && (/a tool failed/.test(sentence[0]) || /maximum recursion depth has been reached/.test(rest) || ['toolchain', 'setup'].includes(stage));
-    return incomplete(tool ? 'tool' : 'deterministic');
-  }
+  // The sentence with the note is a deterministic stop (running it again gives the same stop); the sentence without it is a tool or platform failure.
+  if (sentence) return incomplete(deterministic ? 'deterministic' : 'tool');
   return { outcome: 'rejected', stage, reason: details };
 }
 
@@ -240,7 +247,7 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, s
   const who = mention(login);
   const hello = who ? `${who}, ` : '';
   const marker = markerOf(headSha, outcome);
-  const text = reason ? neutralize(reason) : '';
+  const text = reason ? neutralize(outcome === 'rejected' ? withoutVerdictPrefix(String(reason)) : reason) : '';
   const fenced = text ? `\n\`\`\`text\n${text}\n\`\`\`\n` : '';
   const issue = `open an [issue](https://github.com/${REPOSITORY}/issues)`;
   if (['queued', 'verifying', 'verified'].includes(outcome)) {
@@ -310,7 +317,7 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, s
   }
   if (cause === 'deterministic') {
     // The verifier's generic "not a verdict" lead-in is dropped: for these stops it may be the author's own problem (a kernel that did not confirm).
-    const stop = neutralize(String(reason || '').replace(NOT_A_VERDICT_TEXT, ''));
+    const stop = neutralize(withoutNote(String(reason || '').replace(NOT_A_VERDICT_TEXT, '')));
     return `${marker}\n### Verification stopped (deterministic)\n\n`
       + `${hello}the automated check for commit \`${sha7(headSha)}\` stopped and cannot finish on this submission as it stands.\n${stop ? `\n\`\`\`text\n${stop}\n\`\`\`\n` : ''}\n`
       + 'Running the same policy again gives the same stop, so do not retry unchanged: a re-run changes nothing and uses one of your admission slots. '
