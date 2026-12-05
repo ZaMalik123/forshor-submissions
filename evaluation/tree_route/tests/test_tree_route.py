@@ -621,6 +621,7 @@ def test_a_verification_record_carries_each_stage_s_peak_memory_and_nothing_else
     assert measured["digest"] == unmeasured["digest"] == verify.digest_of(measured["printed"]["raw"])
 
 
+@pytest.mark.engine
 def test_a_stopped_run_names_peak_memory_in_its_detail(tmp_path):
     result = verify.verify(starter.template(document()["raw"]).encode(), forshor_tree=None, workdir=tmp_path / "w",
                            lake=FakeLake(tmp_path / "t", document(), timeout_at="full-qubits"), pricer=fake_pricer,

@@ -19,7 +19,12 @@ for p in (EVALUATION, REPO):
 
 from tree_route import publish  # noqa: E402
 from tree_route.tests.test_tree_publish import board_tables_field  # noqa: E402
+from tree_route.tests.conftest import engine_available  # noqa: E402
 from tree_route.tests.test_tree_route import fixture  # noqa: E402
+
+# This file sits outside `tree_route/tests`, so that directory's conftest (which skips the `engine` tests where the engine's
+# dependencies are not installed, as in the maintenance job that installs pytest alone) does not apply: skip here by the same rule.
+pytestmark = pytest.mark.skipif(not engine_available(), reason="the vendored engine's dependencies (attrs, sympy, numpy, ...) are not installed")
 
 PIN_FILES = {"lean-toolchain", "lake-manifest.json", "PROVENANCE.md"}
 
