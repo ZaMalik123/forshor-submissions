@@ -3,8 +3,7 @@
 `forshor` is a standalone Python 3.12+ executable in this repository. It has no
 third-party Python dependencies. Run it as `./forshor` in the checkout, or copy
 the executable into a directory already on your PATH and use `forshor`.
-macOS, Linux, and Windows through WSL are supported; local acceptance was tested
-on macOS and hosted evaluation remains Ubuntu. Git and GitHub CLI are prerequisites.
+macOS, Linux, and Windows through WSL are supported; hosted evaluation runs on Ubuntu. Git and GitHub CLI are prerequisites.
 
 ## Commands
 
@@ -113,7 +112,7 @@ fork and exact commit. Identically named branches in other forks cannot be reuse
 A read-only user is never silently given Write access or pushed upstream; the
 CLI does not change repository visibility.
 
-New branch names select one of four fixed verification queues. Manual or older
+New branch names select one of four fixed verification queues. Manual
 branch names use the first queue. This controls scheduling only; every policy
 still goes through the same verification and publication checks.
 
@@ -136,8 +135,8 @@ verifier run ID, attempt, PR number, and submitted SHA. An unrelated success or
 a successful job without a publication receipt is never reported as your result.
 
 The PR has one verification status comment per commit, updated in place by *Notify Submitters*:
-**Queued — waiting for verification**, **Verifying**, then **Verification passed**, **Proof check failed**,
-or the reason verification stopped. File and format rule failures say **Submission not accepted**.
+**Queued — waiting for verification**, **Verifying**, then **Verification passed**, **Rejected: proof check failed**, **Rejected: submission not accepted**,
+or the reason verification stopped (below). A rejection of the proof says **Rejected: proof check failed**; a file or format rule failure says **Rejected: submission not accepted**.
 Passing verification does not mean publication succeeded: follow the publication check for that next step.
 `./forshor status --watch` also distinguishes a waiting verification job from one that has started.
 Neither view estimates a queue position or waiting time. Comments follow GitHub's workflow events;
@@ -145,22 +144,41 @@ GitHub does not emit `requested` for reruns, so use the CLI or the run page whil
 Its comment updates again when the rerun starts or finishes. New comments mention the author;
 GitHub notification delivery depends on their settings, and comment edits should not be relied on for a new notification.
 
-**Stopped: memory limit reached** means the check exceeded available verification capacity, not that the policy is invalid.
-The PR comment, CLI and run summary say: **We're working towards supporting submissions that need more memory.**
-A maintainer can retry when more capacity is available. The contributor does not need to rewrite their policy solely because of this message.
-Time limits likewise report **Stopped: time limit reached**. If the runner dies without uploading diagnostics, the message remains
-**Verification could not complete**; an absent result is not enough to diagnose memory exhaustion.
+### What you see when verification does not pass
+
+Every failed check falls into one of four classes. The PR comment, `./forshor check`, `./forshor status` and the run summary use the same words for the same class, whichever route
+checked the file (tree, band or PhaseTripleProduct policy). Only the class decides what to do.
+
+| Class | What it means | What you see | What to do |
+| --- | --- | --- | --- |
+| Rejection | The check shows the submission invalid: Lean reports an error in your file, or a check on your own content fails (a rule on the source, the widths, the board, the axioms, the summary file). | **Rejected: proof check failed** or **Rejected: submission not accepted**, with the reason. | Change the policy (or the file) and push a new commit, or run `./forshor submit` again. `./forshor check` runs the same checks locally. |
+| Limit | A memory or time limit was reached, or the job ran out of time. | **Stopped: memory limit reached.** or **Stopped: time limit reached.** and **This is not a verdict on your policy.** | You do not need to rewrite the policy because of this message. A maintainer can re-run the verification when more capacity is available; to verify again yourself, push a new commit. |
+| Tool stop | A tool or the runner failed: the toolchain or setup, a Lean or lake process that died, an internal error of the verifier, a lost runner. | **Verification could not complete (not a verdict on your policy)** and what happened. | Nothing in the policy needs to change. A re-run may help: ask a maintainer to re-run the run, or push a new commit. If it stops the same way again, open an issue. |
+| Deterministic stop | The verifier cannot finish on this submission and running it again gives the same stop (for example Lean reaches its recursion or heartbeat limit on a stage of the tree route). | **Verification stopped (deterministic)** and what stopped. | Do not re-run it unchanged: a re-run changes nothing and uses one of your admission slots. Change the policy if the detail says what to change; otherwise report it to the maintainers. |
+
+A memory stop also says **We're working towards supporting submissions that need more memory.** The detail never replaces the class: only the check's own name or the verifier's first sentence makes a
+stop, so text that your policy makes Lean print cannot turn a rejection into a stop or a stop into a rejection. A run that ended without a readable result (the runner died, the job was cancelled or could not
+start) reads as **Verification could not complete**; an absent result is not enough to diagnose memory exhaustion.
+
+A re-run of a verification keeps the workflow file and the verifier checkout the run started with, and a maintainer's re-run is refused once the verification rules on `main` have changed since your pull request's base.
+The comment therefore offers a maintainer's re-run only while the pull request's base is still the tip of `main`; otherwise it tells you to push a new commit, which starts a new check against the current `main`.
+A re-run of **publication** is different: it reuses the accepted verification, so Lean does not run again (see below).
 
 The publisher posts its own **accepted and published** comment with the row name and a "Cite this submission" section:
 the policy digest, submission commit, snapshot, ready citation and BibTeX entry. A DOI is assigned when accepted submissions
 are deposited after the challenge closes. Publication failures after Lean passes are reported separately.
 
 If Lean rejects a submission, open the printed verification URL, fix the source,
-and run `./forshor submit` again. If publication fails after Lean passes, open
-the matching publisher URL. A maintainer can rerun the failed publishing job;
-participants do not need or receive upstream Write access. Follow recovery with
-`./forshor status --watch`. Do not repeat Lean just to retry publication. Already
-published replay receipts are treated as success without inventing a new snapshot.
+and run `./forshor submit` again. If publication fails after Lean passes, the PR comment
+says **Publication could not complete** and **This is not a verdict on your policy**; open
+the matching publisher URL. A maintainer re-runs the **Publish Verified Results** run (the
+failed publishing job); the accepted verification is reused, so Lean does not run again, and
+you have nothing to change. Participants do not need or receive upstream Write access.
+Follow recovery with `./forshor status --watch`. Do not repeat Lean just to retry publication.
+Already published replay receipts are treated as success without inventing a new snapshot.
+If the verification rules on `main` changed while your submission was being verified, the comment
+**Verification out of date** says so: push a new commit, which starts a new check against the current `main`
+(a re-run cannot clear it).
 
 If a queue is slow or the watcher times out, jobs continue. Resume with `status
 --watch`. GitHub API/authentication failures return an error, not an empty success.
