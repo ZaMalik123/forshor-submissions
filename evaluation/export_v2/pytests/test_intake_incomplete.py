@@ -33,8 +33,7 @@ def test_the_incomplete_stages_are_exactly_the_resource_stops_the_harness_can_re
     # Production change that would fail this: adding a stage to intake_v2.INCOMPLETE_STAGES that no
     # harness reports (an ordinary refusal would then be reported as an unfinished run), or adding a
     # resource stop to scripts/memcap.py:limit_rejection without listing it here (a resource stop
-    # would then be reported as a verdict on the policy). Census C18: the allow-list used to be two
-    # inline literals with nothing tying them to memcap.
+    # would then be reported as a verdict on the policy). The allow-list is tied to memcap here.
     import memcap
     from_memcap = {memcap.limit_rejection({"outcome": f"killed: {word} cap 1 GiB"})[0] for word in ("memory", "timeout")}
     assert from_memcap == {"memory", "timeout"}, "memcap.limit_rejection's stages moved; INCOMPLETE_STAGES must follow"
@@ -101,7 +100,8 @@ def test_no_incomplete_path_can_reach_the_success_receipt():
     # Incomplete is a RuntimeError, so its `except` must come first). write_receipt is only reached
     # on the success branch; an unfinished run must leave no receipt and no result claiming a pass.
     source = Path(intake_v2.__file__).read_text()
-    arms = [line.strip() for line in source.splitlines() if line.strip().startswith("except ")]
+    main_source = source[source.index("def _run_args("):source.index('if __name__ == "__main__":')]
+    arms = [line.strip() for line in main_source.splitlines() if line.strip().startswith("except ")]
     incomplete = next(i for i, line in enumerate(arms) if "Incomplete" in line)
     assert incomplete < next(i for i, line in enumerate(arms) if "SubprocessError" in line)
     # The CLI's arm for `Refused` and the errors beside it, not a route's own refusal type caught inside its stage

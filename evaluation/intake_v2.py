@@ -30,6 +30,7 @@ from contextlib import ExitStack
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -42,6 +43,7 @@ from typing import Any, Callable, Dict, List, Optional
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "starter" / "pack" / "harness"))
+sys.path.append(str(HERE.parent / "scripts"))                      # `memcap` (the shared deadline and process rules); appended so no script name shadows a module here
 
 from publish import RetryPublication, request_json  # noqa: E402  (v1 helpers, unchanged)
 from publish_v2 import ModelMismatch, ReservedHandle, policy_name, publish_v2_with_recovery  # noqa: E402
@@ -51,6 +53,8 @@ from export_v2.point_rule import GENERAL as GENERAL_POINTS  # noqa: E402
 from export_v2 import phase_leaf  # noqa: E402  (the PhaseProduct leaf's one parser)
 import summary_tex  # noqa: E402  (the shared rules for the optional summary.tex)
 from policy_options import check_coherent_export, check_measured_full_run_export, check_no_full_run_export  # noqa: E402
+import memcap  # noqa: E402  (one deadline for all Lean work, the slot rule, `lean_stop`)
+from memcap import Deadline, StageBudgetExhausted  # noqa: E402
 
 REPO = "zapatacomputing/forshor-submissions"
 MAX_FORSHOR_K = 8           # a submission's bands take 2 <= k <= 8
@@ -58,11 +62,14 @@ MAX_LEAN_BYTES = 1_000_000  # the size limit of the submitted Lean file
 MAX_POLICY_BANDS = 256     # the publisher's validators reject a policy with more bands, rather than truncating it, so this limit is shared and must not be raised alone
 
 #: The mirror stages that are a RESOURCE STOP, not a verdict: they raise `Incomplete` (exit 2 with a stage and the
-#: not-a-verdict sentence), never `Refused`, and never reach `write_receipt`. Keep in sync with the stages
-#: `scripts/memcap.py:limit_rejection` can return (`memory`, `timeout`) plus the `timeout` the harnesses report for
-#: their own `subprocess.TimeoutExpired` (`scripts/check_banded_policy.py:429-431`, `scripts/check_ptp_policy.py`).
-#: A new resource stop the harness names differently would otherwise be reported as a refusal of the policy.
+#: not-a-verdict sentence), never `Refused`, and never reach `write_receipt`. They are the stages the two checkers record for
+#: a memory or time limit (`scripts/memcap.py:limit_rejection`, `apply_stop`). A checker record that is `incomplete` is a tool
+#: failure or a deterministic stop, handled by `mirror_stop`.
 INCOMPLETE_STAGES = ("memory", "timeout")
+
+#: What a stop that running the same submission again cannot change says first. The same words as the tree route's note
+#: (`tree_route.verify.DETERMINISTIC_NOTE`), placed at the start of the detail so that participant-derived text can only follow it.
+DETERMINISTIC_NOTE = "[deterministic: running the same submission again gives the same result; it is not a verdict on the policy, report it to the maintainers]"
 
 
 class Refused(Exception):
@@ -74,9 +81,13 @@ class Refused(Exception):
 
 
 class Incomplete(RuntimeError):
-    def __init__(self, stage: str, reason: str):
-        super().__init__(f"{stage}: {reason}. This is not a verdict on the policy.")
-        self.stage = stage
+    """The run could not complete: a limit (`stage` is `memory` or `timeout`), a tool failure, or, with `deterministic`, a stop that
+    running the same policy again repeats. Never a verdict on the policy. A deterministic stop begins with `DETERMINISTIC_NOTE`."""
+
+    def __init__(self, stage: str, reason: str, deterministic: bool = False):
+        text = f"{stage}: {reason}. This is not a verdict on the policy."
+        super().__init__(f"{DETERMINISTIC_NOTE} {text}" if deterministic else text)
+        self.stage, self.deterministic = stage, deterministic
 
 
 def check_band_limit(bands: Any) -> None:
@@ -203,19 +214,20 @@ BOARD_CHECK_FAILED = ("ForShor's kernel check of the board's contract failed (Po
 
 
 def general_kernel_envelope(policy_json: Dict[str, Any], printed: Any, forshor_tree: Path, workdir: Path, tree: Path,
-                            timeout: int = 7200, log: Callable[[str], None] = lambda s: None) -> Dict[str, Any]:
+                            timeout: int = 7200, log: Callable[[str], None] = lambda s: None,
+                            deadline: Optional[Deadline] = None) -> Dict[str, Any]:
     """The `general-kernel` path's evidence. ForShor's build of the submission has kernel-checked `board_check` (every
     band's contract without `validPoint?`, the threshold rule, the widths) and printed it; here `lean_lib
     PolicyBoardLadder` is built in the same ForShor copy with the exact ladder as a literal (`board_ladder`, decided by
     the kernel), and the Python cross-check (`point_rule.check_policy`) must agree with both. The verdict is the
-    kernel's: a missing kernel record is a refusal at `points`, a disagreement is `Incomplete("unverified")`."""
+    kernel's: a missing kernel record is a refusal at `points`; a disagreement between the checkers, or a checkout that is not the pinned
+    verifier, is a deterministic `Incomplete`, never a refusal of the policy."""
     from export_v2 import evidence, point_rule
     from export_v2.readout_overlay import VERIFIER_PIN
-    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=forshor_tree, text=True).strip()
-    dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=forshor_tree, text=True)
+    actual, dirty = checkout_state(forshor_tree)
     if actual != VERIFIER_PIN or dirty:
-        raise Refused("points", f"{POINTS_NEED_KERNEL}: it is compiled in the pinned verifier (ForShor {VERIFIER_PIN[:7]}), "
-                                f"and this checkout is {actual[:7]}{' with local changes' if dirty else ''}")
+        raise Incomplete("setup", f"{POINTS_NEED_KERNEL}: it is compiled in the pinned verifier (ForShor {VERIFIER_PIN[:7]}), "
+                                  f"and this checkout is {actual[:7]}{' with local changes' if dirty else ''}", deterministic=True)
     try:
         kernel = point_rule.kernel_block(printed.get("board_check") if isinstance(printed, dict) else None, actual)
     except point_rule.PointRuleError as error:
@@ -225,11 +237,11 @@ def general_kernel_envelope(policy_json: Dict[str, Any], printed: Any, forshor_t
         rej = cross.get("rejection") or {}
         raise Incomplete("unverified", "ForShor's kernel accepted the policy, but the Python cross-check "
                          + (f"refused it at {rej.get('stage')}: {rej.get('reason')}" if cross["verdict"] != "accepted"
-                            else f"computes the ladder {cross['exact_ladder']}, not the kernel's {kernel['exactLadder']}"))
+                            else f"computes the ladder {cross['exact_ladder']}, not the kernel's {kernel['exactLadder']}"), deterministic=True)
     built_tree = Path(workdir).resolve() / "forshor-tree"
     module = built_tree / "ForShor" / "ShorVerification" / "Submission" / "PolicyBoardLadder.lean"
     if not module.parent.is_dir():
-        raise RuntimeError("the ForShor build's copy is missing; the exact ladder cannot be kernel-checked")
+        raise Incomplete("setup", "the ForShor build's copy is missing, so the exact ladder cannot be kernel-checked")
     source = point_rule.ladder_module(kernel["exactLadder"])
     module.unlink(missing_ok=True)
     module.write_text(source)
@@ -237,16 +249,18 @@ def general_kernel_envelope(policy_json: Dict[str, Any], printed: Any, forshor_t
     log("  ForShor's kernel: the exact ladder (lake build PolicyBoardLadder) ...")
     with exclusive_attempt(Path(workdir).resolve() / ".forshor-build.lock") as lock_fd:
         built = _guarded_lake(["lake", "build", "PolicyBoardLadder"], built_tree, timeout, lock_fd, board_log,
-                              "the kernel check of the exact ladder", f"the kernel check of the exact ladder reached its {timeout:g}s time limit")
+                              "the kernel check of the exact ladder", f"the kernel check of the exact ladder reached its {timeout:g}s time limit", deadline)
     if built.returncode != 0:
+        text = board_log.read_text(errors="replace")
+        _not_a_verdict(built.returncode, text, "the kernel check of the exact ladder")
         raise Incomplete("unverified", "ForShor's kernel did not confirm the exact ladder that its document and the Python "
-                                       "cross-check agree on: " + lean_build_errors(board_log.read_text()))
+                                       "cross-check agree on: " + lean_build_errors(text), deterministic=True)
     kernel["theorems"] = list(point_rule.KERNEL_THEOREMS)
     kernel["ladderModuleSha256"] = hashlib.sha256(source.encode()).hexdigest()
     try:
         return evidence.general_envelope(policy_json, tree, Path(workdir) / "evidence", kernel)
     except evidence.Unverified as error:
-        raise Incomplete("unverified", str(error)) from None
+        raise Incomplete("unverified", str(error), deterministic=True) from None
 
 
 #: What ForShor builds for each kind of Lean submission: the file's name in ForShor's tree, the targets, the executable and its arguments.
@@ -1332,12 +1346,19 @@ def lean_causes(lines: List[str]) -> List[str]:
             and "is not kernel-checked" not in line]
 
 
+def _gate_seconds(deadline: Optional[Deadline]) -> float:
+    """The time ForShor's lexical gate may take: at most `SOURCE_GATE_SECONDS`, and what is left of the deadline."""
+    try:
+        return (deadline or Deadline()).cap("ForShor's lexical gate", SOURCE_GATE_SECONDS)
+    except StageBudgetExhausted as exhausted:
+        raise Incomplete("timeout", str(exhausted)) from None
+
+
 def lean_build_errors(text: str) -> str:
     """What a failed build's refusal reports of the build log `text`.
 
-    The cut has always been the first six lines naming an error, joined, at most 900 characters, and it stays exactly
-    that whenever it shows every cause whole, or there is one cause at most: every single-cause refusal reads byte for
-    byte as before. When several Lean rules refuse (e.g. three `Shor.OptIn` messages and their audit lines),
+    The cut is the first six lines naming an error, joined, at most 900 characters, and it stays exactly
+    that whenever it shows every cause whole, or there is one cause at most: a single-cause refusal is that cut. When several Lean rules refuse (e.g. three `Shor.OptIn` messages and their audit lines),
     that cut ended inside the third message and would hide a fourth entirely, so then every cause's line is kept, in
     order, each whole if they fit `MULTI_CAUSE_CHARS` (else each cut to an equal share), followed by as many of the
     remaining error lines as still fit."""
@@ -1358,17 +1379,25 @@ def lean_build_errors(text: str) -> str:
 
 
 def _guarded_lake(args: List[str], cwd: Path, timeout: float, lock_fd: int, log: Optional[Path], subject: str,
-                  timed_out: str) -> "subprocess.CompletedProcess":
+                  timed_out: str, deadline: Optional[Deadline] = None) -> "subprocess.CompletedProcess":
     """`subprocess.run` of a ForShor `lake` command, as the tree route runs its own (`tree_route.guard`): in its own process group, so a
     time limit ends `lean` too, and a command the system's out-of-memory killer ended is `Incomplete("memory")`, not a refusal of the policy.
     There is no memory cap by default; `POLICY_GUARD_CAP_MB` switches one on (a stop on it is `Incomplete("memory")` too). `log` takes stdout
     and stderr together as they are written (the `lake build` form); None captures both as text. A command that ends by itself returns what
-    `subprocess.run` returned, unchanged."""
+    `subprocess.run` returned, unchanged.
+
+    The command runs for at most `timeout` seconds and never past `deadline` (see `memcap.Deadline`): with too little time left it is not
+    started, and a stop on what was left says so, naming `subject`; both are `Incomplete("timeout")`."""
+    deadline = deadline or Deadline()
+    try:
+        cap = deadline.cap(subject, timeout)
+    except StageBudgetExhausted as exhausted:
+        raise Incomplete("timeout", str(exhausted)) from None
     cap_mb = guard.cap_mb_from_env()          # no memory cap unless the operator set POLICY_GUARD_CAP_MB
-    ran = guard.run(args, cwd=cwd, timeout=timeout, cap_bytes=None if cap_mb is None else cap_mb << 20, pass_fds=(lock_fd,),
+    ran = guard.run(args, cwd=cwd, timeout=cap, cap_bytes=None if cap_mb is None else cap_mb << 20, pass_fds=(lock_fd,),
                     stdout_path=log, merge_stderr=log is not None)
     if ran["outcome"] == "timeout":
-        raise Incomplete("timeout", timed_out)
+        raise Incomplete("timeout", timed_out if cap >= timeout else f"{subject} reached the end of the job's time budget ({cap:g}s were left when it started)")
     if ran["outcome"] == "memory":
         raise Incomplete("memory", f"{subject} reached the memory limit ({ran['reason']})")
     texts = (ran["stdout"], ran["stderr"])
@@ -1380,39 +1409,91 @@ def _guarded_lake(args: List[str], cwd: Path, timeout: float, lock_fd: int, log:
     return subprocess.CompletedProcess(args, ran["returncode"], ran["stdout"], ran["stderr"])
 
 
+def _not_a_verdict(returncode: Optional[int], text: str, subject: str, executable: bool = False) -> None:
+    """Raise `Incomplete` when a ForShor command that failed ended in a way that is not a verdict on the policy; return when it is one.
+    Decided from the command's own exit status and from the error messages Lean itself reported for a source file (`memcap.lean_stop`):
+    a limit Lean reached is a memory or time stop, and a failed build with no Lean error message at all (a crash, a full disk, a missing
+    toolchain) is a tool failure. A refusal of the printed checks (`executable`: `lake exe`, a program that exits 1 with its message) is a
+    verdict unless the program died of a signal (a negative status, or 128 and above)."""
+    if executable:
+        if returncode is not None and (returncode < 0 or returncode >= 128):
+            raise Incomplete("tool", f"{subject} ended with exit status {returncode}, which is a crash and no refusal")
+        return
+    stop = memcap.lean_stop(subprocess.CompletedProcess([], returncode, text, ""), subject)
+    if stop is not None:
+        raise Incomplete(stop.kind if stop.kind in INCOMPLETE_STAGES else "tool", stop.reason)
+
+
 def forshor_build(forshor_tree: Path, template: str, workdir: Path, timeout: int = 7200, kind: str = "pp", *,
-                  qualify_readout: bool = False, qualify_primitive: bool = False) -> Dict[str, Any]:
+                  qualify_readout: bool = False, qualify_primitive: bool = False,
+                  deadline: Optional[Deadline] = None) -> Dict[str, Any]:
     """The Lean file as ForShor's template (`kind`: `pp` or `ptp`), in a disposable copy of the checkout: ForShor's lexical gate, its build, then the document its
-    executable prints. Raises `Refused` at stage `lexical` or `forshor`; the file is only ever compiled, never run by us."""
+    executable prints. Raises `Refused` at stage `lexical` or `forshor`; the file is only ever compiled, never run by us. Every Lean command runs for at most
+    `timeout` seconds and never past `deadline` (default: none)."""
     workdir = workdir.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     with exclusive_attempt(workdir / ".forshor-build.lock") as lock_fd:
-        return _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_readout, qualify_primitive, lock_fd)
+        return _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_readout, qualify_primitive, lock_fd, deadline or Deadline())
 
 
-def _pinned_verifier_or_refused(forshor_tree, template, pin: str, what: str) -> None:
+def checkout_state(forshor_tree) -> tuple:
+    """`(HEAD commit, dirty)` of a ForShor checkout, from git. Raises `Incomplete("tool")` when git cannot say."""
+    try:
+        actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=forshor_tree, text=True, timeout=60).strip()
+        dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=forshor_tree, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Incomplete("tool", f"the ForShor checkout's state could not be read ({type(error).__name__}: {error})") from None
+    return actual, bool(dirty)
+
+
+def _pinned_verifier_or_refused(forshor_tree, template, pin: str, what: str, deadline: Optional[Deadline] = None) -> None:
     """A qualification route compiles in the checkout its rule is PINNED to, and nowhere else: the checkout's HEAD must
     equal `pin` and the tree must be clean, and the source must pass the trusted CI source gate before it is built.
-    Shared by the readout and primitive routes so the two cannot drift apart."""
-    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=forshor_tree, text=True).strip()
-    dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=forshor_tree, text=True)
+    Shared by the readout and primitive routes so the two cannot drift apart. A checkout that is not the pinned one is a fault of the
+    platform, not of the policy: a deterministic stop, never a refusal."""
+    actual, dirty = checkout_state(forshor_tree)
     if actual != pin or dirty:
-        raise Refused("forshor", f"{what} requires a clean checkout of the pinned verifier")
+        raise Incomplete("setup", f"{what} requires a clean checkout of the pinned verifier (ForShor {pin[:7]}), and this checkout is "
+                                  f"{actual[:7]}{' with local changes' if dirty else ''}", deterministic=True)
     source_gate = HERE.parent / "scripts" / "ci" / "policy_source.py"
-    checked = subprocess.run([sys.executable, str(source_gate), "--stdin"], input=template, text=True, capture_output=True)
+    try:
+        cap = (deadline or Deadline()).cap("the source gate", SOURCE_GATE_SECONDS)
+        checked = subprocess.run([sys.executable, str(source_gate), "--stdin"], input=template, text=True, capture_output=True, timeout=cap)
+    except StageBudgetExhausted as exhausted:
+        raise Incomplete("timeout", str(exhausted)) from None
+    except subprocess.TimeoutExpired:
+        raise Incomplete("timeout", "the source gate reached its time limit") from None
     if checked.returncode:
         raise Refused("policy-source", checked.stderr.strip())
 
 
-def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_readout, qualify_primitive, lock_fd):
+#: The most seconds the source scans (the CI source gate, ForShor's lexical gate) may take on one file.
+SOURCE_GATE_SECONDS = 300.0
+#: Attribute openers (`@[`, `attribute [`) in a policy source. The same bound as the CI source gate (`policy_source.MAX_ATTRIBUTE_OPENERS`), applied here too
+#: so that it holds for every caller, not only the CI wrapper: ForShor's lexical shell gate takes time quadratic in their number.
+ATTRIBUTE_OPENER = re.compile(r"@\[|attribute\s*\[")
+
+
+def refuse_attribute_flood(source: str) -> None:
+    """Refuse a policy source with more attribute openers than the source gate allows, before any shell scan runs over it."""
+    sys.path.append(str(HERE.parent / "scripts" / "ci"))
+    import policy_source
+    openers = len(ATTRIBUTE_OPENER.findall(source))
+    if openers > policy_source.MAX_ATTRIBUTE_OPENERS:
+        raise Refused("policy-source", f"Policy.lean has {openers} attribute openers (`@[` or `attribute [`), more than the limit of "
+                                       f"{policy_source.MAX_ATTRIBUTE_OPENERS}; the shipped policies use none")
+
+
+def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_readout, qualify_primitive, lock_fd, deadline):
     filename, targets, exe = FORSHOR_KINDS[kind]
+    refuse_attribute_flood(template)
     if qualify_readout and qualify_primitive:
         raise Refused("format", "a combined readout and primitive qualification is not admitted (asked for at the ForShor build)")
     if qualify_readout:
         from export_v2.readout_overlay import VERIFIER_PIN
         if kind != "pp":
             raise Refused("format", "readout qualification only supports PhaseProduct (asked for at the ForShor build)")
-        _pinned_verifier_or_refused(forshor_tree, template, VERIFIER_PIN, "readout qualification")
+        _pinned_verifier_or_refused(forshor_tree, template, VERIFIER_PIN, "readout qualification", deadline)
         exe = [*exe, "--readout", "submitted"]
     if qualify_primitive:
         # The standalone primitive is qualified on BOTH single-product boards (`primitive_overlay.BOARD_SCHEMA`), so
@@ -1420,7 +1501,7 @@ def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_reado
         # build the recorded qualification receipts were taken at; it equals the operational pin in
         # `evaluation/policy-trees.json`, so the route compiles in the checkout the policy verifier is provisioned with.
         from export_v2.primitive_overlay import VERIFIER_PIN
-        _pinned_verifier_or_refused(forshor_tree, template, VERIFIER_PIN, "primitive qualification")
+        _pinned_verifier_or_refused(forshor_tree, template, VERIFIER_PIN, "primitive qualification", deadline)
         exe = [*exe, "--primitive", "submitted"]
     tree = workdir / "forshor-tree"
     if tree.exists():
@@ -1431,7 +1512,7 @@ def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_reado
     if kind == "pp":
         # The PhaseProduct executable carries the HRS hybrid in its import closure; its `_core` twin prints the same document for
         # every source that cannot select the hybrid comparator and is about half the build. The twin is used only when the checkout
-        # declares it and the source never names the hybrid; otherwise this is the executable it has always been.
+        # declares it and the source never names the hybrid; otherwise the full executable is used.
         base = exe[0]
         chosen = core_exe_for(forshor_tree, template, base)
         if chosen != base:
@@ -1445,29 +1526,36 @@ def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_reado
     source = template.encode("utf-8")
     target.unlink(missing_ok=True)  # don't follow an old template symlink in the copy
     target.write_bytes(source)
-    gate = subprocess.run(["bash", "scripts/check_template_lexical.sh", str(target)], cwd=tree, capture_output=True, text=True)
-    if gate.returncode != 0:
-        raise Refused("lexical", "ForShor's lexical gate refused the file: " + (gate.stdout + gate.stderr)[-500:].strip())
+    gate = guard.run(["bash", "scripts/check_template_lexical.sh", str(target)], cwd=tree, timeout=_gate_seconds(deadline), pass_fds=(lock_fd,))
+    if gate["outcome"] == "timeout":
+        raise Incomplete("timeout", "ForShor's lexical gate reached its time limit")
+    if gate["returncode"] != 0:
+        _not_a_verdict(gate["returncode"], "", "ForShor's lexical gate", executable=True)
+        raise Refused("lexical", "ForShor's lexical gate refused the file: " + (gate["stdout"] + gate["stderr"])[-500:].strip())
     log = workdir / "forshor.log"
     built = _guarded_lake(["lake", "build", *targets], tree, timeout, lock_fd, log, "ForShor's Lean build",
-                          f"ForShor's Lean build reached its {timeout:g}s time limit")
+                          f"ForShor's Lean build reached its {timeout:g}s time limit", deadline)
     if built.returncode != 0:
-        text = log.read_text()
+        text = log.read_text(errors="replace")
+        _not_a_verdict(built.returncode, text, "ForShor's Lean build")
         if kind == "pp" and "board_check" in lean_build_errors(text):
             raise Refused("check", BOARD_CHECK_FAILED + lean_build_errors(text))
         raise Refused("forshor", BUILD_FAILED + lean_build_errors(text))
     printed = _guarded_lake(["lake", "exe", *exe], tree, timeout, lock_fd, None, "ForShor's circuit extraction and checks",
-                            f"ForShor's circuit extraction and checks reached their {timeout:g}s time limit")
+                            f"ForShor's circuit extraction and checks reached their {timeout:g}s time limit", deadline)
     if (targets, exe) != original and misrouted(printed.returncode, printed.stderr):
         # The `_core` executable refused a hybrid submission the routing did not recognise: build and run the original.
         targets, exe = original
         built = _guarded_lake(["lake", "build", *targets], tree, timeout, lock_fd, log, "ForShor's Lean build",
-                              f"ForShor's Lean build reached its {timeout:g}s time limit")
+                              f"ForShor's Lean build reached its {timeout:g}s time limit", deadline)
         if built.returncode != 0:
-            raise Refused("forshor", BUILD_FAILED + lean_build_errors(log.read_text()))
+            text = log.read_text(errors="replace")
+            _not_a_verdict(built.returncode, text, "ForShor's Lean build")
+            raise Refused("forshor", BUILD_FAILED + lean_build_errors(text))
         printed = _guarded_lake(["lake", "exe", *exe], tree, timeout, lock_fd, None, "ForShor's circuit extraction and checks",
-                                f"ForShor's circuit extraction and checks reached their {timeout:g}s time limit")
+                                f"ForShor's circuit extraction and checks reached their {timeout:g}s time limit", deadline)
     if printed.returncode != 0:
+        _not_a_verdict(printed.returncode, "", "ForShor's circuit extraction and checks", executable=True)
         raise Refused("forshor", "ForShor's check refused the policy: " + (printed.stderr or printed.stdout)[-500:])
     if target.read_bytes() != source:
         raise RuntimeError("Policy.lean changed during the ForShor compile attempt")
@@ -1481,10 +1569,10 @@ def _forshor_build(forshor_tree, template, workdir, timeout, kind, qualify_reado
     return document
 
 
-def forshor_check(eng, P, forshor_tree: Path, workdir: Path, pin: str, timeout: int = 7200) -> Dict[str, Any]:
+def forshor_check(eng, P, forshor_tree: Path, workdir: Path, pin: str, timeout: int = 7200, deadline: Optional[Deadline] = None) -> Dict[str, Any]:
     """ForShor's build of the policy's template in a disposable copy of the checkout, then its printed document, then `forshor_record`."""
     import policy_to_template as ptt
-    return forshor_record(eng, P, forshor_build(forshor_tree, ptt.template_text(P, "ForShor"), workdir, timeout), pin)
+    return forshor_record(eng, P, forshor_build(forshor_tree, ptt.template_text(P, "ForShor"), workdir, timeout, deadline=deadline), pin)
 
 
 def gate_readout_export(lean_text: str, doc: Dict[str, Any], hybrid: bool) -> None:
@@ -1534,7 +1622,7 @@ def gate_readout_selections(lean_text: str, doc: Dict[str, Any]) -> None:
 
 
 def policy_from_lean(eng, lean_text: str, forshor_tree: Optional[Path], workdir: Path, timeout: int = 7200, *,
-                     qualify_readout: bool = False, qualify_primitive: bool = False):
+                     qualify_readout: bool = False, qualify_primitive: bool = False, deadline: Optional[Deadline] = None):
     """A submitted `Policy.lean` (ForShor's PolicyTemplate format for PhaseProduct, its PTPPolicyTemplate format for PhaseTripleProduct, told apart by the namespace it
     declares) to (the policy as site policy JSON, ForShor's printed document). ForShor builds the file, so the document is the policy it kernel-checked; the boards then
     check the same tables in the STO mirror and price them. Only exact widths and the default negation are priced, so a file that asks for anything else is refused
@@ -1595,7 +1683,8 @@ def policy_from_lean(eng, lean_text: str, forshor_tree: Optional[Path], workdir:
         raise RuntimeError("a Lean policy needs ForShor's build, and no ForShor checkout was given (--forshor-tree)")
     doc = forshor_build(forshor_tree, lean_text, workdir, timeout, kind=kind,
                         **({"qualify_readout": True} if qualify_readout else {}),
-                        **({"qualify_primitive": True} if qualify_primitive else {}))
+                        **({"qualify_primitive": True} if qualify_primitive else {}),
+                        **({"deadline": deadline} if deadline is not None else {}))
     if sliced:
         check_sliced_beside(doc)
     if qualify_readout:
@@ -1668,29 +1757,45 @@ def verify_submission(policy_doc: Any, *, lean_policy: Optional[str] = None, sum
                       forshor_tree: Optional[Path] = None, stage_timeout: Optional[int] = None, mirror_timeout: int = 7200,
                       run_mirror_fn: Optional[Callable[..., Dict[str, Any]]] = None, python: str = sys.executable,
                       qualify_readout: bool = False, qualify_primitive: bool = False, publishing: bool = False,
-                      log: Callable[[str], None] = lambda s: print(s, flush=True)) -> Dict[str, Any]:
+                      log: Callable[[str], None] = lambda s: print(s, flush=True), deadline: Optional[Deadline] = None) -> Dict[str, Any]:
     """Everything up to the publish: the reserved handle and (when a publisher URL is given) the epoch, then ForShor's gate and build (a Lean submission), the STO mirror
     and ForShor's check. Returns the verification: the policy, ForShor's printed document, the mirror's envelope and the model it was verified under, as data a trusted
-    job can publish from (`publish_verification`). Nothing is priced and nothing leaves the machine. Raises `Refused`, `ReservedHandle`, `ModelMismatch`."""
+    job can publish from (`publish_verification`). Nothing is priced and nothing leaves the machine. Raises `Refused`, `ReservedHandle`, `ModelMismatch`.
+
+    Every wall-clock limit on Lean work (each ForShor build and run, the mirror and its stages, the slot wait) is cut from one deadline: the job's start plus its
+    limit minus the reporting reserve (`memcap.Deadline.from_env`; `stage_timeout`, the Lean budget the job computed, stands in for it where there is no job clock).
+    A stage that would start with too little left stops as `Incomplete("timeout")` naming itself."""
     workdir.mkdir(parents=True, exist_ok=True)
+    deadline = deadline or Deadline.from_env(stage_timeout=stage_timeout)
     with exclusive_attempt(workdir / ".verification.lock"):
         return _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree, workdir, forshor_tree,
                                   stage_timeout, mirror_timeout, run_mirror_fn, python, qualify_readout,
-                                  qualify_primitive, publishing, log)
+                                  qualify_primitive, publishing, log, deadline)
 
 
-def _run_mirror_or_incomplete(run, policy_json, board, tree, out_dir, **kw):
-    """`run_mirror`, with its outer wall-clock stop reported as `Incomplete` rather than as a bare exception.
+def _run_mirror_or_incomplete(run, policy_json, board, tree, out_dir, deadline: Optional[Deadline] = None, **kw):
+    """`run_mirror`, cut from the deadline, with its outer wall-clock stop reported as `Incomplete` rather than as a bare exception.
 
-    `run_mirror` re-raises `subprocess.TimeoutExpired` (`export_v2/evidence.py:205-207`), which would otherwise escape
-    `verify_submission` and be caught by the CLI's `subprocess.SubprocessError` arm: exit 2 with no stage and without
-    the not-a-verdict sentence, i.e. indistinguishable in class from a `KeyError` bug. A resource stop is INCOMPLETE,
-    never a refusal and never a pass, so the outer limit must agree with the harness's own stage timeout, which already
-    maps to `Incomplete` through `INCOMPLETE_STAGES`. The exit code and the accept/refuse split are unchanged."""
+    `run_mirror` re-raises `subprocess.TimeoutExpired`, which would otherwise escape `verify_submission` and be caught by the
+    CLI's `subprocess.SubprocessError` arm: exit 2 with no stage and without the not-a-verdict sentence. A resource stop is
+    INCOMPLETE, never a refusal and never a pass, so the outer limit must agree with the harness's own stage timeout, which
+    maps to `Incomplete` through `INCOMPLETE_STAGES`. The mirror is not started with less than a stage's minimum left, and
+    neither its outer limit nor the harness's per-stage limit outlives the deadline (the harness is also handed the deadline)."""
+    deadline = deadline or Deadline()
+    wanted = kw["timeout"]
+    try:
+        cap = deadline.cap("the Lean mirror", wanted)
+    except StageBudgetExhausted as exhausted:
+        raise Incomplete("timeout", str(exhausted)) from None
+    kw["timeout"] = cap
+    if math.isfinite(deadline.remaining()):
+        kw["stage_timeout"] = int(min(kw.get("stage_timeout") or cap, cap))
+        kw["deadline_epoch"] = deadline.epoch()
     try:
         return run(policy_json, board, tree, out_dir, **kw)
     except subprocess.TimeoutExpired:
-        raise Incomplete("timeout", f"the Lean mirror reached its {kw['timeout']:g}s wall-clock limit") from None
+        bound = "all that was left of the job's time budget" if cap < wanted else "its own limit"
+        raise Incomplete("timeout", f"the Lean mirror reached its {cap:.0f}s wall-clock limit ({bound})") from None
 
 
 def refuse_awaiting_proofs(provider, printed: Any) -> None:
@@ -1788,9 +1893,32 @@ def qualification_record(P, printed: Dict[str, Any], selected: str, readout, ful
     return out
 
 
+def mirror_stop(envelope: Dict[str, Any], why: Optional[str]) -> Exception:
+    """The exception for a mirror envelope that did not give evidence. Decided from the checker's own record, by its class:
+
+    * `rejected` at a stage the checker names: a verdict (`Refused`), except the two resource stops `memory` and `timeout` (`Incomplete`);
+    * `incomplete` (a tool failed, or the checker failed on the policy it was given): `Incomplete`, deterministic unless a tool failed;
+    * anything else (a record that does not match the policy, the tree, the model or the file it claims to have checked): the mirror's
+      evidence is inconsistent with this run, which no change to the policy can fix: a deterministic `Incomplete`, never a refusal."""
+    rec = envelope.get("record") if isinstance(envelope, dict) else None
+    rec = rec if isinstance(rec, dict) else {}
+    if rec.get("verdict") == "incomplete" and isinstance(rec.get("incomplete"), dict):
+        info = rec["incomplete"]
+        reason = f"the STO mirror's checker stopped at {info.get('stage') or 'a stage'}: {info.get('reason') or 'no reason given'}: {str(info.get('detail') or '')[:400]}".strip(": ")
+        return Incomplete("tool" if info.get("kind") == "tool" else "mirror", reason, deterministic=info.get("kind") != "tool")
+    rej = rec.get("rejection") if isinstance(rec.get("rejection"), dict) else {}
+    if rec.get("verdict") == "rejected" and rej.get("stage"):
+        stage = str(rej["stage"])
+        reason = f"{rej.get('reason') or why}: {str(rej.get('detail') or '')[:400]}".strip(": ")
+        return Incomplete(stage, reason) if stage in INCOMPLETE_STAGES else Refused(stage, reason)
+    return Incomplete("mirror", f"the STO mirror's evidence does not match this run ({why or 'no reason given'})", deterministic=True)
+
+
 def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree, workdir, forshor_tree,
                        stage_timeout, mirror_timeout, run_mirror_fn, python, qualify_readout, qualify_primitive,
-                       publishing, log):
+                       publishing, log, deadline=None):
+    deadline = deadline or Deadline()
+    each = stage_timeout or 7200          # the longest one ForShor command may run (the job's Lean budget when it is given)
     from export_v2 import engine, epoch
     from export_v2.canon import policy_digest
     from export_v2.evidence import run_mirror, stomirror_from_envelope
@@ -1821,9 +1949,10 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
     printed = None
     if lean_policy is not None:                                 # a Lean submission: ForShor builds it, its printed document is the policy
         log("ForShor's lexical gate, build and printed document (the submitted Lean file) ...")
-        policy_doc, printed = policy_from_lean(eng, lean_policy, forshor_tree, workdir,
+        policy_doc, printed = policy_from_lean(eng, lean_policy, forshor_tree, workdir, timeout=each,
                                                **({"qualify_readout": True} if qualify_readout else {}),
-                                               **({"qualify_primitive": True} if qualify_primitive else {}))
+                                               **({"qualify_primitive": True} if qualify_primitive else {}),
+                                               **({"deadline": deadline} if math.isfinite(deadline.remaining()) else {}))
     policy_json = normalise(policy_doc)
     digest = policy_digest(policy_json)
     board = "ptp" if policy_json["mode"] == eng.tables.TRIPLE else "pp"
@@ -1854,23 +1983,17 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
         if printed is None:
             import policy_to_template as ptt
             log("ForShor's build and printed document (its kernel checks the non-dyadic tables) ...")
-            printed = forshor_build(Path(forshor_tree), ptt.template_text(P, "ForShor"), workdir)
+            printed = forshor_build(Path(forshor_tree), ptt.template_text(P, "ForShor"), workdir, each, deadline=deadline)
         log(f"policy {digest[:12]} ({policy_json['mode']}, {len(policy_json['bands'])} bands): ForShor's kernel check on "
             "non-dyadic points, with the Python cross-check ...")
-        envelope = general_kernel_envelope(policy_json, printed, Path(forshor_tree), workdir, tree, log=log)
+        envelope = general_kernel_envelope(policy_json, printed, Path(forshor_tree), workdir, tree, each, log=log, deadline=deadline)
     else:
         log(f"policy {digest[:12]} ({policy_json['mode']}, {len(policy_json['bands'])} bands): the Lean mirror at exact widths ...")
-        envelope = _run_mirror_or_incomplete(run_mirror_fn or run_mirror, policy_json, board, tree, workdir / "evidence",
+        envelope = _run_mirror_or_incomplete(run_mirror_fn or run_mirror, policy_json, board, tree, workdir / "evidence", deadline,
                                              timeout=mirror_timeout, python=python, stage_timeout=stage_timeout, fast=True)   # `fast`: skip the interpreted report stage, see run_mirror
     mirror, why = stomirror_from_envelope(envelope, policy_json, model, board)
     if mirror is None:
-        rec = envelope.get("record", {})
-        rej = rec.get("rejection") or {}
-        stage = rej.get("stage") or "mirror"
-        reason = f"{rej.get('reason') or why}: {str(rej.get('detail') or '')[:400]}".strip(": ")
-        if stage in INCOMPLETE_STAGES:
-            raise Incomplete(stage, reason)
-        raise Refused(stage, reason)
+        raise mirror_stop(envelope, why)
     if general != (mirror.get("pointRule") == GENERAL_POINTS):
         raise RuntimeError("the evidence's point rule is not the policy's")
     log("  accepted by ForShor's kernel (board_check, board_ladder); the Python cross-check agrees" if general
@@ -1899,7 +2022,7 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
     elif forshor_tree and P.mode == eng.tables.PAIR and max(b.table.k for b in P.bands) <= MAX_FORSHOR_K:
         log("ForShor's build and printed document ...")
         import policy_to_template as ptt
-        printed = forshor_build(Path(forshor_tree), ptt.template_text(P, "ForShor"), workdir)
+        printed = forshor_build(Path(forshor_tree), ptt.template_text(P, "ForShor"), workdir, each, deadline=deadline)
         forshor = forshor_record(eng, P, printed, model["forshor"]["pin"])
         log("  ForShor policy-verified")
     else:
@@ -1990,13 +2113,11 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
         provider, checked = _tree_context(v, login)
         refuse_awaiting_proofs(provider, v["printed"])
     printed = v.get("printed") if provider is None else provider.export_view(v["printed"])
-    # Owner decision 2026-11-24: the blanket refusal here was a conservative default while readout qualification was
-    # pending. It exists now, so a qualified measured document THIS RUN's trusted verifier produced is priced on the
-    # measured path below (`qualified_in_run`, set only by `run_intake`, which just ran the verifier itself).
+    # A qualified measured document THIS RUN's trusted verifier produced is priced on the measured path below
+    # (`qualified_in_run`, set only by `run_intake`, which just ran the verifier itself).
     #
-    # Production publishes through `--publish-from`, where `qualified_in_run` is false by construction, so the
-    # refusal below also closed the ONLY route production uses. A receipt still vouches for nothing -- but it no longer
-    # has to. `scripts/ci/policy_publication.js:96-98` already stamps the trusted `ciVerification` receipt into the
+    # Production publishes through `--publish-from`, where `qualified_in_run` is false by construction. A receipt vouches
+    # for nothing by itself, and it does not have to. `scripts/ci/policy_publication.js:96-98` already stamps the trusted `ciVerification` receipt into the
     # file this route is handed, and `receipt_origin.establish` turns that stamp into a proof by re-deriving the
     # verification identity HERE and re-fetching the artifact it names: the receipt is held to that comparison and
     # vouches for nothing itself. So the standing rule is kept in spirit and sharpened -- the inputs come from the
@@ -2666,15 +2787,24 @@ def _run_args(a, ap, verification_path):
                                 **({"qualify_readout": True} if a.qualify_readout else {}))
         code = 0
     except Incomplete as e:
-        result, code = {"failed": True, "stage": e.stage, "error": str(e)[:600]}, 2
+        result, code = {"failed": True, "stage": e.stage, "error": str(e)[:600], **({"deterministic": True} if e.deterministic else {})}, 2
     except (Refused, ReservedHandle, ModelMismatch) as e:
         result, code = {"refused": True, "stage": getattr(e, "stage", type(e).__name__), "reason": getattr(e, "reason", str(e))}, 1
     except __import__("archive_policy").DuplicatePolicy as e:
         result, code = {"refused": True, "stage": "duplicate", "reason": str(e), "duplicateOf": e.duplicate_of}, 1
     except __import__("archive_policy").ArchiveRefused as e:
         result, code = {"refused": True, "stage": "archive", "reason": str(e)}, 1
-    except (RetryPublication, RuntimeError, subprocess.SubprocessError, OSError, ValueError, KeyError) as e:
+    except MemoryError:
+        result, code = {"failed": True, "stage": "memory", "error": "memory: the verifier itself ran out of memory. This is not a verdict on the policy."}, 2
+    except RecursionError as e:
+        # A RuntimeError subclass, but raised by our own code on the policy it was given: the same policy raises it again.
+        result, code = {"failed": True, "deterministic": True, "error": f"{DETERMINISTIC_NOTE} {type(e).__name__}: {e}"[:600]}, 2
+    except (RetryPublication, RuntimeError, subprocess.SubprocessError, OSError) as e:
         result, code = {"failed": True, "error": f"{type(e).__name__}: {e}"[:600]}, 2
+    except Exception as e:
+        # An exception of our own code on the policy it was given (a bad value, a missing key, a recursion): running the same policy again raises it again.
+        # Never a refusal of the policy, and never "nothing to change": the stop says it is deterministic.
+        result, code = {"failed": True, "deterministic": True, "error": f"{DETERMINISTIC_NOTE} {type(e).__name__}: {e}"[:600]}, 2
     text = json.dumps(result, indent=1)
     print(text)
     if a.out:
