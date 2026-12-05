@@ -25,7 +25,7 @@ class VerificationIdentityTests(unittest.TestCase):
         self.assertFalse(valid_receipt({**receipt, 'runAttempt': 0}, expected))
 
     def test_inputs_flag_prints_exactly_the_fingerprinted_paths(self):
-        # I-15: the restart workflow compares these paths between a run's base and main; one list, not a copy.
+        # The restart workflow compares these paths between a run's base and main; one list, not a copy.
         import sys
         from verification_identity import INPUTS
         script = Path(__file__).with_name('verification_identity.py')
@@ -104,7 +104,7 @@ class VerificationIdentityTests(unittest.TestCase):
             self.assertNotEqual(identity(root, "a" * 40)["fingerprint"], before["fingerprint"])
 
     def test_committed_policy_source_gate_controls_receipt_reuse(self):
-        # Production change that would fail this: dropping scripts/ci/policy_source.py from INPUTS. Since W8 that module decides, through
+        # Production change that would fail this: dropping scripts/ci/policy_source.py from INPUTS. That module decides, through
         # without_default_selectors, whether intake refuses or accepts a selector token, so a change to it must re-verify already-verified heads.
         with tempfile.TemporaryDirectory(prefix="receipt-identity-") as d:
             root = Path(d)
@@ -162,7 +162,7 @@ class VerificationIdentityTests(unittest.TestCase):
         return Path(directory)
 
     def test_write_identity_writes_only_the_marker_and_makes_no_request(self):
-        # I-21: the verify job needs the marker the publisher compares (publication.js `archive`), not the receipt lookup that never hits.
+        # The verify job needs the marker the publisher compares (publication.js `archive`), not the receipt lookup that never hits.
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out, patch('urllib.request.urlopen', side_effect=AssertionError('no request')):
             root = self.committed_inputs(d)
             expected = write_identity(root, 'a' * 40, Path(out) / 'artifacts')

@@ -109,13 +109,9 @@ def main() -> int:
         ]
     )
     run(["git", "add", "--", *paths])
-    # `[skip ci]` would buy nothing here: a push made with `GITHUB_TOKEN` starts
-    # no workflow runs at all. Observed 2026-10-21 on promotion `67053f4`, which
-    # triggered no `sync-submission-template.yml` run although every ordinary
-    # push to `main` does.
-    #
-    # So the two things that push used to be relied on for are done explicitly
-    # below, after `main` is published.
+    # `[skip ci]` would buy nothing here: a push made with `GITHUB_TOKEN` starts no workflow runs at all, although every
+    # ordinary push to `main` does (for example `sync-submission-template.yml`). So the follow-ups an ordinary push would
+    # trigger are done explicitly below, after `main` is published.
     run(["git", "commit", "-m", "feat: promote best-known table policies"])
     # This job fires on push to `main` and takes the better part of an hour, so
     # `main` may have moved since checkout. Only generated paths are touched and

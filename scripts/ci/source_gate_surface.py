@@ -4,35 +4,22 @@ The gate is `scripts/ci/policy_source.py` plus the three hosted entry points in 
 re-apply it. Several changes depend on that surface not moving, so a merge proves it unchanged by digesting the
 surface's BEHAVIOUR over a fixed corpus rather than by inspecting a diff.
 
-THIS HARNESS IS NEW AND ITS DIGEST IS A NEW BASELINE. It continues nothing.
+`SURFACE_DIGEST` below is this file's own baseline, computed from the corpus this file generates; it is compared only against
+digests this file computes.
 
-`c1cbc44026ca298b7d7fc6df0c515a1c1c22b1f93019f73d5fd7be8a8191d7fe`, the "546 sources x 8 shared entry points"
-value quoted in an earlier commit message and re-quoted since, is UNREPRODUCIBLE and no number here should be
-reconciled against it. It was computed by a script that was never committed: `validate_qfr` and `c1cbc440` appear
-in no committed ref in this repository, under that or any other name, and a separate review reached the same
-conclusion independently. Anything citing that digest as a verified invariant is citing a number with no artifact behind it.
-`SURFACE_DIGEST` below is this file's own baseline, computed from the corpus this file generates, and it is
-deliberately NOT presented as a successor to `c1cbc440...`; there is nothing to be a successor to.
+A row must actually reach the behaviour it names, and a digest cannot detect its own dead rows, so `duplicate_columns` checks
+for them directly. For example `validate`'s `qualify_full_run` is KEYWORD-ONLY: a helper that passes the setting positionally
+(`validate(source, True)` raises `TypeError`) can never reach that branch, and its row would be a byte-copy of the plain
+`validate` row.
 
-The described defect in that script is still worth designing against, and is the reason `duplicate_columns` exists.
-As described, its `validate_qfr` row read `verdict(ps.validate, text, )` against a `verdict(fn, *args)` helper -- a
-trailing comma and no keyword argument -- so the row was a byte-copy of the plain `validate` row. That mechanism is
-real and checkable against the gate as it stands: `validate`'s `qualify_full_run` is KEYWORD-ONLY, so no positional
-helper could ever have reached it (`validate(source, True)` raises `TypeError`). Whether that script was written
-that way cannot be confirmed, because the script is gone. What CAN be confirmed is that a row built that way is
-dead, and that a digest cannot detect its own dead rows -- so this harness checks for them directly.
-
-ENTRY POINTS: 11 rows, 10 DISTINCT BEHAVIOURS (9 and 8 before the comparator selector). `check_legacy_full_run_source` is a one-line delegation to
+ENTRY POINTS: 12 rows, 11 DISTINCT BEHAVIOURS. `check_legacy_full_run_source` is a one-line delegation to
 `check_full_run_selector` in `evaluation/intake_v2.py`, so the two rows agree on every source by construction.
 Both are kept, because they are separately importable entry points that could drift apart, but the honest coverage
-number is EIGHT distinct behaviours over NINE rows. `duplicate_columns` reports the pair; see it for why a pair is
+number is the count of distinct behaviours, not rows. `duplicate_columns` reports the pair; a pair is
 not automatically a bug but always makes a raw row count misleading.
 
-CORPUS SIZE IS NOT A TARGET. An earlier draft of this file picked 7 headers and 39 bodies so that
-2 x 7 x 39 = 546 would match the size reported for it. That is the same error in a different place -- a number reached
-by construction -- and it cost real coverage: the byte ceiling, the bare `#` command, the escaped-identifier
-delimiter and the empty `import` were all absent, because adding them would have broken the product. The axes are
-now set by the gate's branch list and the size is read off the result.
+CORPUS SIZE IS NOT A TARGET. The axes are set by the gate's branch list (including the byte ceiling, the bare `#` command, the
+escaped-identifier delimiter and the empty `import`) and the size is read off the result.
 
 `refuse_unqualified_*` and `check_legacy_full_run_source` live in `evaluation/intake_v2.py`, so `SURFACE_DIGEST`
 moves if that file's behaviour moves -- which is the point of an invariance digest, not a defect in it.
@@ -55,7 +42,7 @@ BOARDS = ('PolicySubmission', 'PTPPolicySubmission')
 
 #: The 12 rows (9 before the comparator selector added its gate and its intake refusal, 11 before the exponent family beside the coherent readout added the intake's
 #: coherent-design recogniser `coherent_design_declared`). `validate` appears twice because its two `qualify_full_run` settings are two branches of the gate,
-#: and the second one decided verdicts for a release before anything observed it. See the module docstring: these
+#: and the second one is the row that decides the `qualify_full_run` branch. See the module docstring: these
 #: 12 rows carry 11 distinct behaviours, and `duplicate_columns` is what keeps that statement honest.
 ENTRY_POINTS = ('validate', 'validate_qfr', 'default_selectors', 'without_default_selectors',
                 'check_full_run_selector', 'selector_cause', 'refuse_unqualified_design',
@@ -65,7 +52,7 @@ ENTRY_POINTS = ('validate', 'validate_qfr', 'default_selectors', 'without_defaul
 #: The rows that agree on every source by construction, so a row count is not a behaviour count.
 KNOWN_DUPLICATE_COLUMNS = [('check_full_run_selector', 'check_legacy_full_run_source')]
 
-#: This file's own baseline over its own corpus. Not comparable to any previously reported value.
+#: This file's own baseline over its own corpus.
 #: Re-baselined deliberately with the full-run design route (`8ffe4191...` before). Over the 739 sources it had then,
 #: NO accept/refuse verdict moved: what moved is the full-run refusal text (its leading sentence and causes now state
 #: the rule that failed in a participant's terms), the full-run import refusal's text, and the gate's return value
@@ -270,10 +257,9 @@ BODIES = (
 def sources():
     """The corpus: (name, source), deterministic order, the digest depends on it.
 
-    The size is whatever the three axes and the edge list produce -- it is NOT a target. An earlier draft of this
-    file chose its header and body counts so the product would be 546, the size reported earlier, and that cost
-    four real branches of `validate`: the byte ceiling, the bare `#` command, the escaped-identifier delimiter and
-    the empty `import`. The axes are now set by the gate's branch list and the count is read off the result."""
+    The size is whatever the three axes and the edge list produce -- it is NOT a target. The axes are set by the
+    gate's branch list (the byte ceiling, the bare `#` command, the escaped-identifier delimiter and the empty
+    `import` among them) and the count is read off the result."""
     for board in BOARDS:
         for header_name, header in HEADERS.items():
             for body_name, body in BODIES:

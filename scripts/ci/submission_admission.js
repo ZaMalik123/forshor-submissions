@@ -18,7 +18,7 @@ const DAY = 24 * HOUR;
 const VERIFY_JOB = 'Verify submission with Lean';
 const GATE_STEP = 'Check submission quota before setup';
 // The verification job waits for the admission decision because GitHub starts the admission workflow from a separate, sometimes very late, event
-// (seen 170 s, 215 s, 656 s late, and 11 minutes for another run, on 2026-12-04). 24 polls 5 s apart, then 15 s apart: about 25 minutes, 116 requests.
+// (up to 11 minutes late). 24 polls 5 s apart, then 15 s apart: about 25 minutes, 116 requests.
 const WAIT_POLLS = 116;
 const pollDelay = (i) => (i < 24 ? 5000 : 15000);
 // Every way the admission step can stop a run has one of these codes, written as "[admission:<code>]" at the start of the failure message so a reader

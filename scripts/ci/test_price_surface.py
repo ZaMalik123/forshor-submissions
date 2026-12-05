@@ -209,9 +209,8 @@ class ShallowCheckout(unittest.TestCase):
 
     `actions/checkout` defaults to depth 1. On that history `engineRevision` cannot be computed, the guard reads
     the epoch as moved, and because R1 only enforces while the epoch stands still it becomes advisory-only --
-    silently, and in exactly the environment it exists to protect. This was live: the first CI run of this guard
-    reported `epochStoodStill: False` with zero findings while the same commit enforced correctly on a full
-    clone. It is the vacuity failure this file's docstring is about, so it gets a test of its own.
+    silently, and in exactly the environment it exists to protect. A guard that passes because it could not look is the
+    vacuity failure this file's docstring is about, so it gets a test of its own.
     """
 
     def test_a_shallow_checkout_is_refused_outright(self):

@@ -955,8 +955,8 @@ def check_full_run_selector(text):
                          '`def submittedFullRunDesign : Shor.FullRunDesign := ...` at column 0 directly inside '
                          '`namespace PolicySubmission`, with no attribute or modifier line before it, declared exactly '
                          'once and mentioned nowhere else, and this declaration is not that form')
-    # The explicit default `.reference` is blanked before this design is read, so a file declaring both passed (the
-    # same two-pass hole as the comparator selectors, the double-declaration audit); refused by name.
+    # The explicit default `.reference` is blanked before this design is read, so without this check a file declaring both
+    # would pass (as for the comparator selectors); it is refused by name.
     if 'submittedFullRunDesign' in default_selectors(text)[1]:
         raise ValueError(f'{FULL_RUN_REFUSAL}: {_twice(text, "submittedFullRunDesign")}')
     return True
@@ -1013,8 +1013,8 @@ def check_comparator_selector(text):
     rest, consumed = hybrid_selectors(text)
     hybrid = 'submittedComparator' in consumed
     # Each pass consumes a selector once, but the explicit default and the hybrid's shipped form are recognised by two
-    # passes, so a default and a non-default declaration of the same selector were both consumed and the file passed
-    # (found by an audit); only Lean's duplicate-declaration error stopped it. Refused here, by name, before anything else.
+    # passes, so a default and a non-default declaration of the same selector would both be consumed and the file would
+    # pass (only Lean's duplicate-declaration error would stop it). It is refused here, by name, before anything else.
     if (twice := next((s for s in COMPARATOR_SELECTORS if s in consumed and s in default_selectors(text)[1]), None)):
         raise ValueError(f'{COMPARATOR_REFUSAL}: {_twice(text, twice)}')
     if COMPARATOR_SELECTOR.search(rest):
