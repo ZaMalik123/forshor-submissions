@@ -725,6 +725,7 @@ def test_an_exception_in_the_verifiers_own_code_is_never_a_verdict_and_is_determ
     assert (result["status"], result["check"], result["fault"]) == ("unverified", "memory", "limit") and "memory limit" in result["detail"]
 
 
+@pytest.mark.engine
 def test_an_exception_in_the_pricer_or_the_board_rules_is_a_stop_not_a_rejection(tmp_path):
     doc = document()
 
