@@ -103,6 +103,19 @@ class Docs(unittest.TestCase):
                        "TableGeneration/", "evaluation/policy-trees.json", "scripts/leaderboard.py", "docs/POLICY_CI.md", "Policy.lean", "summary.tex"):
             self.assertIn(needle, text)
 
+    def test_agents_lists_exactly_the_verification_identity_inputs(self):
+        """Rule 5 of AGENTS.md names the paths `verification_identity.INPUTS` fingerprints: the same set, so that a contributor learns from the document
+        which changes make an already verified head be verified again."""
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import verification_identity
+        text = read(ROOT / "AGENTS.md")
+        start = text.index("5. **The verification identity**")
+        block = text[start:text.index("\n\n", start)]
+        listed = block[block.index("fingerprints"):block.index("Changing any of them")]
+        named = {token.rstrip("/") for token in re.findall(r"`([A-Za-z0-9_./-]+)`", listed)}
+        self.assertEqual(named, {path.rstrip("/") for path in verification_identity.INPUTS})
+
     def test_operations_has_the_queue_and_recovery_text_that_left_the_readme(self):
         text = read(ROOT / "docs/OPERATIONS.md")
         for needle in ("## Queues and recovery", "### Recover a failed publication", "gh run rerun PUBLISH_RUN_ID", "four active verification jobs"):
