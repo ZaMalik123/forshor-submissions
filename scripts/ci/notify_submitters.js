@@ -25,7 +25,7 @@ const MAX_RESULT_BYTES = 1000000;
 const MAX_REASON_CHARS = 1500;
 const MAX_REASON_LINES = 25;
 // `success` means verification passed, not that publication succeeded. `action_required` is a first-time fork pull request waiting for a maintainer to approve the run:
-// the author is told so, not left looking at nothing. `skipped`, `neutral` and `stale` are not outcomes (none seen in 41 days of runs).
+// the author is told so, not left looking at nothing. `skipped`, `neutral` and `stale` are not outcomes of a submission check.
 const REPORTED = new Set(['success', 'failure', 'timed_out', 'cancelled', 'startup_failure', 'action_required']);
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const SHA = /^[a-f0-9]{40}$/;
@@ -39,11 +39,14 @@ const QUOTA_STEP = 'Check submission quota before setup';
 const NOT_A_VERDICT = new Set(['trees', 'verification', 'verifier exception']);
 // Mirror/intake stages that are a limit or an infrastructure fault, not a mathematical rejection.
 const LIMIT_STAGES = new Set(['timeout', 'harness', 'killed', 'epoch', 'publisher']);
-// How policy_verifier.py words a stop that is not a verdict (the tree route's `unverified`/`tool-failure` stops, the band route's tool failure). Any check whose
-// details start this way is an incomplete verification, whatever stage names it (the tree route names the check after the stage: full-qubits, widths, kernel...).
-// verify.py appends this to a stop that repeating the same submission cannot change (DETERMINISTIC_NOTE); such a stop is never "nothing to change".
-const DETERMINISTIC_MARK = /\[deterministic: /;
+// How scripts/policy_verifier.py words a stop that is not a verdict (the tree route's `unverified`/`tool-failure` stops and the band route's tool failure). The verifier
+// puts these at the start of a check's detail, and participant-controlled text (Lean output, file contents) only ever follows them, so a stop is recognised from
+// them ONLY at index 0 of the detail, or from the check's own name (`memory`, `timeout`). Nothing anywhere else in the detail can make a stop or a limit.
+// A stop that repeating the same submission cannot change carries `[deterministic: ...]` right after the sentence (or at index 0).
 const NOT_A_VERDICT_TEXT = /^the verification could not complete \((?:a tool failed, )?not a verdict on the policy\):\s*/;
+const DETERMINISTIC_MARK = /^\[deterministic: /;
+// A guard kill reported under another stage name by a verifier that did not name the stage `memory`/`timeout`: matched only at the very start of the detail.
+const GUARD_KILL = { memory: /^killed: memory [\d.]+ [KMG]i?B > cap [\d.]+ [KMG]i?B/, timeout: /^killed: timeout [\d.]+ s/ };
 const PROOF_STAGES = new Set(['forshor', 'check', 'threshold', 'widths', 'qubits', 'full-qubits', 'cert', 'replay', 'audit', 'mirror', 'axiom dependencies']);
 
 // What each check or stage means, in plain words. Anything not listed is shown by its own (sanitised) name.
@@ -114,25 +117,22 @@ function classify({ conclusion, result }) {
   if (!failed.length) return { outcome: 'incomplete', cause: 'no_result' };
   const stage = cleanName(failed[0].name);
   const details = String(failed[0].details ?? '');
-  // Older verifier receipts can report a guard kill under replay/cert instead
-  // of the new memory/timeout stage. Do not mistake those for a failed proof.
-  if (stage === 'memory' || /killed: memory [\d.]+ G(?:i)?B > cap [\d.]+ G(?:i)?B/.test(details))
-    return { outcome: 'incomplete', cause: 'memory', stage, reason: details };
-  if (stage === 'timeout' || /killed: timeout [\d.]+ s/.test(details))
-    return { outcome: 'incomplete', cause: 'timed_out', stage, reason: details };
-  if (NOT_A_VERDICT.has(stage)) return { outcome: 'incomplete', cause: DETERMINISTIC_MARK.test(details) ? 'deterministic' : 'tool', stage, reason: details };
-  if (stage === 'changed files' && !CHANGED_FILES_VERDICTS.some(prefix => details.startsWith(prefix))) return { outcome: 'incomplete', cause: 'tool', stage, reason: details };
-  if (LIMIT_STAGES.has(stage)) return { outcome: 'incomplete', cause: 'limits', stage, reason: details };
-  const unfinished = NOT_A_VERDICT_TEXT.exec(details);
-  if (unfinished) {
-    const rest = details.slice(unfinished[0].length);
-    // One table (APPLY_PLAN section 3a): limits (memory, time) and tool/setup/recursion-depth stops are "not a verdict, nothing to change in your policy";
-    // every other stop the verifier cannot complete (the deterministic mirror/price/qubits/peak-extras stops, audit binding, and a kernel that did not confirm as an older verifier worded it: the current one refuses those, D7)
-    // is `deterministic`: re-running unchanged gives the same stop and it MAY need a change by the author, so it never says "nothing to change".
-    const cause = /^memory limit \(/.test(rest) ? 'memory' : /^time limit reached/.test(rest) ? 'timed_out'
-      : DETERMINISTIC_MARK.test(rest) ? 'deterministic'
-        : /maximum recursion depth has been reached/.test(rest) || /a tool failed/.test(unfinished[0]) || ['toolchain', 'setup'].includes(stage) ? 'tool' : 'deterministic';
-    return { outcome: 'incomplete', cause, stage, reason: details };
+  const sentence = NOT_A_VERDICT_TEXT.exec(details);
+  const rest = sentence ? details.slice(sentence[0].length) : '';
+  const incomplete = cause => ({ outcome: 'incomplete', cause, stage, reason: details });
+  // One fault table (the same words in the CLI): limits first, from the check's name or from the verifier's sentence; then tool stops; then deterministic stops;
+  // everything else is a verdict.
+  if (stage === 'memory' || GUARD_KILL.memory.test(details) || /^memory limit \(/.test(rest)) return incomplete('memory');
+  if (stage === 'timeout' || GUARD_KILL.timeout.test(details) || /^time limit reached/.test(rest)) return incomplete('timed_out');
+  const deterministic = DETERMINISTIC_MARK.test(details) || DETERMINISTIC_MARK.test(rest);
+  if (NOT_A_VERDICT.has(stage)) return incomplete(deterministic ? 'deterministic' : 'tool');
+  if (stage === 'changed files' && !CHANGED_FILES_VERDICTS.some(prefix => details.startsWith(prefix))) return incomplete('tool');
+  if (LIMIT_STAGES.has(stage)) return incomplete('limits');
+  if (sentence) {
+    // Limits and tool, setup and recursion-depth stops are not a verdict. Every other stop the verifier cannot complete (mirror, price, qubit and peak-extra
+    // disagreements, an audit that could not bind the document) is deterministic: running it again gives the same stop, and the policy may need a change.
+    const tool = !deterministic && (/a tool failed/.test(sentence[0]) || /maximum recursion depth has been reached/.test(rest) || ['toolchain', 'setup'].includes(stage));
+    return incomplete(tool ? 'tool' : 'deterministic');
   }
   return { outcome: 'rejected', stage, reason: details };
 }
@@ -147,11 +147,13 @@ const CAUSES = {
   publication: 'Your policy passed verification, but publishing the result did not finish.',
 };
 
-// A re-run keeps the platform rules the run started with (its workflow file and verifier checkout), so after a limit or a tool stop it cannot pick up a fix or a
-// raised limit, and restart-submission.yml refuses a run whose base predates a change to a verification input. Only the transient causes still say a re-run helps.
-const RERUN_HELPS = new Set(['cancelled', 'startup', 'no_result']);
-const STALE_RERUN = 'A re-run reuses the rules the run started with, so it helps only after a runner or network fault. If the platform has changed on `main` since, '
-  + 'close and reopen this pull request, or push a new commit, to verify against the current `main`.';
+// A re-run keeps the platform rules the run started with (its workflow file and verifier checkout), and a maintainer's re-run is refused once `main`'s verification
+// rules have changed since the pull request's base. So a re-run is offered only when the pull request's base is still `main`'s tip (`staleBase === false`); otherwise
+// the author is told to push an update, which starts a new check against the current `main`. An unknown base counts as stale.
+const PUSH = 'push a new commit to this pull request (a new commit starts a new check against the current `main`)';
+const again = (staleBase, runUrl) => (staleBase === false
+  ? `ask a maintainer to re-run [this run](${runUrl}), or ${PUSH}`
+  : PUSH);
 const markerOf = (headSha, outcome) => `<!-- forshor-notify:${headSha}:${outcome} -->`;
 const statusMarkerOf = headSha => `<!-- forshor-status:${headSha} -->`;
 
@@ -165,7 +167,7 @@ async function progressOf(github, context, run) {
 }
 
 // scripts/ci/submission_admission.js writes "[admission:<code>]" at the start of the quota step's failure message. Only quota_* is a limit on the account;
-// every other code is the admission check failing, and says nothing about the account. Texts of runs from before the codes existed are matched too.
+// every other code is the admission check failing, and says nothing about the account. The message texts of runs that carry no code are matched too.
 const ADMISSION_CODES = new Set(['quota_hour', 'quota_day', 'quota_active', 'unavailable', 'cancelled', 'busy', 'stale', 'api_error', 'refused']);
 const LEGACY_ADMISSION_TEXT = [
   [/Admission decision is unavailable/, 'unavailable'], [/already has \d+ active verification/, 'quota_active'],
@@ -184,7 +186,7 @@ function admissionCodeOf(message) {
  * Null unless the run failed because the admission step (submission_admission.js `wait`) stopped it before any setup; then why: one of the admission codes
  * or `unknown` (the step failed and its message could not be read). Such a run uploads no result, so without this it reads as "ended without a result".
  * Decided from this attempt's job steps and the quota step's own failure annotation (API data); only the code is taken from the text, never the text.
- * GitHub can report a finished run before its job's steps are final (2026-12-04: runs 47237431200 and 47242084746 read back as an ordinary failure), so an
+ * GitHub can report a finished run before its job's steps are final (the job then reads back as an ordinary failure), so an
  * unsettled job is read again a few times, and what was seen is logged when a failed run turns out not to be an admission stop.
  */
 async function admissionStop(github, context, core, run, sleep) {
@@ -235,12 +237,13 @@ const ADMISSION_WHY = {
  * The comment for a rejected submission or a run that could not complete. Nothing here is taken from the artifact except the
  * sanitised stage label and reason (see neutralize); the run link is built from trusted identifiers.
  */
-function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause }) {
+function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, staleBase }) {
   const who = mention(login);
   const hello = who ? `${who}, ` : '';
   const marker = markerOf(headSha, outcome);
   const text = reason ? neutralize(reason) : '';
   const fenced = text ? `\n\`\`\`text\n${text}\n\`\`\`\n` : '';
+  const issue = `open an [issue](https://github.com/${REPOSITORY}/issues)`;
   if (['queued', 'verifying', 'verified'].includes(outcome)) {
     const titles = { queued: 'Queued — waiting for verification', verifying: 'Verifying', verified: 'Verification passed' };
     const messages = {
@@ -251,26 +254,28 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
     return `${marker}\n### ${titles[outcome]}\n\n${hello}${messages[outcome]}\n\nCommit: \`${sha7(headSha)}\`. `
       + `Follow progress here or with \`./forshor status --watch\`.\n\n[Verification run](${runUrl})\n`;
   }
-  if (cause === 'memory') {
-    return `${marker}\n### Stopped: memory limit reached\n\n`
-      + `${hello}verification for commit \`${sha7(headSha)}\` reached the memory limit. **This is not a verdict on your policy.**\n\n`
-      + "We're working towards supporting submissions that need more memory.\n"
+  if (cause === 'memory' || cause === 'timed_out') {
+    const [title, what] = cause === 'memory' ? ['memory limit reached', 'the memory limit'] : ['time limit reached', 'the time limit'];
+    return `${marker}\n### Stopped: ${title}\n\n`
+      + `${hello}verification for commit \`${sha7(headSha)}\` reached ${what}. **This is not a verdict on your policy.**\n\n`
+      + (cause === 'memory' ? "We're working towards supporting submissions that need more memory.\n" : '')
       + `${fenced}\nYou do not need to rewrite your policy solely because of this message. `
-      + `A maintainer can retry verification when more capacity is available. ${STALE_RERUN}\n\n[Verification run](${runUrl})\n`;
+      + (staleBase === false ? `A maintainer can retry verification when more capacity is available. To verify again now, ${PUSH}.` : `To verify again, ${PUSH}.`)
+      + `\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'approval') {
     return `${marker}\n### Waiting for a maintainer to approve the run\n\n`
       + `${hello}the automated check for commit \`${sha7(headSha)}\` has not started: GitHub holds the first run of a pull request from a fork until a maintainer approves it. `
       + 'Nothing was compiled, and **this is not a verdict on your policy.**\n\n'
       + `Nothing needs to change on your side. A maintainer approves [the run](${runUrl}) and verification starts by itself; this comment then updates. `
-      + `If you hear nothing within a day, open an [issue](https://github.com/${REPOSITORY}/issues).\n`;
+      + `If you hear nothing within a day, ${issue}.\n`;
   }
   if (cause === 'quota') {
     return `${marker}\n### Not started: submission limit reached\n\n`
       + `${hello}commit \`${sha7(headSha)}\` was not checked: this GitHub account is at a submission limit (verifications running at once, or admitted attempts per hour or day). `
       + 'Nothing was compiled, and **this is not a verdict on your policy.**\n\n'
       + `The run's error message names the limit and, for an hourly or daily cap, when to retry. If it is the one-at-a-time limit, wait for your earlier verification to finish. `
-      + `Then push a new commit to this pull request, close and reopen it, or ask a maintainer to re-run [this run](${runUrl}) (a re-run is refused once \`main\`'s verification rules have changed since it started).\n`;
+      + `Then ${again(staleBase, runUrl)}.\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'admission') {
     return `${marker}\n### Not started: the admission check did not finish\n\n`
@@ -279,8 +284,7 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
       + (stage === 'unknown'
         ? "Either this account is at a submission limit (the run's error message says so) or the platform's admission check failed.\n\n"
         : 'This is a fault in the platform\'s admission check, not a sign that your account is at a submission limit, and it should not count against your submission limits.\n\n')
-      + `You do not need to change anything. Push a new commit to this pull request, close and reopen it, or ask a maintainer to re-run [this run](${runUrl}) `
-      + "(a re-run is refused once `main`'s verification rules have changed since it started).\n";
+      + `You do not need to change anything: ${again(staleBase, runUrl)}.\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'refused') {
     const label = cleanName(stage);
@@ -288,14 +292,15 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
       + `${hello}Lean verification passed for commit \`${sha7(headSha)}\`, but the publisher refused to publish it${label === 'unknown' ? '' : ` (stage: ${label})`}. `
       + '**This is not a verdict on your proofs.**\n'
       + `${fenced}\nIf the reason names something in your policy, such as its error budget or format, fix it and push a new commit to this pull request. `
-      + `If it names the platform (a pin, evidence or the publisher), there is nothing for you to change: [the run](${runUrl}) can be re-run by a maintainer once that is fixed. `
-      + 'Published results are unchanged.\n';
+      + 'If it names the platform (a pin, evidence or the publisher), there is nothing for you to change; '
+      + (staleBase === false ? `a maintainer can re-run [the run](${runUrl}) once that is fixed. ` : 'once that is fixed, push a new commit to this pull request to publish again. ')
+      + `Published results are unchanged.\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'stale') {
     return `${marker}\n### Verification out of date\n\n`
       + `${hello}commit \`${sha7(headSha)}\` passed Lean verification, but the platform's verification rules changed on \`main\` while it was being checked, `
       + 'so the result cannot be published as it stands. **This is not a verdict on your policy.**\n\n'
-      + 'A re-run will not help: it reuses the same starting point. To verify against the current `main`, close and reopen this pull request, or push a new commit. '
+      + `To verify against the current \`main\`, ${PUSH}. `
       + `Nothing in your policy needs to change. Published results are unchanged.\n\n[Publication run](${runUrl})\n`;
   }
   if (cause === 'deterministic') {
@@ -303,14 +308,14 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
     const stop = neutralize(String(reason || '').replace(NOT_A_VERDICT_TEXT, ''));
     return `${marker}\n### Verification stopped (deterministic)\n\n`
       + `${hello}the automated check for commit \`${sha7(headSha)}\` stopped and cannot finish on this submission as it stands.\n${stop ? `\n\`\`\`text\n${stop}\n\`\`\`\n` : ''}\n`
-      + 'The stop is deterministic: running the same commit again gives the same result, so a re-run changes nothing and uses one of your admission slots. '
+      + 'Running the same policy again gives the same stop, so do not retry unchanged: a re-run changes nothing and uses one of your admission slots. '
       + 'Whether your policy needs a change depends on the detail above (it may); if the detail does not say what to change, report it to the maintainers rather than retrying. '
-      + `Push a new commit only after you changed something, or open an [issue](https://github.com/${REPOSITORY}/issues). Published results are unchanged.\n\n[Verification run](${runUrl})\n`;
+      + `Push a new commit only after you changed something, or ${issue}. Published results are unchanged.\n\n[Verification run](${runUrl})\n`;
   }
   if (outcome === 'rejected') {
     const label = cleanName(stage);
     const what = STAGES[label] || `The check named "${neutralize(label, { chars: 60, lines: 1 })}" did not pass.`;
-    return `${marker}\n### ${PROOF_STAGES.has(label) ? 'Proof check failed' : 'Submission not accepted'}\n\n`
+    return `${marker}\n### Rejected: ${PROOF_STAGES.has(label) ? 'proof check failed' : 'submission not accepted'}\n\n`
       + (label === 'summary'
         ? `${hello}commit \`${sha7(headSha)}\` was not accepted because its optional summary file breaks a rule. Your policy itself was not judged.\n\n`
         : `${hello}your policy did not pass verification for commit \`${sha7(headSha)}\`.\n\n`)
@@ -319,12 +324,11 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause })
       + '`./forshor check` runs the same checks on your machine, and `./forshor status` follows a hosted run. Published results are unchanged.\n\n'
       + `[Verification run](${runUrl})\n`;
   }
-  return `${marker}\n### ${cause === 'timed_out' ? 'Stopped: time limit reached' : 'Verification could not complete'}\n\n`
-    + `${hello}the automated check for commit \`${sha7(headSha)}\` did not finish. **This is not a verdict on your policy.** ${CAUSES[cause] || CAUSES.no_result}\n${fenced}\n`
-    + (RERUN_HELPS.has(cause)
-      ? `You do not need to change anything: the run can be re-run from [its page](${runUrl}) by a maintainer. `
-      : `You do not need to change anything in your policy. ${STALE_RERUN} [Verification run](${runUrl}). `)
-    + `If you hear nothing within an hour, open an [issue](https://github.com/${REPOSITORY}/issues). Published results are unchanged.\n`;
+  // A tool, the runner or the platform failed (tool, cancelled, startup, no result, an unnamed limit): never a verdict on the policy.
+  return `${marker}\n### Verification could not complete (not a verdict on your policy)\n\n`
+    + `${hello}the automated check for commit \`${sha7(headSha)}\` did not finish. ${CAUSES[cause] || CAUSES.no_result}\n${fenced}\n`
+    + `Nothing in your policy needs to change because of this message. To verify again, ${again(staleBase, runUrl)}. `
+    + `If it stops the same way again, ${issue}. Published results are unchanged.\n\n[Verification run](${runUrl})\n`;
 }
 
 /** One comment per head commit and outcome: found by its marker and updated in place, never duplicated; an identical body is left alone. */
@@ -345,6 +349,17 @@ async function upsertOnce({ github, context, prNumber, marker, body, existingOnl
   if (existingOnly) return 'skipped';
   await github.rest.issues.createComment({ ...context.repo, issue_number: prNumber, body });
   return 'created';
+}
+
+/** True unless the pull request's base is still the tip of `main` (so a maintainer's re-run reuses the current rules). Anything that cannot be read counts as moved. */
+async function baseMoved(github, context, pull) {
+  try {
+    const { data } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
+    const tip = data?.commit?.sha, base = pull.base?.sha;
+    return !(SHA.test(tip || '') && SHA.test(base || '') && tip === base);
+  } catch {
+    return true;
+  }
 }
 
 const attemptUrl = run => `https://github.com/${REPOSITORY}/actions/runs/${run.id}/attempts/${run.run_attempt}`;
@@ -394,10 +409,11 @@ async function inspect({ github: client, context, core, sleep = ms => new Promis
     core.notice('The pull request moved on or was closed; no notification.');
     return;
   }
+  const staleBase = await baseMoved(github, context, pull);
   const progress = refusal ? null : await progressOf(github, context, run);
   const admission = refusal || progress ? null : await admissionStop(github, context, core, run, sleep);
   fs.writeFileSync(SOURCE_FILE, JSON.stringify({
-    run: { id: run.id, run_attempt: run.run_attempt, conclusion: run.conclusion }, pr, author: pull.user?.login ?? null, refusal,
+    run: { id: run.id, run_attempt: run.run_attempt, conclusion: run.conclusion }, pr, author: pull.user?.login ?? null, refusal, staleBase,
     ...(progress ? { progress } : {}),
     ...(admission ? { admission } : {}),
   }));
@@ -418,7 +434,7 @@ function readResult(core) {
 
 /** The comment for what `inspect` bound, built from trusted identifiers and the verifier's result as data. */
 function compose({ source, result }) {
-  const base = { login: source.author, headSha: source.pr.headSha, runUrl: attemptUrl(source.run) };
+  const base = { login: source.author, headSha: source.pr.headSha, runUrl: attemptUrl(source.run), staleBase: source.staleBase !== false };
   if (source.refusal) return buildComment({ ...base, outcome: 'rejected', stage: 'changed files', reason: source.refusal });
   if (source.progress) return buildComment({ ...base, outcome: source.progress });
   if (source.admission) return buildComment({ ...base, outcome: 'incomplete', cause: source.admission.startsWith('quota_') ? 'quota' : 'admission', stage: source.admission });
