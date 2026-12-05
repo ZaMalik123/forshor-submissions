@@ -4,12 +4,11 @@
 `verify_no_banned_tokens` is a regex blocklist over text whose comments the
 verifier strips itself. That has to re-implement Lean's lexer, and every
 construct where a quote or a comment opener is data rather than a delimiter is
-a chance to desynchronise from it. Five were found and patched by hand.
+a chance to desynchronise from it.
 
 The gate in `scripts/ci/submission_syntax_gate.lean` parses with Lean's own
 grammar instead and allowlists what comes back. These tests pin what that makes
-possible and the regex does not, and the three bypasses an adversarial review
-found in the first draft of the gate itself:
+possible and the regex does not, and three bypasses a pattern-based scanner misses:
 
   * `debug.skipKernelTC`, which makes `addDecl` skip kernel typechecking. The
     propext-only axiom audit does NOT catch it -- the audit reports the axioms

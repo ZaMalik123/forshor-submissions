@@ -237,9 +237,8 @@ def test_catalog_keeps_every_table_at_the_champion_depth():
 
 
 def test_layer_bound_follows_the_selected_champion():
-    # The bound used to resolve champion -> policy -> metrics on its own. Tying
-    # it to selected_champions' output is what stops the two disagreeing about
-    # which policy is the champion at an arity.
+    # The bound follows selected_champions' output, so the two cannot disagree
+    # about which policy is the champion at an arity.
     targets = [{"mode": "PhaseProduct", "k": 4}]
     board = _leaderboard([3, 2, 4])
     champions = promote.selected_champions(board, targets)

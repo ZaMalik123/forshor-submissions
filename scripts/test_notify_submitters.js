@@ -567,7 +567,7 @@ test('quota: the comment says nothing was checked, it is not a verdict, and what
 const CHECK_RUN = `https://api.github.com/repos/${REPO}/check-runs/777`;
 const gateJob = (steps, extra = {}) => [{ name: 'Verify submission with Lean', status: 'completed', conclusion: 'failure', check_run_url: CHECK_RUN, steps, ...extra }];
 const GATE_FAILED = [{ name: QUOTA_STEP, status: 'completed', conclusion: 'failure' }, { name: 'Checkout submission', status: 'completed', conclusion: 'skipped' }];
-// GitHub wraps a thrown message: "Unhandled error: Error: <message>" (check run 144719995743, run 47237431200).
+// GitHub wraps a thrown message: "Unhandled error: Error: <message>".
 const wrapped = message => [{ annotation_level: 'failure', message: `Unhandled error: Error: ${message}` }];
 const instant = async () => {};
 

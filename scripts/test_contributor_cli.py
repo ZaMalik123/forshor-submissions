@@ -98,7 +98,7 @@ class WorkingFiles(unittest.TestCase):
     def policy(self):
         (self.root / cli.POLICY).write_text('import ForShor.X\nnamespace PolicySubmission\ndef policy := 1\nend PolicySubmission\n')
 
-    def test_summary_path_is_the_agreed_one(self):
+    def test_summary_path_is_the_documented_one(self):
         self.assertEqual(cli.SUMMARY, 'TableGeneration/Submission/summary.tex')
 
     def test_a_summary_with_a_policy_is_part_of_the_submission_and_of_its_fingerprint(self):
