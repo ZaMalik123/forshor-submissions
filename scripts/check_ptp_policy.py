@@ -39,13 +39,15 @@ Stages (each timed; the first failure stops the run and is recorded):
           no sorryAx, statements of `correct` and `correct_wrapped` equal the pins
 
 Runs in place (this project). Before every lean/lake process it waits while two
-or more `lean` processes are running. Exit 0 accepted, 1 rejected, 2 usage.
+or more `lean` processes are running. Exit 0 accepted, 1 rejected, 2 usage, 3 could not complete
+(a tool failed or the checker itself failed on the policy; the record's verdict is `incomplete`).
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import secrets
 import subprocess
 import sys
@@ -56,7 +58,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from memcap import LeanSlot, LeanSlotBusy, charge_wait, limit_rejection  # noqa: E402
+from memcap import (Deadline, LeanSlot, LeanSlotBusy, LeanStop, StageBudgetExhausted, apply_stop, charge_wait,  # noqa: E402
+                    exception_stop, lean_stop, limit_rejection, run_group, tool_failure)
 from policy_json_to_lean import PolicyError, negation_of  # noqa: E402
 from ptp_policy_json_to_lean import render  # noqa: E402
 import ptp_exact_width  # noqa: E402
@@ -166,30 +169,55 @@ class Reject(Exception):
 
 
 SLOT = LeanSlot(poll=5.0)
+#: The one deadline of this run (see `memcap.Deadline`): every Lean command is cut from it. Set from the environment by `main`.
+DEADLINE = Deadline()
 
 
 def wait_lean_slot(stage_timeout=None):
     """Machine rule: do not start a Lean process while two or more are already running. The wait is bounded (memcap.LeanSlot:
     `FORSHOR_LEAN_SLOT_WAIT` seconds in total over the run, 300 by default, none on a GitHub-hosted runner) and never longer than
-    the stage's own limit; it returns the seconds waited, and a slot that stays taken is a `timeout` stop (the intake reports
-    that stage as Incomplete, not as a refusal) whose reason says another Lean process held the slot."""
+    the stage's own limit or what is left of the deadline; it returns the seconds waited, and a slot that stays taken is a `timeout` stop
+    (the intake reports that stage as Incomplete, not as a refusal) whose reason says another Lean process held the slot."""
     try:
-        return SLOT.wait(stage_timeout)
+        return SLOT.wait(stage_timeout, DEADLINE)
     except LeanSlotBusy as busy:
         raise Reject("timeout", str(busy)) from None
 
 
-def run(cmd, timeout):
-    waited = wait_lean_slot(timeout)
+def stage_cap(stage, wanted):
+    """The seconds `stage` may run: `wanted` cut to what is left of the deadline. A stage that would start with too little left is a `timeout` stop."""
+    try:
+        return DEADLINE.cap(stage, wanted)
+    except StageBudgetExhausted as exhausted:
+        raise Reject("timeout", str(exhausted)) from None
+
+
+def run(cmd, timeout, stage="a Lean command"):
+    """Run one command in its own process group, for at most `timeout` seconds and never past the deadline. A command that would start with too
+    little time left, or that reaches its limit, is a `timeout` stop naming `stage`."""
+    cap = stage_cap(stage, timeout)
+    waited = wait_lean_slot(cap)
+    limit = max(cap - waited, 1)
     t0 = time.monotonic()
     # the wait counts against the stage: its limit (and a memcap-wrapped command's own limit) shrinks by what was waited
-    p = subprocess.run(charge_wait(cmd, waited), cwd=ROOT, capture_output=True, text=True, timeout=max(timeout - waited, 1))
-    return p, round(time.monotonic() - t0, 2)
+    p = run_group(charge_wait(cmd, waited), cwd=ROOT, timeout=limit)
+    seconds = round(time.monotonic() - t0, 2)
+    if getattr(p, "outcome", None) == "timeout":
+        bound = "all that was left of the job's time budget" if cap < timeout else "its own limit"
+        raise Reject("timeout", f"{stage} reached its time limit ({limit:.0f} s, {bound})")
+    return p, seconds
 
 
-def capped(cmd, cap, timeout, log):
+def stage_failed(p, doing, stage, reason, detail=""):
+    """The exception for a stage command that did not succeed: a limit or tool stop when its own exit status or Lean's limit messages say so,
+    otherwise the rejection `reason` at `stage` (Lean reported an error in the generated module)."""
+    return lean_stop(p, doing) or Reject(stage, reason, detail)
+
+
+def capped(cmd, cap, timeout, log, stage="a Lean command"):
+    inner = stage_cap(stage, timeout)
     p, seconds = run([sys.executable, str(ROOT / "scripts" / "memcap.py"), "--cap-gb", str(cap), "--timeout",
-                      str(timeout), "--log", str(log), "--", *cmd], timeout + 60)
+                      str(int(inner)), "--log", str(log), "--", *cmd], inner + 60, stage)
     if p.returncode:
         try:
             memory = json.loads(log.read_text())
@@ -198,7 +226,17 @@ def capped(cmd, cap, timeout, log):
         stopped = limit_rejection(memory)
         if stopped:
             raise Reject(*stopped, json.dumps(memory))
+        failed = tool_failure(memory)
+        if failed:
+            raise LeanStop("tool", stage, f"{stage} could not be supervised ({failed})")
     return p, seconds
+
+
+def temp_log():
+    """A fresh path for memcap's record."""
+    handle, name = tempfile.mkstemp(suffix=".mem.json")
+    os.close(handle)
+    return Path(name)
 
 
 def norm(s):
@@ -207,12 +245,24 @@ def norm(s):
 
 def replay(mod, a, rec):
     nonce = secrets.token_hex(8)
-    log = Path(tempfile.mkstemp(suffix=".mem.json")[1])
+    log = temp_log()
+    doing = f"the trusted replay of {mod.rsplit('.', 1)[-1]}"
     p, s = capped(["lake", "env", "lean", "--run", "scripts/trusted/ReplayPrefix.lean", "--", nonce, mod, mod],
-                  a.cap_gb, a.timeout, log)
-    mem = json.loads(log.read_text()) if log.stat().st_size else {}
+                  a.cap_gb, a.timeout, log, doing)
+    try:
+        mem = json.loads(log.read_text()) if log.stat().st_size else {}
+    except (OSError, ValueError):
+        mem = {}
+    if not isinstance(mem, dict):
+        mem = {}
+    if p.returncode:
+        stop = lean_stop(p, doing)
+        if stop:
+            raise stop
     lines = p.stdout.splitlines()
     if f"AF_TRUSTED_{nonce}" not in lines:
+        if p.returncode == 0:
+            raise LeanStop("deterministic", doing, f"{doing} ended normally but printed no verdict", (p.stdout + p.stderr)[-3000:])
         raise Reject("replay", f"{mod}: no trusted output ({mem.get('outcome')})", (p.stdout + p.stderr)[-3000:])
     rj = json.loads(lines[lines.index(f"AF_TRUSTED_{nonce}") + 1])
     axioms = sorted({ax for t in rj["theorems"] for ax in t["axioms"]})
@@ -240,7 +290,9 @@ def main(argv=None):
     ap.add_argument("--widths", default="scan", choices=["scan", "exact"],
                     help="exact: the PTP board's exact widths (ptpTightWidth); scan: the PTP scan (childWidth)")
     a = ap.parse_args(argv)
+    global DEADLINE
     SLOT.reset()
+    DEADLINE = Deadline.from_env()
     raw = Path(a.policy_json).read_bytes()
     rec = {"tool": "check_ptp_policy", "policy": str(a.policy_json), "started": datetime.now(timezone.utc).isoformat(),
            "policy_sha256": hashlib.sha256(raw).hexdigest(), "target_width": a.target_width, "widths": a.widths,
@@ -258,10 +310,10 @@ def main(argv=None):
             raise Reject("parse", str(e))
         (ROOT / INST / "PTPSubmitted.lean").write_text(data_src)
 
-        p, s = capped(["lake", "build", DATA_MOD], a.cap_gb, a.timeout, Path(tempfile.mkstemp()[1]))
+        p, s = capped(["lake", "build", DATA_MOD], a.cap_gb, a.timeout, temp_log(), "the build of the data module")
         rec["seconds"]["data"] = s
         if p.returncode:
-            raise Reject("data", "data module does not elaborate", (p.stdout + p.stderr)[-3000:])
+            raise stage_failed(p, "the build of the data module", "data", "data module does not elaborate", (p.stdout + p.stderr)[-3000:])
 
         if a.fast:
             rec["seconds"]["report"] = 0.0
@@ -278,10 +330,10 @@ def main(argv=None):
                              for b in doc["bands"]]}
         else:
             p, s = capped(["lake", "env", "lean", "--run", "scripts/PTPPolicyReport.lean", "--", str(a.target_width)],
-                          a.cap_gb, a.timeout, Path(tempfile.mkstemp()[1]))
+                          a.cap_gb, a.timeout, temp_log(), "the interpreted report")
             rec["seconds"]["report"] = s
             if p.returncode:
-                raise Reject("report", "report failed", (p.stdout + p.stderr)[-3000:])
+                raise stage_failed(p, "the interpreted report", "report", "report failed", (p.stdout + p.stderr)[-3000:])
             rep = json.loads(p.stdout.strip().splitlines()[-1])
         rec["report"] = rep
         rec["report_tiers"] = {
@@ -338,9 +390,9 @@ def main(argv=None):
             lean = [[r["width"], r["k"]] for r in rep["ladder_exact"]]
             rec["python_exact_ladder"] = py
             if py != lean:
-                raise Reject("crosscheck", "Python exact ladder differs from the Lean report", f"{py} vs {lean}")
+                raise LeanStop("deterministic", "crosscheck", "the Python exact ladder differs from the Lean report", f"{py} vs {lean}")
             if "chain_contracts_tight" not in rep:
-                raise Reject("report", "report lacks chain_contracts_tight")
+                raise LeanStop("deterministic", "report", "the report does not state chain_contracts_tight, which the checker needs")
             if not rep.get("fast") and rep["chain_contracts_tight"] is not True:
                 f = rep.get("threshold_failure")
                 raise Reject("threshold", threshold_reason(f, a.target_width) if f else
@@ -366,10 +418,10 @@ def main(argv=None):
             d = Path(a.save_lean); d.mkdir(parents=True, exist_ok=True)
             (d / "PTPSubmitted.lean").write_text(data_src); (d / "PTPSubmittedCert.lean").write_text(cert_src)
 
-        p, s = capped(["lake", "build", CERT_MOD], a.cap_gb, a.timeout, Path(tempfile.mkstemp()[1]))
+        p, s = capped(["lake", "build", CERT_MOD], a.cap_gb, a.timeout, temp_log(), "the build of the certificate")
         rec["seconds"]["cert"] = s
         if p.returncode:
-            raise Reject("cert", "certificate does not build", (p.stdout + p.stderr)[-3000:])
+            raise stage_failed(p, "the build of the certificate", "cert", "certificate does not build", (p.stdout + p.stderr)[-3000:])
 
         thms = []
         for mod in [DATA_MOD, CERT_MOD] + (library_modules() if a.full_replay else []):
@@ -381,7 +433,7 @@ def main(argv=None):
         for h in HEADLINE + (HEADLINE_EXACT if a.widths == "exact" else HEADLINE_SCAN):
             t = by.get(f"{NS}.{h}")
             if t is None:
-                raise Reject("audit", f"{h} missing from the replayed environment")
+                raise LeanStop("deterministic", "audit", f"{h} is missing from the replayed environment, which the generated certificate declares")
             if t["sorry"] or not set(t["axioms"]) <= ALLOWED:
                 raise Reject("audit", f"{h}: axioms {t['axioms']}")
             audit[h] = {"axioms": sorted(t["axioms"]), "type": t["type"]}
@@ -393,21 +445,27 @@ def main(argv=None):
             if h not in audit:
                 continue
             if norm(audit[h]["type"]) != norm(pin):
-                raise Reject("audit", f"statement pin mismatch for `{h}`", audit[h]["type"])
+                raise LeanStop("deterministic", "audit", f"the replayed statement of `{h}` is not the pinned one", audit[h]["type"])
         rec["audit"] = audit
         rec["verdict"] = "accepted"
     except Reject as e:
         rec["verdict"] = "rejected"
         rec["rejection"] = {"stage": e.stage, "reason": e.reason, "detail": e.detail}
+    except LeanStop as e:
+        apply_stop(rec, e)
+    except StageBudgetExhausted as e:
+        apply_stop(rec, LeanStop("timeout", e.stage, str(e)))
     except subprocess.TimeoutExpired as e:
         rec["verdict"] = "rejected"
         rec["rejection"] = {"stage": "timeout", "reason": str(e)}
+    except Exception as e:      # the checker's own failure on the policy it was given: never a rejection of the policy
+        apply_stop(rec, exception_stop(e))
     rec["finished"] = datetime.now(timezone.utc).isoformat()
     out = json.dumps(rec, indent=1, ensure_ascii=False)
     if a.out:
         Path(a.out).write_text(out)
     print(out)
-    return 0 if rec["verdict"] == "accepted" else 1
+    return {"accepted": 0, "rejected": 1}.get(rec["verdict"], 3)
 
 
 if __name__ == "__main__":

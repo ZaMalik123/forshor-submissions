@@ -153,6 +153,13 @@ class LeanSlotUnit(unittest.TestCase):
         spent = World(busy=3)
         self.assertEqual(spent.slot().wait(3600, memcap.Deadline(spent.clock() - 5, clock=spent.clock)), 0.0)   # a passed deadline allows no wait
 
+    def test_the_checkers_read_no_environment_of_their_own(self):
+        import inspect
+        for module in (cbp, ptp):
+            with self.subTest(module=module.__name__):
+                self.assertIs(module.SLOT.__class__, memcap.LeanSlot)
+                self.assertNotIn("os.environ", inspect.getsource(module), "the slot setting and the deadline come from memcap, parsed once")
+
     def test_a_machine_without_pgrep_is_not_blocked(self):
         slot = LeanSlot(env={}, clock=World().clock, sleep=World().sleep)
         original = subprocess.run
@@ -256,18 +263,15 @@ class CheckerRun(unittest.TestCase):
 
     def check(self, module, call):
         calls = []
-        original = subprocess.run
 
         def fake(cmd, **kw):
             calls.append((list(cmd), kw))
             return subprocess.CompletedProcess(cmd, 0, "", "")
         world = World(busy=2, frees_after=30)
-        module.SLOT = world.slot(poll=10)
-        subprocess.run = fake
-        try:
-            call()
-        finally:
-            subprocess.run = original
+        for name, value in (("SLOT", world.slot(poll=10)), ("run_group", fake), ("DEADLINE", memcap.Deadline())):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, value)
+        call()
         return calls
 
     def test_the_band_checker_charges_the_wait_to_the_stage(self):
@@ -293,13 +297,11 @@ class CheckerRun(unittest.TestCase):
 
     def test_a_hosted_runner_never_polls(self):
         world = World(busy=9)
-        cbp.SLOT = world.slot(env={"RUNNER_ENVIRONMENT": "github-hosted"})
-        original = subprocess.run
-        subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", "")
-        try:
-            cbp.run(["lake", "build", "M"], Path("."), 100)
-        finally:
-            subprocess.run = original
+        for name, value in (("SLOT", world.slot(env={"RUNNER_ENVIRONMENT": "github-hosted"})),
+                            ("run_group", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))):
+            self.addCleanup(setattr, cbp, name, getattr(cbp, name))
+            setattr(cbp, name, value)
+        cbp.run(["lake", "build", "M"], Path("."), 100)
         self.assertEqual(world.polls, 0)
 
 
@@ -317,23 +319,16 @@ class CheckerMain(unittest.TestCase):
 
     def run_main(self, module, args, tmp):
         started = []
-        original = subprocess.run
 
         def fake(cmd, **kw):
-            if cmd[0] == "pgrep":
-                return subprocess.CompletedProcess(cmd, 0, "1001\n1002\n", "")
-            if cmd[0] in ("lake", "lean") or any(part in ("lake", "lean") for part in cmd):
-                started.append(list(cmd))
-                raise AssertionError(f"Lean was started although the slot never freed: {cmd}")
-            return original(cmd, **kw)
+            started.append(list(cmd))
+            raise AssertionError(f"Lean was started although the slot never freed: {cmd}")
         world = World(busy=2)
-        module.SLOT = world.slot(env={memcap.SLOT_WAIT_ENV: "45"}, poll=15)
-        subprocess.run = fake
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):                # the checker prints its record
-                code = module.main(args)
-        finally:
-            subprocess.run = original
+        for name, value in (("SLOT", world.slot(env={memcap.SLOT_WAIT_ENV: "45"}, poll=15)), ("run_group", fake)):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, value)
+        with contextlib.redirect_stdout(io.StringIO()):                    # the checker prints its record
+            code = module.main(args)
         record = json.loads((tmp / "record.json").read_text())
         return code, record, started, world
 

@@ -67,6 +67,80 @@ def sigkill_code(returncode, *texts):
     return None
 
 
+# --- what a stopped Lean command means -------------------------------------------------------------------------------
+#: Lean's own wordings for reaching one of its limits. Read only from the error messages Lean reported for a source file
+#: (`lean_error_lines`), and only to reach a limit stop: an error message that is none of these is not a limit.
+_LEAN_MEMORY = re.compile(r"maximum recursion depth has been reached|deep recursion detected|stack overflow|out of memory|"
+                          r"excessive memory consumption detected", re.I)
+_LEAN_TIME = re.compile(r"maximum number of heartbeats|\(deterministic\) timeout|\(kernel\) deterministic timeout", re.I)
+DETAIL_TAIL = 3000
+
+
+class LeanStop(Exception):
+    """A Lean command ended in a way that is not a verdict on the policy. `kind`: `memory` or `timeout` (a limit), `tool` (the command or
+    the runner failed; running again may help) or `deterministic` (the checker cannot finish and running the same policy again gives the same
+    stop). `stage` names what stopped, `reason` says how, `detail` is the tail of the command's output."""
+
+    def __init__(self, kind, stage, reason, detail=""):
+        super().__init__(f"{kind} at {stage}: {reason}")
+        self.kind, self.stage, self.reason, self.detail = kind, stage, reason, detail
+
+
+def lean_limit(*texts):
+    """`memory` or `timeout` when a Lean error message in `texts` says Lean reached one of its limits, else None."""
+    errors = lean_error_lines(*texts)
+    if any(_LEAN_MEMORY.search(line) for line in errors):
+        return "memory"
+    if any(_LEAN_TIME.search(line) for line in errors):
+        return "timeout"
+    return None
+
+
+def lean_stop(process, doing):
+    """The `LeanStop` for a finished command that did not succeed, or None when it failed with an error message Lean reported for a source
+    file (a verdict on that file, for the caller to word). It decides from the command's own exit status first: ended by SIGKILL that nobody
+    asked for is a memory stop; then from Lean's own limit messages; a failure that left no Lean error message at all (a crash, a missing
+    toolchain, a full disk) is a tool failure, never a rejection."""
+    if process.returncode == 0:
+        return None
+    out, err = process.stdout or "", process.stderr or ""
+    tail = (err + out)[-DETAIL_TAIL:]
+    killed = sigkill_code(process.returncode, out, err)
+    if killed is not None:
+        return LeanStop("memory", doing, f"memory limit (the command was killed with SIGKILL, code {killed}: the runner's out-of-memory killer) reached {doing}", tail)
+    limit = lean_limit(out, err)
+    if limit == "memory":
+        return LeanStop("memory", doing, f"memory limit (Lean reached its recursion or memory limit) reached {doing}", tail)
+    if limit == "timeout":
+        return LeanStop("timeout", doing, f"time limit (Lean reached its heartbeat or kernel time limit) reached {doing}", tail)
+    if not lean_error_lines(out, err):
+        return LeanStop("tool", doing, f"{doing} ended with exit status {process.returncode} and no Lean error message", tail)
+    return None
+
+
+def exception_stop(error, doing="the checker"):
+    """The `LeanStop` for a Python exception raised by the checker itself. The checker only reads the policy it was given, so the same policy raises the
+    same exception again: `deterministic`, never a rejection. An operating-system error (a missing program, a full disk) is a `tool` failure, and
+    running out of memory is a memory stop."""
+    text = f"{type(error).__name__}: {error}"[:600]
+    if isinstance(error, MemoryError):
+        return LeanStop("memory", doing, f"memory limit (the checker itself ran out of memory) reached {doing}")
+    if isinstance(error, (OSError, subprocess.SubprocessError)):
+        return LeanStop("tool", doing, f"{doing} failed: {text}")
+    return LeanStop("deterministic", doing, f"{doing} raised {text}")
+
+
+def apply_stop(record, stop):
+    """Write a `LeanStop` into a checker's record. A limit keeps the shape of every earlier record (`verdict: rejected`, the stage `memory` or
+    `timeout`) because the intake reads those two stages as resource stops; a tool or deterministic stop is `verdict: incomplete`."""
+    if stop.kind in ("memory", "timeout"):
+        record["verdict"] = "rejected"
+        record["rejection"] = {"stage": stop.kind, "reason": stop.reason, "detail": stop.detail}
+    else:
+        record["verdict"] = "incomplete"
+        record["incomplete"] = {"kind": stop.kind, "stage": stop.stage, "reason": stop.reason, "detail": stop.detail}
+
+
 # --- the machine rule "no third Lean process", shared by the two policy checkers ----------------------------------
 LEAN_SLOT_LIMIT = 2                      # do not start Lean while this many `lean` processes already run on the machine
 SLOT_WAIT_ENV = "FORSHOR_LEAN_SLOT_WAIT"   # seconds one checker run may wait for a slot in all; "0" skips the rule
