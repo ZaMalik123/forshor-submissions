@@ -73,12 +73,22 @@ def sigkill_code(returncode, *texts):
 
 
 # --- what a stopped Lean command means -------------------------------------------------------------------------------
-#: Lean's own wordings for reaching one of its limits. Read only from the error messages Lean reported for a source file
-#: (`lean_error_messages`), only where the message BEGINS with the wording (Lean's own limit errors do; a message that merely quotes
-#: some text does not), and only to reach a limit stop: an error message that is none of these is not a limit.
-_LEAN_MEMORY = re.compile(r"(?:\(kernel\) )?(?:maximum recursion depth has been reached|deep recursion detected|out of memory|"
-                          r"excessive memory consumption detected)", re.I)
-_LEAN_TIME = re.compile(r"(?:\(kernel\) )?(?:\(deterministic\) timeout|deterministic timeout|maximum number of heartbeats)", re.I)
+#: Lean's own wordings for stopping on a limit or being interrupted, as (pattern, class, label). Read only from the error messages Lean
+#: reported for a source file (`lean_error_messages`), only where the message BEGINS with the wording (Lean's own limit errors do; a message
+#: that merely quotes some text does not). The classes are the tree route's (`tree_route/classify.py`): Lean's memory message is a `memory`
+#: limit; recursion depth and heartbeats are `deterministic` (the same input stops the same way, so retrying cannot help); an interruption is
+#: a `tool` stop. An error message that is none of these is not a stop.
+_LEAN_WORDINGS = (
+    (re.compile(r"(?:\(kernel\) )?excessive memory consumption detected", re.I), "memory", "memory"),
+    (re.compile(r"(?:\(kernel\) )?(?:maximum recursion depth has been reached|deep recursion detected)", re.I), "deterministic", "recursion depth"),
+    (re.compile(r"(?:\(kernel\) )?(?:maximum number of heartbeats|\(deterministic\) timeout|deterministic timeout)", re.I), "deterministic", "heartbeat"),
+    (re.compile(r"\(kernel\) interrupted", re.I), "tool", "interruption"),
+)
+#: Faults of the machine or the toolchain: an error message that says so, or a line of stderr, is a `tool` stop wherever it appears.
+_ENVIRONMENT = re.compile(r"no space left on device|permission denied|failed to fetch|object file .* does not exist|unknown module prefix"
+                          r"|unknown package|failed to read file|no such file or directory|INTERNAL PANIC|segmentation fault|bus error"
+                          r"|cannot allocate memory|too many open files", re.I)
+_STACK_OVERFLOW = re.compile(r"stack overflow", re.I)
 DETAIL_TAIL = 3000
 
 
@@ -93,20 +103,25 @@ class LeanStop(Exception):
 
 
 def lean_limit(*texts):
-    """`memory` or `timeout` when a Lean error message in `texts` says Lean reached one of its limits, else None."""
+    """`(class, label)` when a Lean error message in `texts` says Lean reached one of its limits (class `memory`, `deterministic`) or was
+    interrupted (`tool`), else None. The classes are `_LEAN_WORDINGS`'s, in its order."""
     messages = lean_error_messages(*texts)
-    if any(_LEAN_MEMORY.match(message) for message in messages):
-        return "memory"
-    if any(_LEAN_TIME.match(message) for message in messages):
-        return "timeout"
+    for pattern, kind, label in _LEAN_WORDINGS:
+        if any(pattern.match(message) for message in messages):
+            return kind, label
     return None
+
+
+def _died_by_signal(code):
+    return code is not None and (code < 0 or code >= 128)
 
 
 def lean_stop(process, doing):
     """The `LeanStop` for a finished command that did not succeed, or None when it failed with an error message Lean reported for a source
-    file (a verdict on that file, for the caller to word). It decides from the command's own exit status first: ended by SIGKILL that nobody
-    asked for is a memory stop; then from Lean's own limit messages; a failure that left no Lean error message at all (a crash, a missing
-    toolchain, a full disk) is a tool failure, never a rejection."""
+    file (a verdict on that file, for the caller to word). The order is the tree route's: the command's own exit status first (SIGKILL that
+    nobody asked for is a memory stop); then Lean's own limit wordings in its error messages; then a fault of the machine or the toolchain
+    (a tool stop); then, for a command that died of a signal, a stack overflow on stderr (deterministic) or the death itself (a tool stop).
+    A failure that left no Lean error message at all (a crash, a missing toolchain, a full disk) is a tool failure, never a rejection."""
     if process.returncode == 0:
         return None
     out, err = process.stdout or "", process.stderr or ""
@@ -115,10 +130,17 @@ def lean_stop(process, doing):
     if killed is not None:
         return LeanStop("memory", doing, f"memory limit (the command was killed with SIGKILL, code {killed}: the runner's out-of-memory killer) reached {doing}", tail)
     limit = lean_limit(out, err)
-    if limit == "memory":
-        return LeanStop("memory", doing, f"memory limit (Lean reached its recursion or memory limit) reached {doing}", tail)
-    if limit == "timeout":
-        return LeanStop("timeout", doing, f"time limit (Lean reached its heartbeat or kernel time limit) reached {doing}", tail)
+    if limit is not None:
+        kind, label = limit
+        if kind == "memory":
+            return LeanStop("memory", doing, f"memory limit (Lean reached its memory limit) reached {doing}", tail)
+        if kind == "deterministic":
+            return LeanStop("deterministic", doing, f"Lean's {label} limit was reached {doing}", tail)
+        return LeanStop("tool", doing, f"Lean was interrupted ({label}) {doing}", tail)
+    if any(_ENVIRONMENT.search(message) for message in lean_error_messages(out, err)) or any(_ENVIRONMENT.search(line) for line in err.splitlines()):
+        return LeanStop("tool", doing, f"the toolchain or the machine failed {doing}", tail)
+    if _died_by_signal(process.returncode) and any(_STACK_OVERFLOW.search(line) for line in err.splitlines()):
+        return LeanStop("deterministic", doing, f"Lean's stack limit was reached {doing}", tail)
     if not lean_error_lines(out, err):
         return LeanStop("tool", doing, f"{doing} ended with exit status {process.returncode} and no Lean error message", tail)
     return None
