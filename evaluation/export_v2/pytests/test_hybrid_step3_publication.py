@@ -59,13 +59,18 @@ def test_the_archive_records_the_flag_carry_selection(tmp_path):
     assert "step3" not in plain["comparator"]
 
 
-def test_the_flag_carry_hybrid_of_a_published_hybrid_is_a_full_board_variant(tmp_path):
-    # Fails if the flag-carry and the borrowed-helper hybrid of one policy are read as the same result kind.
+def test_the_flag_carry_hybrid_of_a_published_hybrid_is_a_full_board_variant_only_in_the_other_readout(tmp_path):
+    # Fails if the flag-carry and the borrowed-helper hybrid of one policy are read as the same result kind. The
+    # publisher keeps one design per readout on the full board, so the flag-carry hybrid next to a published hybrid of
+    # the same readout is refused by the full-board readout rule; in the other readout it is the full-only variant.
     G._write(tmp_path, "1" * 40, readout="semiclassical", comparator=G.SEL)
-    entry, variant = G._write(tmp_path, "2" * 40, readout="semiclassical", comparator=FLAG_SEL)
-    assert entry["boards"] == ["full"] and variant["boards"] == ["full"]
+    with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
+        G._write(tmp_path, "2" * 40, readout="semiclassical", comparator=FLAG_SEL)
+    coherent_flag = {**FLAG_SEL, "readout": "coherent"}
+    entry, variant = G._write(tmp_path, "2" * 40, readout="coherent", comparator=coherent_flag)
+    assert entry["boards"] == ["full"] and variant["boards"] == ["full"] and entry["comparator"]["step3"] == FLAG_SEL["step3"]
     with pytest.raises(ap.DuplicatePolicy):
-        G._write(tmp_path, "3" * 40, readout="semiclassical", comparator=FLAG_SEL)
+        G._write(tmp_path, "3" * 40, readout="coherent", comparator=coherent_flag)
 
 
 @pytest.mark.parametrize("step3", ["borrowed_helper", "flagCarry", None, True])

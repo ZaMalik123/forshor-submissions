@@ -66,8 +66,8 @@ design options, and which of them can be submitted".
 ForShor ignores (it changes no circuit, no printed document and no proof). The submission checks and
 the hosted pricing read it from your file, in this one form only (`SUBMISSION_FORMAT.md` section 2,
 "The bit-sliced adder"). It is not priced beside the HRS-PP-hybrid comparator, an approximate-QFT
-driver, a synthesis primitive, a synthesis method or a catalytic phase-product step, which
-the submission checks refuse by name; it is a PhaseProduct option, so a PhaseTripleProduct file
+driver, a synthesis primitive, a synthesis method, a catalytic phase-product step or a PhaseProduct leaf
+(`submittedPhaseLeaf`: delete the `slicedAdd` line to declare one), which the submission checks refuse by name; it is a PhaseProduct option, so a PhaseTripleProduct file
 (`namespace PTPPolicySubmission`) and a tree file (`namespace TreePolicySubmission`) do not take it.
 
 ## What `sorted` is, and why it is the only new obligation

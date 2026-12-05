@@ -1,0 +1,181 @@
+{
+ "forshor": "the ForShor build that adds the PhaseProduct leaf declaration (submittedPhaseLeaf)",
+ "how": "lake exe forshor_policy_submission --balanced --readout submitted (policy), lake exe forshor_tree_policy_submission 2048 (tree), after lake build accepted the template",
+ "prints": {
+  "policy/C-H-cma25+syn": {
+   "json": "aa84b9bed0e117c299f4b154e39a82f5439d687fea0aa4bcfda7e4fc4dabb6f0",
+   "template": "67e5188fd3ed770f6ad50ee6a329e7e8ac7a9f19afd422a31e89d30c5e4a4160"
+  },
+  "policy/C-H-legacyB2+syn": {
+   "json": "fd68b594694ddda87815ded61880e9b47e21cdbd0e5f504189b0c13cd89bb593",
+   "template": "cdaae2f319fd103010aef5f91905269808d79dc5423d87c2ae58cec78974154d"
+  },
+  "policy/C-H-uniform": {
+   "json": "1ba4c2e0e40987eddd557a15062a2aaedd3d5bfc7892bd4af3539ae6966d88df",
+   "template": "9241f696ec4850446e96282f34c9da453158babc553d7e73ab9135fe0b0ec003"
+  },
+  "policy/C-H-uniform+syn": {
+   "json": "fd68b594694ddda87815ded61880e9b47e21cdbd0e5f504189b0c13cd89bb593",
+   "template": "e8b66ee424da67965d6cd35df495e06c9a4e88341ed40da35ec2e42cc07ab666"
+  },
+  "policy/C-X-legacyB2": {
+   "json": "39abd85bad6437d5fd7107b0a47456b17b1b5983a26bdb5866dd1e5c4c4f85f2",
+   "template": "e54b2407124671bc0137986839a995b1264e3de01772ad8e1cc2bc3fdd0caa4f"
+  },
+  "policy/C-X-none": {
+   "json": "2fef542142d513d4f4b70382479f29a2a4017b0595ee7940214bad65c4b234f6",
+   "template": "e78d9ee1f6111b39371447767d2d8761870908a2966b3002f5258ce1bc8f15a9"
+  },
+  "policy/C-X-uniform": {
+   "json": "39abd85bad6437d5fd7107b0a47456b17b1b5983a26bdb5866dd1e5c4c4f85f2",
+   "template": "7784d970ae81e6a2979ce20b4cb0cec1e4a8f5455c50c239d45943f1d002fae6"
+  },
+  "policy/S-H-cma25": {
+   "json": "d723ae9673aa69b2502b29ea5a332262693e30a4fae4b894ebaf7566d257bb6f",
+   "template": "4689a0dcbd09cfc8606a38da2b64d0860ec9d0e5d00ffa573215e34e5b258b84"
+  },
+  "policy/S-H-cma25+syn": {
+   "json": "0cfddb422fac9549f964ba529d344cd5eecaf60e791a65aa5448081a8be6696a",
+   "template": "48ef84aac27b7b8c470ffe320246d927cdc2d3b2111494d0266474674db0bdeb"
+  },
+  "policy/S-H-cma25-k24-fallback": {
+   "json": "2a031f1f284803cce5db8dbeebd2ab4d3d39c56ab7247f7ec2a726d431ca8933",
+   "template": "d6dcf4a73c9a9e7f9edb705e0db5ee2360c00713e1e2113daff3dcd52b6933f7"
+  },
+  "policy/S-H-legacyB2+syn": {
+   "json": "c58d917513ecc52956018f22ae1243d9840ba719fe822730098378f3d6eeead3",
+   "template": "2822168dea9ed3961739ca3cda952131d446998966c4f7d0f143e0d3793382a7"
+  },
+  "policy/S-H-rot-fallback": {
+   "json": "ed37853074818d74db510afad68093c23f4f85bb125b7b47bbed1c7dbce11389",
+   "template": "6e1311a2c89e8079371a3da50f570d51938e3e3b7ef849d5c8082e2c5ac6fde6"
+  },
+  "policy/S-H-uniform": {
+   "json": "8ab93a3ebc6f753cf02736bb0ef8dc43df2db5f24d5a1eeff3698a04b1f1817d",
+   "template": "bf47cdac519ed2491a66bfbba48e78c2abba97f18ba076842bbbdc0f959eb911"
+  },
+  "policy/S-H-uniform+syn": {
+   "json": "c58d917513ecc52956018f22ae1243d9840ba719fe822730098378f3d6eeead3",
+   "template": "c9f683bd85a2c3e93b7bd6789b1f34b3ab12cf57530c839680de9c88f3dfaae6"
+  },
+  "policy/S-X-cma25": {
+   "json": "30291044da8f102ec754785db6c9dc2ee17a41431e97fb176f9cebb32e39807f",
+   "template": "9ffb48a586f4f6a0b0dc0a04bdb856cc5f37ac0c10bd34f7c1d4623e019b085d"
+  },
+  "policy/S-X-cma25+s2rs": {
+   "json": "e1259ae92ee49c27a9b67fc4fb8901bf6c9c9b94d28835a50fd62b498552a3ae",
+   "template": "c3e2ee70520874a14285ab1aa66775b50b7a6cc3aa9d9b7da41d5afd995f2fa8"
+  },
+  "policy/S-X-cma25+syn": {
+   "json": "691a927e21788ea145048ef928babcecfa95acd3dea0eb40a7a0bc1ae0524696",
+   "template": "6e0696394e071134cadd167a7cada58e6989da50cae3b229bc357cce237d0964"
+  },
+  "policy/S-X-cma25-k24": {
+   "json": "de3b3eeeb449d0f100843b5bae2ed04189c1b71cb47427cc89307a2cf72ba2dd",
+   "template": "157e9bda6faa04f4b6f362ee855fbd470dfff7657418874c66d2ccce01277dca"
+  },
+  "policy/S-X-cma25-k24-fallback": {
+   "json": "a8ad5a55598ad436a1e12634ab9d3e60a8cb0dcc81ec2ff805e45764efdef61d",
+   "template": "26d065efeff16ef977249550a978755171c31d42dcf970e774ef59017ba9c9ae"
+  },
+  "policy/S-X-legacyB2": {
+   "json": "905b221e9fead95f6958d6eaf505b95e1aca6fad1ff0eab85ba5bf6e0006b919",
+   "template": "d1c201095be5794467e908959cd236efef70f352d166fd89de2fc013d6499b1f"
+  },
+  "policy/S-X-legacyB2+syn": {
+   "json": "af5a44c7bfc3d2a10464c28c772d313408eb65974ef92c7cbfc7d8aaa79781ad",
+   "template": "d280645ab012049e06834da3281d6857f18bdf7aed4da43239270f2e9d483f1a"
+  },
+  "policy/S-X-none": {
+   "json": "b3d1673431d32b37e256db17e321c87d8b7466d7f2cb9be7d2924948a25ed3f6",
+   "template": "0005e0bded35d89b4d2504aa32735be08df66ff2cc70ef48ac92092eb075b385"
+  },
+  "policy/S-X-rot-direct": {
+   "json": "7889179de01c790333532b6c8c23a83e75740b938d56e94950ae92a5355f3d5a",
+   "template": "562cd00bc2ebb82ecc1da9553147a85bac869e6944c4daead7ddbb609eb9c832"
+  },
+  "policy/S-X-rot-fallback": {
+   "json": "6e8a39ccf3cec45c51131d10ce6a0121abdcea8ceee920a2843301c07f8da0d4",
+   "template": "b1832297e49045d23abc3177b8a4a2c0910dca13e7c566c528ffcdebbd9e6e0d"
+  },
+  "policy/S-X-rot-fallback+s2rs": {
+   "json": "2717b6c708d14ffa592772993f50552fab6cebea55b2df38c662e4184c417720",
+   "template": "33de91e09cb0b54baa3b534c8c2ec8fccb34825c5d0de29830b097c087abcf77"
+  },
+  "policy/S-X-rot-mixed": {
+   "json": "983e1e6ef5eac4b066e287270370243891d40f72a2e0c2b34604966beeeb4167",
+   "template": "ee3cc6dbc4730eb0ea8b139033c3d5dc20d49e3e3443e7432c7f21e97ff051e9"
+  },
+  "policy/S-X-uniform": {
+   "json": "905b221e9fead95f6958d6eaf505b95e1aca6fad1ff0eab85ba5bf6e0006b919",
+   "template": "b49d21eec5d89e7720fb380ec4edc34c2d2ee3c943c3437c318c08bb73171065"
+  },
+  "policy/S-X-uniform+syn": {
+   "json": "af5a44c7bfc3d2a10464c28c772d313408eb65974ef92c7cbfc7d8aaa79781ad",
+   "template": "5962ea168335f9747c297b0119d0f9cb9e0c699dc5ade68e874c02cc2e0f16a1"
+  },
+  "tree/C-X-legacyB2": {
+   "json": "71d658b9311c6164bc8b0f196956231a1a09e0687abdbb31b2a65d97dda1cdb6",
+   "template": "7bc89aa4bf9577cb935516fb5c403f8d26dff46b6900033807663118ad74bc8c"
+  },
+  "tree/C-X-uniform": {
+   "json": "71d658b9311c6164bc8b0f196956231a1a09e0687abdbb31b2a65d97dda1cdb6",
+   "template": "53c07262b4bcfc15f8fff86682904c7a1af84950984038fff63f92f692ebcc5a"
+  },
+  "tree/S-H-cma25": {
+   "json": "acb14c731a6a2b3824f217f7d2d217f3881178bdebeda4e6ad8375ea100e1f6b",
+   "template": "f7072c62f8fd7bf9de1d8891f30d203ded8255cc3d17bb7c3a31d393b456776c"
+  },
+  "tree/S-H-uniform": {
+   "json": "aee800f3a406e97c3d9ffd212687cd3421e0319e75f581b19c44953b2c61848f",
+   "template": "a24d104234b28671c17f12f1110a8851813107003b6655fb28f2d56f0ef370f0"
+  },
+  "tree/S-X-cma25-k24-fallback": {
+   "json": "ad9aac16eb2fad337aa15b02846a47bc3642f6d0b7fd22d5582449d779c62221",
+   "template": "80a995fcce4962d9cb9d4fd675f8d685bb8083685aecb6655b91e9c3edbe9fb5"
+  },
+  "tree/S-X-legacyB2": {
+   "json": "ef1d7c10418460d3890b2c47249d1633d5c3c9c1a10f1ce06aae7ac77d4f4c07",
+   "template": "a585cb35a192043b16715970d14da3bda77b7e9462a69cc439bc8ef2031a0095"
+  },
+  "tree/S-X-none": {
+   "json": "15b8b0484cc1a6de85214ab1ae6a7a65e6dadd2fbb2b6e5b99d12134fc674e9f",
+   "template": "e925de7994e04d3405d1a6e9851cd8a71460157706c4dd11cb23d118aab89e2e"
+  },
+  "tree/S-X-rot-fallback": {
+   "json": "2f33bef5c3a6c31dd54769b36f4dc5421c1c55f758a02392ed561e88da608aee",
+   "template": "1c4f25b90c1bcc8ff69bb193a4f7befd797d851d649351c337666ae667678164"
+  },
+  "tree/S-X-uniform": {
+   "json": "ef1d7c10418460d3890b2c47249d1633d5c3c9c1a10f1ce06aae7ac77d4f4c07",
+   "template": "938b38644099beaa3e19a2f89cb2c884a985dcc2acde391ee9cdb7a99a93ac69"
+  }
+ },
+ "refusals": {
+  "policy/C-X-cma25+s2fb": {
+   "class": "R:semiclassical",
+   "leanRule": "Shor.OptIn.leafDeclaredSemiclassical",
+   "template": "c7332b2aeb56141aae560188c57a09879497565e0b0b138aa1c41fc97951a599"
+  },
+  "policy/S-H-rot-fallback+s4rs": {
+   "class": "R:leaf-design",
+   "leanRule": "Shor.OptIn.leafHybridStep4Field",
+   "template": "4c0cfe0f5b287f8c077245a610fb0ef3d19bf535add264a770c280260090fc2c"
+  },
+  "policy/S-X-adaptiveB3+syn": {
+   "leanRule": "Shor.OptIn.exclusive",
+   "template": "2a3b4811abac030dfe5160385d1d1771f8f27a67235fe27fbed0d44f3d51f335"
+  },
+  "policy/S-X-legacyB2+s2rs": {
+   "class": "R:primitive-default-step",
+   "leanRule": "Shor.OptIn.primitiveDefaultStep",
+   "template": "4e6aeac52593f60b482f9e8cbd5f635e2a5483838f40b1a847eaeeac69865c49"
+  },
+  "policy/S-X-uniform+s2rs": {
+   "class": "R:primitive-default-step",
+   "leanRule": "Shor.OptIn.primitiveDefaultStep",
+   "template": "aec1d939a6a58c4e4e65a87ab34ff64f350a08ab9fd419d80d7b45bec0b72359"
+  }
+ },
+ "refused": "a template the build refused prints nothing: it is kept with the rule Lean names"
+}

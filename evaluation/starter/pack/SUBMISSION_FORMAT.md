@@ -124,7 +124,8 @@ an option**, because the three are not degrees of the same thing:
    The first is the existing scratch comparator of Steps 3 and 4; the second cuts nothing (exact CT); the third is
    route A. Each is identical to omission. The other comparator, `.hrsPPHybrid` ("HRS-PP-hybrid", the streamed
    PhaseProduct/CT comparator without a scratch register), an approximate CT that cuts something (one optional cutoff
-   per transform: `t1`, `t5` on `work`, `t2` on `data`, each `.truncated t` or ApproxQFT's `.leadingBit t`, and `wide`,
+   per transform: `t1`, `t5` on `work`, `t2` on `data`, each `.truncated t`, ApproxQFT's `.leadingBit t` or its
+   order-truncated `.classic m` (the cut the approximate-QFT driver's `classic m` role builds), and `wide`,
    `carry`, `accum`, `low` on the comparator's a = 1 members), a catalytic a = −M route other than A (`.leafY`,
    `.extendedHalf`, `.partialProductKicks`) and a `comparator` family in `submittedFullRunDesign` are **verified and
    priced by hosted intake** and published on the full board at `1e-2` only (a hybrid has no full-board row at the other
@@ -468,6 +469,65 @@ in a file whose multiplier is not the reference one; a step without the semiclas
 `.hrsPPHybrid` (the HRS streamed comparator builds its own phase products), beside a rotation-fallback backend, or beside a
 non-default `submittedPrimitive`; an allowance too small for any width, or whose cheapest width is on the edge of the range.
 
+#### Choose a PhaseProduct leaf
+
+One optional declaration says how **every** PhaseProduct leaf phase of the submission is realised: the leaves of the
+PhaseProduct board's product and, on the full order-finding board, every phase-product leaf site of the run (Steps 1, 2, 4
+and 5, the native QFT twiddle products, and the HRS streamed comparator's product rows). It is declared once, at the top of
+the namespace, like the other selectors, and needs the readout route's build (`--balanced --readout submitted`); the
+hosted verifier chooses that build for you when the file declares a leaf.
+
+```lean
+import ForShor.ShorVerification.Framework.PhaseLeaf
+
+def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .fallback
+```
+
+| Form | Declaration | What it is |
+|---|---|---|
+| rotations | `.rotations .fallback`, `.rotations .mixedFallback`, `.rotations .direct` | every leaf rotation synthesised by that method (`.rotations .rossSelinger` is the default and means the same as leaving the declaration out) |
+| uniform | `.uniform` | catalyticB2's rule: one prepared phase-gradient catalyst, every site charged the worst-case carry; the same submission as `def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2`, and published the same way |
+| cma | `.cma ⟨units, scale, by decide, by decide, by decide⟩`, optionally `(some k)` and then a method | the leaf's phases added into a phase-gradient register (the catalytic step's construction above), with the error ceiling `units·10^-scale`; with `(some k)`, leaves wider than `k` bits keep rotations, by the method that follows (Ross-Selinger when none is named) |
+
+* **Steps and families override.** A phase-product step set in `submittedFullRunDesign` (a method, a catalytic step, or an
+  explicit `.rossSelinger`) keeps its meaning and overrides the leaf on that step; a QFT family's rotation backend
+  overrides it on that family's twiddle products. Beside a leaf, the global `synthesis` method covers only the rotations
+  that are not leaf phases.
+* **How each board prices it.** The PhaseProduct board prices its one product at its own share of the pool,
+  `ROTATION_FRACTION·δ`: a rotations leaf at the engine's per-rotation tolerance by the method's law (the engine's KLMPP
+  laws for the two fallback methods, the pinned table's upper-95% mean for `direct`); a cma leaf by the worst-case-angle
+  rule (the board has no exact angle, so `W` and every shape's `G` are chosen for the worst angle, with `W` in 4 to 64);
+  the uniform leaf as catalyticB2. The full board prices the same declaration at its own sites and its own share of the run's
+  pool, so the two boards' parameters differ and each panel states its own; a cma leaf's ceiling there is one claim for
+  all of its sites together. The cma form prices the HRS-PP-hybrid's rows, whose exact angles are not derived, and the
+  PhaseProduct board with a worst-case-angle bound, and `(some k)` restricts catalysis to the leaves of at most `k` bits.
+* **The kind of T.** A rotations leaf's T is an expected count on both boards (for `direct`, a measured mean per angle). A
+  cma leaf's T is an expected count exactly when it declares `(some k)` and a method for the wider leaves, and fixed
+  otherwise; on the full board it is also an expected count when the run prices a synthesis method beside the leaf. The
+  uniform leaf's T is fixed. A row priced with an expected T is labelled as one.
+* **One precision.** A rotations or cma leaf is priced and published at δ = 1e-2 only, on both boards; its rows are absent
+  at the other precisions. A cma ceiling must be smaller than that pool (half of δ: `5e-3`), or the submission is refused
+  by name (`R:cma-budget`). The verifier prices the leaf on both boards before it accepts the submission, so a leaf
+  either board cannot price is refused there, by the same name, and never at publication.
+* **The published panel** carries a `leaf` block on every PhaseProduct panel and every full-run panel: the declaration,
+  the realised parameters (the tolerance for rotations; `W` and, per leaf shape, `G` and the row count for cma), the error
+  ledger in exact fractions and the ranked T. A leaf version of tables you have already published is a separate row beside
+  the plain one.
+
+**What is refused, by name:** a leaf together with `submittedPrimitive := .catalyticB2` (`R:leaf-twice`; `.uniform` is that
+primitive); a leaf in a PhaseTripleProduct file (`R:leaf-ptp`); a method for the wider leaves without `(some k)`
+(`R:leaf-rest`); `(some 0)` (`R:leaf-max-leaf-bits`); a rotations or cma leaf beside a multiplier topology, a qualified
+profile or a `selectiveKick` step, or beside the HRS-PP-hybrid with any `step4` field (`R:leaf-design`); a rotations or
+cma leaf on the coherent readout beside a full-run design other than the ones offered there (`R:semiclassical`); the
+uniform leaf, or `submittedPrimitive := .catalyticB2`, beside an explicit `stepN := some .rossSelinger`
+(`R:primitive-default-step`: a method step override is accepted beside it); a uniform or cma leaf beside an approximate-QFT driver, or any leaf
+beside a driver on the reference multiplication (`R:leaf-aqft`); any other spelling of the declaration, a second
+declaration, or the leaf named anywhere else.
+
+This pack's local pricing does not price a leaf: `starter.py forshor-doc --source` refuses a Policy.lean that declares one,
+by name, rather than print the price of the file without it. Check the file with `./forshor check` and read its price on the
+boards.
+
 #### The bit-sliced adder
 
 A PhaseProduct policy may declare, as the last declaration of `namespace PolicySubmission`, one line:
@@ -500,6 +560,7 @@ price. It is a PhaseProduct, band-policy option, and is refused by name beside e
 | the full-board primitive (`submittedPrimitive := .catalyticB2`) | `R:sliced-full-primitive` |
 | a synthesis method (`fallback`, `mixedFallback`, `direct`) anywhere | `R:sliced-synthesis` |
 | a catalytic phase-product step | `R:sliced-phase-step` |
+| a PhaseProduct leaf (`submittedPhaseLeaf`) in any form but the explicit default | `R:sliced-leaf` |
 | the line twice | `R:sliced-twice` |
 | any form other than the one above | `R:sliced-form` |
 
@@ -519,8 +580,10 @@ treat its local number as a board number.
 | Standalone primitive, adaptive B3 | `def submittedPrimitive : Shor.PrimitiveSynthesis := .adaptiveB3` (PP and PTP) | the same |
 
 The one exception is `.catalyticB2` on the readout route (built with `--balanced --readout submitted`): in that exact
-form it is verified and priced by hosted intake on the full order-finding board, alone, beside a full-run design or beside
-the HRS streamed comparator, with a fixed worst-case T. It is refused beside a catalytic phase-product step, and
+form it is verified and priced by hosted intake on the full order-finding board, alone (on the coherent or the
+semiclassical readout), beside a full-run design or beside the HRS streamed comparator, with a fixed worst-case T, and its
+PhaseProduct row is repriced with it. The hosted verifier builds a PhaseProduct file that declares it in that form on the
+readout route whatever its readout, as it does for a tree. It is refused beside a catalytic phase-product step, and
 `.adaptiveB3` on that route is refused by name (`R:exclusive`). This pack's local pricing does not price it.
 
 #### Anything else (so you do not waste a submission)
@@ -541,7 +604,8 @@ The table policy JSON of section 1 is not a design-selection format, and the pac
 a policy or band object carrying any of
 
 `readout`, `submittedDesign`, `submitted_design`, `submitted_readout`, `qft`, `modmul`, `submittedPrimitive`,
-`submitted_primitive`, `submittedFullRunDesign`, `submitted_full_run`, `slicedAdd`, `sliced_add`, `phase_product`, `synthesis`, `synthesis_backend`
+`submitted_primitive`, `submittedFullRunDesign`, `submitted_full_run`, `submittedPhaseLeaf`, `submitted_phase_leaf`,
+`slicedAdd`, `sliced_add`, `phase_product`, `synthesis`, `synthesis_backend`
 
 is refused **whatever its value**, with the keys it found named:
 
@@ -679,7 +743,7 @@ def tree : ShorLoweringTree :=
   `scoped`, `mutual` or attributes.
 - A tree takes every design selector a policy takes (`submittedDesign`, `submittedFullRunDesign`, `submittedPrimitive`,
   `submittedComparator`, `submittedHybridApproxCT`, `submittedScaledCatalyticRoute`, `submittedHybridStep3`,
-  `submittedAqftDriver`, with synthesis methods through `submittedFullRunDesign` and a catalytic step's optional
+  `submittedAqftDriver`, `submittedPhaseLeaf`, with synthesis methods through `submittedFullRunDesign` and a catalytic step's optional
   `max_leaf_bits`), declared inside `namespace TreePolicySubmission` in the same forms as section 2 and held to the same
   rules, including the two combinations of the HRS streamed comparator with synthesis methods.
 - The boards' rules apply as to a policy: `widthRule := .exact`, the one-qubit negation, at most 256 bands, and every

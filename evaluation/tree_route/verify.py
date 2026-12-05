@@ -265,7 +265,14 @@ def selection_record(raw: dict, document: dict, source: str) -> Dict[str, Any]:
     import intake_v2
     from export_v2 import engine, epoch, pp_provider
     selectors = [k for k in lean_modules.SELECTION_KEYS if k not in ("submitted_readout", "board_tables")]
-    if document.get("submitted_readout") != "semiclassical" and not any(k in document for k in selectors):
+    try:
+        # A leaf (or the full-board primitive the uniform leaf is) that the SOURCE declares is bound whether or not the
+        # document prints it, as on the band route: a declaration the print lacks is refused, never priced as plain.
+        declared = intake_v2.leaf_declared(source) is not None or bool(intake_v2.full_board_primitive_declared(source))
+    except intake_v2.Refused as refusal:
+        raise Stop("refused", refusal.stage, refusal.reason) from None
+    if document.get("submitted_readout") != "semiclassical" and not any(k in document for k in selectors) \
+            and not declared:
         return {}                                   # the plain coherent tree: no selection to qualify
     pp = pp_provider.TreeProvider(raw)
     view = pp.export_view(document)

@@ -425,9 +425,14 @@ def test_row_of_ranks_a_full_board_on_the_projection_without_the_engine():
 #: named here is REJECTED, not ignored. This set is the authority used in this repository -- it is transcribed
 #: here deliberately so the constraint is checkable without reference to the publisher's source.
 #: `organizerBaseline` is optional and is set by the planner, not by `row_of`; `rank` is added by the
-#: publisher after ranking ("A ledger row (no rank)").
-SITE_ROW_FIELDS = {"rowId", "origin", "organizerBaseline", "name", "T", "qubits", "ladder", "ladderLabel",
+#: publisher after ranking ("A ledger row (no rank)"). `tKind` (the literal "expected") is present exactly when the
+#: row's T is an expected count: a full run's `expected` block, or a PhaseProduct leaf priced as an expectation on
+#: either board. `leaf` (the declared PhaseProduct leaf) is written onto the stored row by the publisher from the
+#: panel, so `row_of` never emits it.
+SITE_ROW_FIELDS = {"rowId", "origin", "organizerBaseline", "name", "T", "tKind", "qubits", "ladder", "ladderLabel",
                    "createdAt", "pullRequestUrl", "submissionId", "trust", "detail"}
+#: The row fields the publisher writes itself and a request's row never carries.
+SITE_ROW_FIELDS_PUBLISHER_ONLY = {"leaf"}
 
 
 def test_the_row_names_no_design_and_no_readout_because_the_site_contract_has_no_field_for_either():

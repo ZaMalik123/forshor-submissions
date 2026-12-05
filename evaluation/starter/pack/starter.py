@@ -311,11 +311,27 @@ def read_source(path: Optional[Path]) -> Optional[str]:
         raise StarterError(f"cannot read {path}: {e.strerror}") from None
 
 
+LEAF_EXPORT_REFUSAL = ("the export carries a PhaseProduct leaf (submitted_phase_leaf), and this pack's local pricing does not "
+                       "price one (it would price the export without it). Check the file with `./forshor check` and read its "
+                       "price on the boards")
+
+
 def check_source_binding(path: Path, source: Optional[str], doc: Dict[str, Any]) -> None:
     """With the submitted Policy.lean: hosted intake's check that the export names a full-run design exactly when the file
     declares one (and the source gate's rules for that declaration)."""
     if source is None:
         return
+    from scripts.ci.policy_source import declared_leaf
+    try:
+        leaf = declared_leaf(source)
+    except ValueError as error:          # a leaf declaration the source gate refuses, named as the gate names it
+        raise StarterError(f"{path}: {error}") from None
+    if leaf is not None:
+        # Local pricing has no PhaseProduct leaf (no `phase_leaf` or `full_leaf_overlay` in this pack): pricing the
+        # export without it would print a number that is not the submission's price.
+        raise StarterError(f"{path}: submittedPhaseLeaf is declared, and this pack's local pricing does not price a "
+                           "PhaseProduct leaf (it would price the file without it). Check the file with `./forshor check` "
+                           "and read its price on the boards")
     import intake_v2
     try:
         intake_v2.check_full_run_binding(source, doc)
@@ -396,6 +412,8 @@ def measured_doc(path: Path, doc: Dict[str, Any], delta: Optional[float], source
     try:
         if intake_v2.PRIMITIVE_KEY in doc:
             raise ValueError(intake_v2.PRIMITIVE_EXPORT_REFUSAL)
+        if "submitted_phase_leaf" in doc:     # `export_v2.phase_leaf.LEAF_KEY`, which this pack does not vendor
+            raise ValueError(LEAF_EXPORT_REFUSAL)
         check_measured_full_run_export(doc)
         check_source_binding(path, source, doc)
         from export_v2 import fallback_overlay

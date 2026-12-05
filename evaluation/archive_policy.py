@@ -41,6 +41,11 @@ prices by default -- so every row already on the branch keeps exactly the keys i
                 `forshor.aqft-driver/v1` object that was priced -- the publish request's `archive.aqft` (
                 `export_v2.aqft_overlay` on the reference multiplication, the hybrid's cuts on the hybrid; the full
                 board only, at all four deltas)
+    leaf        absent (no PhaseProduct leaf: the default rotations by Ross-Selinger, and the uniform leaf, which is the
+                catalyticB2 `fullPrimitive` axis) or the compiled `forshor.phase-leaf/v1` object that was priced -- the
+                publish request's `archive.leaf` (`export_v2.pp_leaf_overlay` on the PhaseProduct board and
+                `export_v2.full_leaf_overlay` on the full board: the leaf re-prices BOTH boards, so a leaf version of the
+                same tables is a variant row of its own, keyed by participant, policy digest and leaf)
     adder       absent (the legacy price of a shifted add) or `"sliced"`: the policy declared the bit-sliced adder
                 (`def slicedAdd : Bool := true`, `scripts/ci/policy_source.py`) and every panel was priced with it -- the
                 publish request's `archive.adder` (`export_v2.sliced_add_overlay`, PhaseProduct only, the pp and full boards,
@@ -124,7 +129,7 @@ DUPLICATE_RULES = {"same_participant": "refuse", "other_participant": "allow"}
 #: entry equal to this on every axis is a LEGACY entry and records none of the keys, so it is byte-identical to every
 #: row already on `submission-results` (`test_the_coherent_default_is_byte_identical_to_what_the_archive_already_holds`).
 KIND_DEFAULT = {"readout": "coherent", "primitive": None, "design": None, "comparator": None, "synthesis": None,
-                "fullPrimitive": None, "aqft": None, "adder": None}
+                "fullPrimitive": None, "aqft": None, "leaf": None, "adder": None}
 #: The adder styles an entry may record: the legacy price is the absence of the key, the declared bit-sliced adder is
 #: `"sliced"` (`export_v2.request.SLICED_ADDER`, the publish request's `archive.adder`).
 ADDER_SLICED = "sliced"
@@ -151,10 +156,16 @@ BOARD_SETS = (["full", "pp"], ["full"], ["pp"], ["ptp"])
 #: no primitive", and its hook sits in `pricing.price_views`'s single-product branch. The boards an axis does not
 #: re-price carry the same rows under either result, which is exactly why a variant surrenders them to the earlier entry.
 AXIS_BOARD = {"readout": "full", "design": "full", "primitive": "standalone", "comparator": "full", "synthesis": "full",
-              "fullPrimitive": "full", "aqft": "full", "adder": "all"}
-#: The boards an axis label re-prices: `"all"` (the adder style) re-prices the standalone board AND the full run, because a
-#: shifted add is priced on both.
-_AXIS_LABELS = {"full": {"full"}, "standalone": {"standalone"}, "all": {"full", "standalone"}}
+              "fullPrimitive": "both", "aqft": "full", "leaf": "both", "adder": "all"}
+#: The boards an `AXIS_BOARD` value re-prices: the PhaseProduct leaf, and the full-board primitive (catalyticB2 re-prices
+#: the PhaseProduct row at every delta as well as the full run), re-price the standalone row and the full run alike, and
+#: `"all"` (the adder style) does too, because a shifted add is priced on both.
+AXIS_BOARDS = {"full": ("full",), "standalone": ("standalone",), "both": ("full", "standalone"),
+               "all": ("full", "standalone")}
+#: The compiled PhaseProduct leaf an entry records (`export_v2.phase_leaf`): shape only here, the values were bound by
+#: the intake (`phase_leaf.leaf_of_selection`) and re-derived by the request (`request.archive_leaf_of`).
+LEAF_SCHEMA = "forshor.phase-leaf/v1"
+LEAF_FORMS = ("rotations", "cma")
 #: The synthesis methods (`export_v2.fallback_overlay.METHODS`) and the sites a synthesis result is keyed by: its
 #: RESOLVED per-site methods (`fallback_overlay.duplicate_key`), so a global method and the same method named at every
 #: site are one result, and a selection that resolves to Ross-Selinger everywhere is no result at all.
@@ -315,8 +326,29 @@ def _aqft_shape(driver: Optional[Dict[str, Any]]) -> bool:
 def _kind_text(kind: Dict[str, Any]) -> str:
     """A result kind as the refusals have always printed it: the comparator, synthesis, full-board primitive, aqft and adder
     axes are named only when they are not the default, so a refusal on every other entry reads exactly as before."""
-    return str({k: v for k, v in kind.items() if k not in ("comparator", "synthesis", "fullPrimitive", "aqft", "adder")
+    return str({k: v for k, v in kind.items() if k not in ("comparator", "synthesis", "fullPrimitive", "aqft", "leaf",
+                                                       "adder")
                 or v is not None})
+
+
+def _leaf_class(leaf: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The declaration a leaf axis value names, with its cma ceiling in lowest terms (ForShor's `ErrorCeiling.canon`,
+    `export_v2.phase_leaf.canonical_ceiling`): `250e-6` and `25e-5` are one declaration, also in an entry that recorded
+    the ceiling as printed. The publisher keys a participant's entries for one policy by this declaration."""
+    if not isinstance(leaf, dict) or not isinstance(leaf.get("max_error"), str):
+        return leaf
+    m = re.fullmatch(r"([0-9]+)e-([0-9]+)", leaf["max_error"])
+    if m is None:
+        return leaf
+    units, scale = int(m.group(1)), int(m.group(2))
+    while scale > 0 and units != 0 and units % 10 == 0:
+        units, scale = units // 10, scale - 1
+    return {**leaf, "max_error": f"{units}e-{scale}"}
+
+
+def _leaf_shape(leaf: Optional[Dict[str, Any]]) -> bool:
+    """None (no leaf) or a compiled leaf object of a printed form (its values were bound by `phase_leaf`)."""
+    return leaf is None or (isinstance(leaf, dict) and leaf.get("schema") == LEAF_SCHEMA and leaf.get("form") in LEAF_FORMS)
 
 
 def _synthesis_shape(synthesis: Optional[Dict[str, Any]]) -> bool:
@@ -347,7 +379,7 @@ def variant_boards(board: str, asked: Dict[str, Any], other: Dict[str, Any]) -> 
     the standalone row and leaves the full run alone -- the same rule with the two boards exchanged, because the full
     order-finding board takes no primitive. The boards NOT in this list carry the same rows under both kinds, so the
     earlier entry keeps them and the later one is a variant of it."""
-    where = set().union(*(_AXIS_LABELS[AXIS_BOARD[axis]] for axis in KIND_DEFAULT if asked.get(axis) != other.get(axis)))
+    where = {b for axis in KIND_DEFAULT if asked.get(axis) != other.get(axis) for b in AXIS_BOARDS[AXIS_BOARD[axis]]}
     return [b for b in BOARDS_OF.get(board, ["pp", "full"]) if ("full" if b == "full" else "standalone") in where]
 
 
@@ -394,6 +426,7 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
                          synthesis: Optional[Dict[str, Any]] = None,
                          full_primitive: Optional[str] = None,
                          aqft: Optional[Dict[str, Any]] = None,
+                         leaf: Optional[Dict[str, Any]] = None,
                          adder: Optional[str] = None) -> Optional[str]:
     """How this participant's own earlier archived copies of this policy bear on it. Return a prior primitive ID, if any.
 
@@ -420,7 +453,11 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
     which is what this function RETURNS; and the synthesis primitive, which is now one of the axes it compares on
     and is the `primitive` PARAMETER. The return value is the former."""
     asked = {"readout": readout, "primitive": primitive, "design": design, "comparator": comparator, "synthesis": synthesis,
-             "fullPrimitive": full_primitive, "aqft": aqft, "adder": adder}
+             "fullPrimitive": full_primitive, "aqft": aqft, "leaf": leaf, "adder": adder}
+    if not _leaf_shape(leaf):
+        raise ArchiveRefused(f"unknown PhaseProduct leaf: expected the {LEAF_SCHEMA} object that was priced, not {leaf!r}")
+    if leaf is not None and board != "pp":
+        raise ArchiveRefused(f"R:leaf-ptp: a PhaseProduct leaf cannot be archived for the {board!r} board")
     if adder not in ADDERS:
         raise ArchiveRefused(f"unknown adder style {adder!r}: the archive admits {ADDER_SLICED!r} and records the legacy price as no key at all")
     if adder is not None and (board != "pp" or primitive is not None or comparator is not None or synthesis is not None
@@ -466,7 +503,7 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
                 or not _design_shape(chosen["design"]) or not _comparator_shape(chosen["comparator"], chosen["readout"]) \
                 or not _synthesis_shape(chosen["synthesis"]) \
                 or (chosen["fullPrimitive"] is not None and chosen["fullPrimitive"] not in FULL_PRIMITIVE_T_KIND) \
-                or not _aqft_shape(chosen["aqft"]) or chosen["adder"] not in ADDERS \
+                or not _aqft_shape(chosen["aqft"]) or not _leaf_shape(chosen["leaf"]) or chosen["adder"] not in ADDERS \
                 or sorted(boards) not in BOARD_SETS:
             raise ArchiveRefused("unrecognized circuit or boards in published archive entry")
         if chosen["adder"] != asked["adder"]:
@@ -474,6 +511,12 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
             # second is not a repeat, and the two share no board (a shifted add is priced on every board), so each style is
             # planned among its own rows only. The publisher's one-full-board-design-per-readout rule is read per adder style.
             continue
+        # The publisher keys a participant's entries for one policy by their declared leaf as well: a leaf version of
+        # the same tables (or another leaf) is its own row on both boards, never a repeat or a variant of this entry, and
+        # every rule below holds within one declaration.
+        if _leaf_class(chosen["leaf"]) != _leaf_class(asked["leaf"]):
+            continue
+        chosen = {**chosen, "leaf": asked["leaf"]}
         if chosen == asked:
             raise DuplicatePolicy(previous, "the readout variant planner")
         # The publisher keeps ONE design per readout per participant per policy on the full board (its
@@ -484,6 +527,12 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
         # standalone board (a synthesis primitive) never reaches that check and stays allowed.
         if chosen["readout"] == asked["readout"] and "full" in boards and "full" in variant_boards(board, asked, chosen):
             raise DuplicatePolicy(previous, "the full-board readout rule")
+        # It also keeps ONE PhaseProduct row per participant per policy and declaration ("A full-only variant must reuse
+        # this participant's published primitive"): a result of the other readout that re-prices the PhaseProduct row
+        # too (a full-board primitive, or a synthesis primitive beside another readout) next to an earlier entry that
+        # holds both boards would be archived here and refused there, so it is refused here, nothing archived.
+        if {"pp", "full"} <= set(boards) and {"pp", "full"} <= set(variant_boards(board, asked, chosen)):
+            raise DuplicatePolicy(previous, "the PhaseProduct-row rule")
         kept = [b for b in BOARDS_OF.get(board, ["pp", "full"]) if b not in variant_boards(board, asked, chosen)]
         if any(b in boards for b in kept) and primitive_of is None:
             primitive_of = previous["policyId"]
@@ -513,8 +562,12 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
                  variant: Optional[Dict[str, Any]] = None, comparator: Optional[Dict[str, Any]] = None,
                  synthesis: Optional[Dict[str, Any]] = None,
                  full_primitive: Optional[str] = None,
-                 aqft: Optional[Dict[str, Any]] = None, route: str = ROUTE_DEFAULT, adder: Optional[str] = None) -> bool:
-    """Write the files and the index entry into the checkout. Returns whether anything changed. Raises `ArchiveRefused` (`DuplicatePolicy` when `DUPLICATE_RULES`
+                 aqft: Optional[Dict[str, Any]] = None, route: str = ROUTE_DEFAULT,
+                 leaf: Optional[Dict[str, Any]] = None, adder: Optional[str] = None,
+                 check: Optional[Callable[[Dict[str, Any]], None]] = None) -> bool:
+    """Write the files and the index entry into the checkout. `check`, when given, is called with the planned variant
+    (`{"primitiveFrom", "boards"}`) before anything is written, so a result the caller then refuses (pricing the variant
+    the plan names) leaves no entry behind. Returns whether anything changed. Raises `ArchiveRefused` (`DuplicatePolicy` when `DUPLICATE_RULES`
     refuse a repeat). Repeats that the rules allow are appended to `duplicates`. `published_ids`: see `find_duplicates`.
     `variant`, when given, is filled with what the request must carry to match the entry (`primitiveFrom`, the earlier entry this one derives from, or None; and `boards`, the entry's boards), also when the entry was already archived:
     the archive and the published request must name the same boards.
@@ -543,7 +596,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
     if route != ROUTE_DEFAULT:
         entry["route"] = route
     kind = {"readout": readout, "primitive": primitive, "design": design, "comparator": comparator, "synthesis": synthesis,
-            "fullPrimitive": full_primitive, "aqft": aqft, "adder": adder}
+            "fullPrimitive": full_primitive, "aqft": aqft, "leaf": leaf, "adder": adder}
     index = read_index(checkout)
     old = next((p for p in index["policies"] if p["policy_id"] == head_sha), None)
     if old is not None:
@@ -564,9 +617,12 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
                     variant["primitiveFrom"] = plan_readout_variant(index, digest=v["digest"], mode=v["mode"], login=login, head_sha=head_sha, readout=readout,
                                                                     published_ids=published_ids, primitive=primitive, design=design, board=old["board"],
                                                                     comparator=comparator, synthesis=synthesis,
-                                                                    full_primitive=full_primitive, aqft=aqft, adder=adder)
+                                                                    full_primitive=full_primitive, aqft=aqft, leaf=leaf,
+                                                                    adder=adder)
                 except DuplicatePolicy:
                     pass
+            if check is not None:
+                check(dict(variant))
         return False
     repeats = find_duplicates(index, digest=v["digest"], mode=v["mode"], login=login, head_sha=head_sha,
                               published_ids=published_ids)
@@ -575,7 +631,8 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
         primitive_from = plan_readout_variant(index, digest=v["digest"], mode=v["mode"], login=login, head_sha=head_sha,
                                               readout=readout, published_ids=published_ids, primitive=primitive,
                                               design=design, board=entry["board"], comparator=comparator,
-                                              synthesis=synthesis, full_primitive=full_primitive, aqft=aqft, adder=adder)
+                                              synthesis=synthesis, full_primitive=full_primitive, aqft=aqft, leaf=leaf,
+                                              adder=adder)
     except DuplicatePolicy:
         if DUPLICATE_RULES["same_participant"] == "refuse":     # the same readout: the repeat the rules have always refused
             raise
@@ -611,11 +668,15 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
             entry["fullPrimitiveTKind"] = FULL_PRIMITIVE_T_KIND[full_primitive]
         if aqft is not None:
             entry["aqft"] = json.loads(json.dumps(aqft))
+        if leaf is not None:
+            entry["leaf"] = json.loads(json.dumps(leaf))
         if adder is not None:
             entry["adder"] = adder
     check_entry(entry)
     if variant is not None:
         variant["boards"], variant["primitiveFrom"] = entry_boards(entry), primitive_from
+    if check is not None:
+        check({"boards": entry_boards(entry), "primitiveFrom": primitive_from})
     folder = checkout / DIR / head_sha
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "Policy.lean").write_text(source)
@@ -649,7 +710,8 @@ def archive_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, 
                    comparator: Optional[Dict[str, Any]] = None, synthesis: Optional[Dict[str, Any]] = None,
                    full_primitive: Optional[str] = None,
                    aqft: Optional[Dict[str, Any]] = None,
-                   route: str = ROUTE_DEFAULT, adder: Optional[str] = None) -> Dict[str, Any]:
+                   route: str = ROUTE_DEFAULT, leaf: Optional[Dict[str, Any]] = None, adder: Optional[str] = None,
+                   check: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
     """Add the policy to `BRANCH` and push, starting each attempt from the branch's current tip (a competing archive push is retried, not merged).
     `checkout` is a clone with `remote`; returns `{"path", "commit", "added", "duplicates", "primitiveFrom", "boards"}` (the earlier submissions of the same policy that the rules allowed; the earlier entry this one is a variant of, and the boards the entry occupies: the published request must carry the same).
     `readout`, `primitive` and `design` are passed to `write_policy`, which decides there what an earlier copy of the policy priced another way means."""
@@ -667,7 +729,9 @@ def archive_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, 
                             **({"full_primitive": full_primitive} if full_primitive is not None else {}),
                             **({"aqft": aqft} if aqft is not None else {}),
                             **({"route": route} if route != ROUTE_DEFAULT else {}),
-                            **({"adder": adder} if adder is not None else {})):
+                            **({"leaf": leaf} if leaf is not None else {}),
+                            **({"adder": adder} if adder is not None else {}),
+                            **({"check": check} if check is not None else {})):
             tip = _git(checkout, "rev-parse", "HEAD").stdout.strip()
             return {"path": f"{DIR}/{head_sha}", "commit": tip, "added": False, "duplicates": [], **variant}
         _git(checkout, "add", INDEX_PATH, f"{DIR}/{head_sha}")

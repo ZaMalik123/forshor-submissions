@@ -27,10 +27,10 @@ EPOCH = "ab1f8887b1b50e56"
 MODEL_PIN = "21e129aeefc0fd1bbb8fa63402f5799af2490788"
 #: The OPERATIONAL pin: the ForShor commit the verifier checkout is provisioned at. It is also the readout
 #: verifier pin (`export_v2/readout_overlay.py` -> VERIFIER_PIN); the two are one checkout and must not diverge.
-OPERATIONAL_PIN = "ca934108f733b51cd5c5098cb131074c346cf6ca"
+OPERATIONAL_PIN = "3ed5646037137fe27be2c25c07d350c784424fb1"
 #: `sha256` of `export_v2/readout_overlay.py`, which is the `ruleSha256` every measured row carries and which the
 #: published contract pins as a literal on the publisher side. One byte of drift in that file rejects every readout panel.
-READOUT_RULE_SHA256 = "ea5949aadea3fde89a0904f412396a14f1192ebc3d3da1e145588a590564ec38"
+READOUT_RULE_SHA256 = "f3092cf75699273d750a4f930787a158a1d097ccf38db754f7e6f048c399b604"
 
 
 def operational_pin() -> str:
@@ -45,7 +45,7 @@ def model_pin() -> str:
 
 
 def test_operational_pin_is_the_released_verifier():
-    # FAILS IF: `evaluation/policy-trees.json` `forshor.ref` (82e2274... -> 80d7b6b... -> 3a2b878... -> ca93410...) is reverted or
+    # FAILS IF: `evaluation/policy-trees.json` `forshor.ref` (82e2274... -> 80d7b6b... -> 3a2b878... -> 3ed5646...) is reverted or
     # moved on again without this literal. This is the pin the policy verifier compiles a submission in.
     assert operational_pin() == OPERATIONAL_PIN
 
@@ -88,7 +88,7 @@ def test_the_readout_verifier_pin_is_the_operational_pin():
 
     assert readout_overlay.VERIFIER_PIN == operational_pin()
     assert readout_overlay.VERIFIER_PIN == OPERATIONAL_PIN
-    # The readout emitter must actually EXIST in the pinned checkout: ca93410 (3a2b878 + upstream PR #87 + the
+    # The readout emitter must actually EXIST in the pinned checkout: 3ed5646 (3a2b878 + upstream PR #87 + the
     # catalytic phase-product step and the HRS streamed comparator) is a strict descendant of the readout seed 931bbf16, so `--readout submitted` is supported there. The predecessor 82e2274 precedes every readout
     # commit, which is why the operational move was a precondition for this route and not a hazard to it.
     assert readout_overlay.VERIFIER_PIN != MODEL_PIN, "the readout verifier is not the frozen pricing baseline"

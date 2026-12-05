@@ -102,6 +102,21 @@ def test_it_is_refused_beside_every_option_the_price_does_not_compose_with(body,
         intake_v2.sliced_declared(text)
 
 
+@pytest.mark.parametrize("value", [".rotations .fallback", ".uniform", ".cma ⟨25, 5, by decide, by decide, by decide⟩"])
+def test_it_is_refused_beside_every_phase_product_leaf_form(value):
+    text = source(SLICED + MEASURED + f"def submittedPhaseLeaf : Shor.PhaseLeaf := {value}\n",
+                  head=HEAD + "import ForShor.ShorVerification.Framework.PhaseLeaf\n")
+    with pytest.raises(intake_v2.Refused, match="R:sliced-leaf"):
+        intake_v2.sliced_declared(text)
+
+
+def test_verification_refuses_a_leaf_beside_a_sliced_adder_before_any_build(tmp_path):
+    text = source(SLICED + MEASURED + "def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .fallback\n",
+                  head=HEAD + "import ForShor.ShorVerification.Framework.PhaseLeaf\n")
+    with pytest.raises(intake_v2.Refused, match="R:sliced-leaf"):
+        intake_v2.policy_from_lean(None, text, None, tmp_path, qualify_readout=True)
+
+
 def test_verification_refuses_before_any_build_on_every_route_it_does_not_take(tmp_path):
     """`policy_from_lean` decides from the source alone, before ForShor is built (no checkout is given, and none is needed)."""
     text = source(SLICED + "def submittedPrimitive : Shor.PrimitiveSynthesis := .adaptiveB3\n",
@@ -126,6 +141,8 @@ def test_a_compiled_export_that_names_a_refused_option_is_refused_by_name():
         intake_v2.check_sliced_beside({intake_v2.PRIMITIVE_KEY: {"scope": "pp"}})
     with pytest.raises(intake_v2.Refused, match="R:sliced-primitive"):
         intake_v2.check_sliced_beside({intake_v2.PRIMITIVE_KEY: {"scope": "ptp"}})
+    with pytest.raises(intake_v2.Refused, match="R:sliced-leaf"):
+        intake_v2.check_sliced_beside({intake_v2.LEAF_KEY: {"form": "cma"}})
     step = {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1",
                                                                   "phase_product": {"step2": {"backend": "catalytic"}}}}
     with pytest.raises(intake_v2.Refused, match="R:sliced-phase-step"):

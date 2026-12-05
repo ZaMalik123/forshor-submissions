@@ -51,3 +51,61 @@ def test_catalytic_b2_refuses_a_catalytic_step():
     b2 = {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "catalytic-b2"}
     with pytest.raises(fbp.PrimitiveRefused, match="R:catalytic-step-primitive"):
         fbp.project_reference(P, coherent, b2, design={"step2": STEP2}, measured=True)
+
+
+# ---------------------------------------------------------------- catalyticB2 beside a catalytic step, at verification
+B2 = {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "catalytic-b2"}
+B2_LINE = "def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2\n"
+MEASURED = "def submittedDesign : Shor.SubmissionDesign := { readout := .semiclassical }\n"
+CEILING = "⟨1, 3, by decide, by decide, by decide⟩"
+
+
+def _measured():
+    import gzip
+    import json
+    return json.loads(gzip.decompress((S.DATA / "readout_submitted_931bbf1.json.gz").read_bytes()))["document"]
+
+
+def _step(step, value=STEP2):
+    return {intake_v2.FULL_RUN_KEY: {"schema": SEL, "design": {"schema": BODY, "phase_product": {step: dict(value)}}}}
+
+
+def test_catalytic_b2_beside_a_catalytic_step_is_refused_by_name_on_the_compiled_document():
+    """Lean's `Shor.OptIn.catalyticStepPrimitive`, mirrored by the verifier. Fails if a compiled document naming
+    catalyticB2 and a catalytic phase-product step passes `check_full_board_primitive_beside` (before this check only the
+    pricer refused the pair), or if a step's explicit default or a document without the primitive is refused."""
+    doc = {**_measured(), "submitted_primitive": dict(B2)}
+    for step in ("step1", "step2", "step4", "step5"):
+        for extra in ({}, {"submitted_comparator": intake_v2.COMPARATOR_LABEL}):
+            with pytest.raises(intake_v2.Refused) as caught:
+                intake_v2.check_full_board_primitive_beside({**doc, **extra, **_step(step)})
+            assert (caught.value.stage, caught.value.reason) == ("format", intake_v2.PRIMITIVE_CATALYTIC_STEP_REFUSAL)
+    assert intake_v2.PRIMITIVE_CATALYTIC_STEP_REFUSAL.startswith("R:catalytic-step-primitive: ")
+    intake_v2.check_full_board_primitive_beside({**doc, **_step("step2", {"backend": "ross_selinger"})})
+    intake_v2.check_full_board_primitive_beside({**_measured(), **_step("step2")})
+
+
+def test_the_verifier_route_refuses_the_pair_before_anything_is_bound(tmp_path, monkeypatch):
+    """The compiled document ForShor would print for a file that declares both, refused at verification by name; the
+    same file and document without the primitive pass the same route (the pair, nothing else, is the refusal)."""
+    head = ("import ForShor.ShorVerification.Framework.Policy\nimport ForShor.ShorVerification.Framework.PrimitiveSynthesis\n"
+            "import ForShor.ShorVerification.Framework.FullRunDesign\nnamespace PolicySubmission\n")
+    design = f"def submittedFullRunDesign : Shor.FullRunDesign := {{ step2 := some (.catalytic {CEILING}) }}\n"
+    source = head + MEASURED + design + B2_LINE + "def points := #[1, 2, 3]\nend PolicySubmission\n"
+    compiled = {**_measured(), **_step("step2")}
+    from export_v2 import engine
+    for primitive in (True, False):
+        doc = {**compiled, "submitted_primitive": dict(B2)} if primitive else compiled
+        monkeypatch.setattr(intake_v2, "forshor_build", lambda *a, **k: json_copy(doc))
+        text = source if primitive else source.replace(B2_LINE, "")
+        if primitive:
+            with pytest.raises(intake_v2.Refused) as caught:
+                intake_v2.policy_from_lean(engine.load(), text, tmp_path, tmp_path / "w", qualify_readout=True)
+            assert caught.value.reason == intake_v2.PRIMITIVE_CATALYTIC_STEP_REFUSAL
+        else:
+            intake_v2.policy_from_lean(engine.load(), text, tmp_path, tmp_path / "w", qualify_readout=True)
+
+
+def json_copy(value):
+    import json
+    return json.loads(json.dumps(value))

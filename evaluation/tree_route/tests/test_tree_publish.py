@@ -111,7 +111,7 @@ def published(v, model, monkeypatch, **kw):
         sent.append(payload)
         return {"snapshotId": "n" * 64, "published": True}
 
-    def write(record, **axes):
+    def write(record, check=None, **axes):
         archived.append(axes)
         return {"path": "p", "commit": "e" * 40, "added": True, "duplicates": [], "primitiveFrom": None,
                 "boards": ["full", "pp"]}

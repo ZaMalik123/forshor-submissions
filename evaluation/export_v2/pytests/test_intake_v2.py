@@ -584,7 +584,7 @@ def test_a_lean_verification_carries_the_source_and_the_archive_is_written_befor
     assert v["leanSource"] == text and len(v["leanSha256"]) == 64
     calls, order = [], []
     monkeypatch.setattr(intake_v2, "request_json", fake_publisher(model, calls))
-    def write(verification, **kind):
+    def write(verification, check=None, **kind):
         order.append(("archive", sum(1 for u, _ in calls if isinstance(u, str) and u.endswith("/v2/publish")), kind))
         return {"path": "results/policy-submissions/" + "a" * 40, "commit": "c" * 40, "added": True}
     result = intake_v2.publish_verification(json.loads(json.dumps(v)), login="tester", pull=7, url="http://x", token="t", workdir=tmp_path / "w2", head_sha="a" * 40,
@@ -651,10 +651,10 @@ def test_your_own_other_readout_copy_is_published_as_the_variant_the_archive_wro
     calls = []
     monkeypatch.setattr(intake_v2, "request_json", fake_publisher(model, calls))     # its published ids hold "f" * 40
 
-    def write(verification, **kind):
+    def write(verification, check=None, **kind):
         variant = {}
         archive_policy.write_policy(checkout, verification, login="tester", pull=7, head_sha="a" * 40, run_id="1", source=verification["leanSource"],
-                                    published_ids={"f" * 40}, variant=variant, **kind)
+                                    published_ids={"f" * 40}, variant=variant, check=check, **kind)
         return {"path": "p", "commit": "c" * 40, "added": True, **variant}
 
     result = intake_v2.publish_verification(v, login="tester", pull=7, url="http://x", token="t", workdir=tmp_path / "w2", head_sha="a" * 40, run_id="1",

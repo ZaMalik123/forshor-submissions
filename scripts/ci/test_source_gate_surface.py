@@ -11,7 +11,8 @@ import policy_source as ps
 import source_gate_surface as sgs
 
 
-CORPUS_SIZE = 1901     # 2 boards x 10 headers x 95 bodies, + 1 edge source. Read off the axes, not chosen.
+CORPUS_SIZE = 1941     # 2 boards x 10 headers x 97 bodies, + 1 edge source. Read off the axes, not chosen.
+PRE_CLASSIC_SIZE = 1901            # the corpus before the classic cut was admitted directly: 2 x 10 x 95 + 1
 PRE_SYNTHESIS_SIZE = 1781          # the corpus before the synthesis methods: 2 x 10 x 89 + 1
 PRE_CMA_SIZE = 1701         # the corpus before the catalytic phase-product step: 2 x 10 x 85 + 1
 PRE_EXPONENT_SIZE = 1621         # the corpus before the exponent family beside the coherent readout: 2 x 10 x 81 + 1
@@ -86,7 +87,9 @@ class Coverage(unittest.TestCase):
         # The four catalytic phase-product step bodies add 70 of their 80, as full-run bodies do.
         # The six synthesis-method bodies add 90 of their 120, as full-run bodies do; 80 once a step's method beside the
         # hybrid is admitted (that body is then decided on both paths alike where the hybrid is accepted).
-        self.assertEqual(len(differing), 706, 'the two rows differ on a known 706 of 1901 sources')
+        # The two classic-cut bodies add 3 of their 40, exactly as the hybrid's shipped cut body does (the admitted cut
+        # takes the full-run import under qualification like every other accepted body).
+        self.assertEqual(len(differing), 709, 'the two rows differ on a known 709 of 1941 sources')
 
     def test_selector_cause_is_actually_called_for_every_selector(self):
         # The second half of the defect: a documented row that was never invoked.
@@ -189,6 +192,37 @@ class Digest(unittest.TestCase):
         self.assertEqual(digest, sgs.PRE_SYNTHESIS_DIGEST)
         observed = {n: sgs.observe(t) for n, t in sgs.sources() if sgs._pre_synthesis_source(n)}
         self.assertNotEqual(sgs.digest(sgs.ENTRY_POINTS, observed), sgs.PRE_SYNTHESIS_DIGEST)
+
+    def test_the_classic_cut_moved_only_the_approximate_ct_message_on_the_earlier_corpus(self):
+        # Default preservation for the classic cut written directly: every row, recomputed by the CURRENT gate over the
+        # 1901 sources the corpus had before it, reproduces that corpus's pinned digest once the approximate CT's refusal
+        # is mapped back. Fails if admitting `.classic m` moves any verdict, or any other message, on an earlier source.
+        digest, count = sgs.pre_classic_digest()
+        self.assertEqual(count, PRE_CLASSIC_SIZE)
+        self.assertEqual(digest, sgs.PRE_CLASSIC_DIGEST)
+        observed = {n: sgs.observe(t) for n, t in sgs.sources() if sgs._pre_classic_source(n)}
+        self.assertNotEqual(sgs.digest(sgs.ENTRY_POINTS, observed), sgs.PRE_CLASSIC_DIGEST)
+
+    def test_the_classic_cut_bodies_are_decided_as_the_hybrids_other_cuts(self):
+        # The classic cut in the work and data slots is decided exactly as the shipped truncated and leading-bit cuts
+        # (`comparator/lifted-hybrid-ct`); on a comparator member it is refused wherever the hybrid is admitted.
+        observed = sgs.observations()
+        seen = 0
+        for name, rows in observed.items():
+            parts = name.split('|')
+            if len(parts) != 3 or not parts[2].startswith(sgs._CLASSIC_BODIES):
+                continue
+            board, header, body = parts
+            oracle = observed[f'{board}|{header}|comparator/lifted-hybrid-ct']
+            with self.subTest(source=name):
+                if body == 'comparator/classic-cut':
+                    self.assertEqual(rows['validate'], oracle['validate'])
+                    self.assertEqual(rows['check_comparator_selector'], oracle['check_comparator_selector'])
+                    seen += oracle['validate'][0] == 'ok'
+                elif oracle['validate'][0] == 'ok':
+                    self.assertEqual(rows['validate'][0], 'ValueError')
+                    self.assertIn('`submittedHybridApproxCT` is accepted only beside', rows['validate'][1])
+        self.assertGreater(seen, 0)
 
     def test_the_synthesis_method_bodies_are_decided_by_name(self):
         # Fails if a synthesis assignment is refused where the plain design is admitted, or if a value that is not a
@@ -384,9 +418,11 @@ class QualifyFullRun(unittest.TestCase):
         # PhaseTripleProduct, pre-empted the other way round as the hybrid's design body is (+54), and alike on both paths elsewhere (+30).
         # Admitting a step's method beside the hybrid made it 422/284/1195: that body is now accepted on both paths where
         # the hybrid is (-6 accepts_more, -4 cause_changed, +10 identical).
-        self.assertEqual(len(self.report['accepts_more']), 422)
+        # The two classic-cut bodies made it 425/284/1232 over 1941: the admitted cut is decided as the hybrid's shipped
+        # cut body is (+3 accepts_more, +17 identical), the refused member cut alike on both paths (+20 identical).
+        self.assertEqual(len(self.report['accepts_more']), 425)
         self.assertEqual(len(self.report['cause_changed']), 284)
-        self.assertEqual(len(self.report['identical']), 1195)
+        self.assertEqual(len(self.report['identical']), 1232)
 
     def test_the_cause_differs_only_where_a_header_refusal_pre_empts_the_selector_refusal(self):
         # Both paths REFUSE; only the stated cause differs. It is participant-facing text, so it is pinned rather

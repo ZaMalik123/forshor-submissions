@@ -39,15 +39,17 @@ def build_request(policy_json: Dict[str, Any], *, model: Dict[str, Any], store: 
     the intake (`intake_v2.check_coherent_full_run_export`); its design is priced at `mapping.DESIGN_DELTA` by
     `qft_overlay` on the coherent run, exactly as `_build_request` prices any design. None (every other caller) builds the
     request it always built."""
-    # A coherent export carrying an approximate-QFT driver (`compiled`, the publisher passes it only then) is priced
-    # with it at every delta; without one this is the call it has always been.
-    aqft = aqft_of(compiled) if compiled is not None else None
+    # A coherent export carrying an approximate-QFT driver or a PhaseProduct leaf (`compiled`, the publisher passes it
+    # only then) is priced with it at every delta; without one this is the call it has always been.
+    leaf = leaf_of(compiled) if compiled is not None else None
+    aqft = aqft_of(without_leaf(compiled)) if compiled is not None else None
     return _build_request(policy_json, model=model, store=store, head_sha=head_sha, pull_number=pull_number,
                           github_login=github_login, run_id=run_id, submitted_at=submitted_at, evaluated_at=evaluated_at,
                           archive_commit=archive_commit, accepted_ids=accepted_ids, evaluation_key=evaluation_key,
                           base_generation=base_generation, number=number, forshor=forshor,
                           primitive_from=primitive_from, log=log, **({"full_run": full_run} if full_run is not None else {}),
                           **({"aqft": aqft} if aqft is not None else {}), **({"provider": provider} if provider is not None else {}),
+                          **({"leaf": leaf} if leaf is not None else {}),
                           **({"sliced": sliced} if sliced is not None else {}))
 
 
@@ -75,6 +77,9 @@ def build_measured_request(policy_json: Dict[str, Any], *, compiled, verifier_pi
 
     full_primitive = full_primitive_of(compiled)
     compiled = without_full_primitive(compiled)
+    # A declared PhaseProduct leaf is bound on its own (`phase_leaf`); every other binding rules on the export without it.
+    leaf = leaf_of(compiled)
+    compiled = without_leaf(compiled)
     aqft = aqft_of(compiled)
     check_measured_full_run_export(compiled)
     try:
@@ -97,7 +102,7 @@ def build_measured_request(policy_json: Dict[str, Any], *, compiled, verifier_pi
     return _build_request(policy_json, model=model, readout=evidence, full_run=selection,
                           primitive_from=primitive_from, **({"provider": provider} if provider is not None else {}),
                           **({"full_primitive": full_primitive} if full_primitive is not None else {}), **request_args,
-                          **({"aqft": aqft} if aqft is not None else {}))
+                          **({"aqft": aqft} if aqft is not None else {}), **({"leaf": leaf} if leaf is not None else {}))
 
 
 #: A hybrid price is new by construction, so its readout evidence must name the current verifier pair (the stored-receipt rule admits
@@ -127,6 +132,8 @@ def build_hybrid_request(policy_json: Dict[str, Any], *, compiled, verifier_pin,
 
     full_primitive = full_primitive_of(compiled)
     compiled = without_full_primitive(compiled)
+    leaf = leaf_of(compiled)
+    compiled = without_leaf(compiled)
     from intake_v2 import fallback_rotations
     # A driver on the hybrid is its cuts: the hybrid route binds the document with them restated
     # (`aqft_overlay.fold_into_hybrid`), and the declared driver is the archive's `aqft` key beside `comparator`.
@@ -143,6 +150,10 @@ def build_hybrid_request(policy_json: Dict[str, Any], *, compiled, verifier_pin,
         # binds the document without them, exactly as without a fallback.
         printed = compiled
         compiled, rotations = fallback_rotations(compiled, hybrid=True)
+        if leaf is not None:
+            # Beside a declared leaf an explicit Ross-Selinger field is an override the leaf must see.
+            from .full_leaf_overlay import leaf_scopes
+            rotations = leaf_scopes(printed.get("submitted_full_run"), hybrid=True)
         selection = compiled_comparator(compiled)
     except Refused as error:
         raise ValueError(error.reason) from error
@@ -166,7 +177,7 @@ def build_hybrid_request(policy_json: Dict[str, Any], *, compiled, verifier_pin,
     return _build_request(policy_json, model=model, readout=readout, hybrid=bound, fallback=rotations or None,
                           **({"provider": provider} if provider is not None else {}),
                           **({"full_primitive": full_primitive} if full_primitive is not None else {}), **request_args,
-                          **({"aqft_hybrid": aqft} if aqft is not None else {}))
+                          **({"aqft_hybrid": aqft} if aqft is not None else {}), **({"leaf": leaf} if leaf is not None else {}))
 
 
 def bind_provider_hybrid(provider, document, *, lean_source: bytes, selection=None):
@@ -267,6 +278,33 @@ def archive_primitive_of(priced: List[Dict[str, Any]]) -> Optional[Dict[str, Any
     return json.loads(json.dumps(FULL_PRIMITIVE_SELECTIONS[name]))
 
 
+def leaf_of(compiled: Any) -> Optional[Dict[str, Any]]:
+    """The PhaseProduct leaf a readout-route export prints (`phase_leaf.LEAF_KEY`, a rotations or cma leaf), as the
+    compiled object, or None: no leaf, or the uniform leaf (the legacy `submitted_primitive` path). Refused by
+    `phase_leaf`'s classes. Raises `ValueError`."""
+    from . import phase_leaf
+    leaf = phase_leaf.printed_leaf(compiled)
+    return None if leaf is None else json.loads(json.dumps(compiled[phase_leaf.LEAF_KEY]))
+
+
+def without_leaf(compiled: Any) -> Any:
+    """The export without its leaf key (`phase_leaf.without_leaf`): the very object when it has none."""
+    from . import phase_leaf
+    return phase_leaf.without_leaf(compiled)
+
+
+def leaf_label_of(priced: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The declared PhaseProduct leaf a request's panels were priced with (the results contract's leaf label: form and
+    method, or a cma leaf's maxError, maxLeafBits and rest): None when no panel carries a leaf block; the declaration
+    when every PhaseProduct panel (`panel.leaf`) and every full panel (`fullRun.leaf`) carries one, all from the same
+    declaration (their realised parameters may differ: each board prices its own circuit). The publisher writes it on
+    the stored rows and keys a leaf variant by it; the request carries it on the panels only. Raises `ValueError`."""
+    blocks = [((p.get("panel") or {}).get("fullRun") or {}).get("leaf") if p.get("board") == "full"
+              else (p.get("panel") or {}).get("leaf") for p in priced if p.get("board") != "ptp"]
+    label = mapping.check_leaf_pairing(blocks)
+    return None if label is None else json.loads(json.dumps(label))
+
+
 def aqft_of(compiled: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The approximate-QFT driver a readout-route export carries, checked by ForShor's rule names
     (`intake_v2.compiled_aqft`), or None. Raises `ValueError`."""
@@ -327,7 +365,7 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
 def check_sliced_request(sliced: Any, *, policy, pair, hybrid, primitive, full_primitive, aqft, aqft_hybrid, fallback,
-                         provider) -> None:
+                         provider, leaf=None) -> None:
     """A bit-sliced adder is priced on a PhaseProduct band policy on the coherent run, the semiclassical readout, the QFT
     design and the composed design; beside anything else it is refused by name (`R:sliced-*`), never priced as something
     it is not. The intake refuses the same pairs from the source and the compiled export, earlier; this is the request's
@@ -341,7 +379,8 @@ def check_sliced_request(sliced: Any, *, policy, pair, hybrid, primitive, full_p
         raise ValueError("R:sliced-tree: the bit-sliced adder is a PhaseProduct band-policy option, not a tree's")
     if policy.mode != pair:
         raise ValueError("R:sliced-ptp: the bit-sliced adder is a PhaseProduct option, not a PhaseTripleProduct policy's")
-    for key, present, what in (("hybrid", hybrid is not None, "the HRS-PP-hybrid comparator"),
+    for key, present, what in (("leaf", leaf is not None, "a PhaseProduct leaf"),
+                               ("hybrid", hybrid is not None, "the HRS-PP-hybrid comparator"),
                                ("primitive", bool(primitive), "a standalone synthesis primitive"),
                                ("full-primitive", full_primitive is not None, "the full-board primitive"),
                                ("aqft", aqft is not None or aqft_hybrid is not None, "an approximate-QFT driver"),
@@ -521,7 +560,7 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
                    archive_commit, accepted_ids, evaluation_key, base_generation, number, forshor=None,
                    readout=None, full_run=None, primitive_from=None, primitive=None, preparation=None,
                    primitive_evidence=None, hybrid=None, full_primitive=None, fallback=None,
-                   pp_preparation=None, aqft=None, aqft_hybrid=None, provider=None, sliced=None,
+                   pp_preparation=None, aqft=None, aqft_hybrid=None, provider=None, leaf=None, sliced=None,
                    log=lambda s: None):
     # First, before any evidence lookup or any pricing: a compiled selection this pipeline cannot convert is
     # reported, never priced as the default, and no part of a request is built for it. A selection that DOES
@@ -534,17 +573,22 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
     # A rotation-fallback selection's rotations are split off first and priced as the expected price at
     # `mapping.DESIGN_DELTA`, like any full-run design; a selection without them is returned by the split as it is.
     from .fallback_overlay import split_rotations
+    # Beside a declared leaf an explicit Ross-Selinger step or family field is an override the leaf must see.
+    leaf_rotations = None
+    if leaf is not None:
+        from .full_leaf_overlay import leaf_scopes
+        leaf_rotations = leaf_scopes(full_run)
     full_run, rotations = split_rotations(full_run)
     if rotations and fallback:
         raise ValueError("a rotation-fallback selection is passed once, in the selection or beside the hybrid")
-    fallback = fallback or rotations or None
+    fallback = fallback or leaf_rotations or rotations or None
     design = full_run_design.design_of(full_run)
     eng = engine.load()
     policy = eng.tables.Policy.from_json(policy_json)
     if sliced is not None:
         check_sliced_request(sliced, policy=policy, pair=eng.tables.PAIR, hybrid=hybrid, primitive=primitive,
                              full_primitive=full_primitive, aqft=aqft, aqft_hybrid=aqft_hybrid, fallback=fallback,
-                             provider=provider)
+                             provider=provider, leaf=leaf)
     if primitive_from is not None and (not isinstance(primitive_from, str) or not re.fullmatch(r"[0-9a-f]{40}", primitive_from)
                                         or primitive_from == head_sha or primitive_from not in accepted_ids):
         raise ValueError("a full-only variant needs a different accepted primitive entry")
@@ -571,6 +615,17 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
         raise ValueError("an aqft driver on the reference multiplication is priced without a hybrid, a primitive (standalone or "
                          "full-board) or a fallback (on the "
                          "hybrid it is the hybrid's cuts); beside a full-run QFT design both are priced in its block")
+    # A declared PhaseProduct leaf (the compiled `forshor.phase-leaf/v1` object) is priced on the PhaseProduct and the full
+    # panel at `mapping.DESIGN_DELTA`, the submission's only rows. The uniform leaf is the catalyticB2 primitive and never arrives here.
+    leaf_decl = None
+    if leaf is not None:
+        from . import phase_leaf
+        leaf_decl = phase_leaf.leaf_of_selection(leaf)
+        if primitive or full_primitive is not None or pp_preparation is not None:
+            raise ValueError("R:leaf-twice: a PhaseProduct leaf is not priced beside a synthesis primitive")
+        if aqft is not None:
+            raise ValueError("R:leaf-aqft: a PhaseProduct leaf is not priced beside an approximate-QFT driver on the "
+                             "reference multiplication")
     if aqft_hybrid is not None and hybrid is None:
         raise ValueError("a hybrid's aqft key needs the hybrid")
     if aqft_hybrid is not None and (full_primitive is not None or primitive):
@@ -600,6 +655,10 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
     pr_url = f"https://github.com/{SUBMISSIONS_REPO}/pull/{pull_number}"
     priced = []
     for delta in mapping.DELTA_KEYS:
+        # A declared rotations or cma leaf is priced and published at `mapping.DESIGN_DELTA` only, on both boards; its
+        # rows are absent at the other three deltas, with no substitute price.
+        if leaf_decl is not None and delta != mapping.DESIGN_DELTA:
+            continue
         # A hybrid's full-board row exists at `mapping.HYBRID_DELTA` only; at the other three deltas only its other
         # boards are priced, with none of the full board's keywords. Without a hybrid every delta prices every board.
         on = boards if hybrid is None or delta == mapping.HYBRID_DELTA else [b for b in boards if b != "full"]
@@ -629,6 +688,8 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
                                     **({"primitive": pp_primitive, "preparation": pp_preparation[delta]}
                                        if pp_primitive is not None else {}),
                                        **({"aqft": aqft} if aqft is not None else {}),
+                                    # The PhaseProduct leaf on every board at every delta; without one no keyword.
+                                    **({"leaf": leaf_decl} if leaf_decl is not None else {}),
                                     # The bit-sliced adder is priced on every board and delta the request prices, composed
                                     # with whichever of the readout and the design the same call carries. Without one no
                                     # keyword is passed, as for every option above.
@@ -645,7 +706,7 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
                 rules["readout"] = readout["ruleSha256"]
                 # It also keeps the design rule labels it was published under (`readout_pins.as_recorded_design`).
                 from .readout_pins import as_recorded_design
-                views = as_recorded_design(views)
+                views = as_recorded_design(views, readout["verifierPin"])
         for board in on:
             log(f"priced {board} {delta}")
             detail = mapping.panel_path(epoch, head_sha, board, delta)
@@ -666,6 +727,10 @@ def _build_request(policy_json, *, model, store, head_sha, pull_number, github_l
     aqft_key = archive_aqft_of(priced, aqft_hybrid)
     if (aqft_key is None) != (aqft is None and aqft_hybrid is None):
         raise ValueError("the aqft driver was not priced on the full board")
+    # The leaf is on every PhaseProduct and full panel, from this declaration; the request carries it there and nowhere
+    # else (the publisher labels the stored rows with it).
+    if leaf_label_of(priced) != (None if leaf_decl is None else leaf_decl.label()):
+        raise ValueError("the PhaseProduct leaf was not priced on every panel")
     adder = archive_adder_of(priced)
     if (adder is None) != (sliced is None):
         raise ValueError("R:sliced-unpriced: the bit-sliced adder was not priced on every panel of the request")

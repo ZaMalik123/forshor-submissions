@@ -71,7 +71,11 @@ without the readout declaration is refused before anything is built, with a
 message that starts *submittedFullRunDesign is not accepted as written* and names
 the line and the cause. The standalone synthesis primitives are attested and
 priced locally only: hosted intake refuses them, naming the selector, and they
-get no score. The full option matrix, the QFT design rules and three checked
+get no score. The one exception is the full-board primitive,
+`def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2` in exactly that
+shape on the PhaseProduct board: `check` builds such a file with the readout
+(`--balanced --readout submitted`) whatever its readout, and it is priced on the full
+order-finding board and on its PhaseProduct row. The full option matrix, the QFT design rules and three checked
 examples are in the participant starter pack:
 `evaluation/starter/pack/SUBMISSION_FORMAT.md`, section 2.
 

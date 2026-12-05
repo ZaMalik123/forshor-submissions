@@ -312,7 +312,7 @@ def test_a_convertible_full_run_profile_is_accepted_and_carries_its_design(profi
     bound(monkeypatch)
     v = qualify(measured, publisher, monkeypatch, tmp_path)
     monkeypatch.setattr(request, "build_measured_request", lambda policy_json, **kw: seen.update(kw) or _payload())
-    write = lambda v, **kind: archived.update(kind) or {"path": "p", "commit": "c" * 40, "added": True}
+    write = lambda v, check=None, **kind: archived.update(kind) or {"path": "p", "commit": "c" * 40, "added": True}
     assert publish(with_profile(v, profile), tmp_path, qualified_in_run=True, archive_write=write)["published"]
     assert seen["compiled"][intake_v2.FULL_RUN_KEY] == {"schema": SELECTION_SCHEMA, "profile": profile}
     assert "design" not in seen

@@ -417,10 +417,10 @@ def test_a_published_measured_submission_is_archived_as_the_measured_result(meas
     (checkout / archive_policy.INDEX_PATH).parent.mkdir(parents=True)
     handed = {}
 
-    def write(v, **kind):
+    def write(v, check=None, **kind):
         handed.update(kind)
         archive_policy.write_policy(checkout, v, login="tester", pull=PULL, head_sha=HEAD, run_id=RUN,
-                                    source=v["leanSource"], **kind)
+                                    source=v["leanSource"], check=check, **kind)
         return {"path": f"{archive_policy.DIR}/{HEAD}", "commit": "c" * 40, "added": True}
 
     result = intake_v2.publish_verification(receipt, login="tester", pull=PULL, url="http://x", token="t",

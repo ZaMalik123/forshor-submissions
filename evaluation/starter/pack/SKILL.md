@@ -136,7 +136,7 @@ The submission file, `TableGeneration/Submission/Policy.lean` (PP; bands take 1 
 python starter.py template my_pp_policy.json --out Policy.lean --forshor /path/to/ForShor
 ```
 
-A PhaseProduct file written by `starter.py template` ends with the bit-sliced adder declaration `def slicedAdd : Bool := true` (a new submission's default: every shifted add is priced as one adder of width `w2 - sh`; the line is inert to Lean and ForShor and is read by the submission checks and hosted intake). Delete the line to price shifted adds the legacy way. It is a PhaseProduct, band-policy option, refused by name (`R:sliced-*`) in a PhaseTripleProduct or tree file and beside the HRS-PP-hybrid comparator, an approximate-QFT driver, a synthesis primitive or method or a catalytic phase-product step; `SUBMISSION_FORMAT.md` section 2, "The bit-sliced adder". A PhaseTripleProduct file has no such line.
+A PhaseProduct file written by `starter.py template` ends with the bit-sliced adder declaration `def slicedAdd : Bool := true` (a new submission's default: every shifted add is priced as one adder of width `w2 - sh`; the line is inert to Lean and ForShor and is read by the submission checks and hosted intake). Delete the line to price shifted adds the legacy way. It is a PhaseProduct, band-policy option, refused by name (`R:sliced-*`) in a PhaseTripleProduct or tree file and beside the HRS-PP-hybrid comparator, an approximate-QFT driver, a synthesis primitive or method, a catalytic phase-product step or a PhaseProduct leaf (`R:sliced-leaf`: delete the `slicedAdd` line to declare a leaf); `SUBMISSION_FORMAT.md` section 2, "The bit-sliced adder". A PhaseTripleProduct file has no such line.
 
 ForShor's Lean library is `ForShor`; `--forshor` checks the library name in your checkout. For a manual verifier build, use the operational pin in the submissions repository's `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout.
 
@@ -336,8 +336,9 @@ published panel carries. Whatever hosted intake refuses is refused by name, with
 
 **The full-board primitive.** `def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2`, in that exact shape, on a
 file built on the readout route, replaces each rotation of a PhaseProduct leaf with a kick into the run's one phase-gradient
-register, at a fixed worst-case T, and is priced on the full order-finding board, alone, beside a full-run design or beside
-the streamed comparator (a design or the comparator at δ = 1e-2 only). It is refused beside a catalytic phase-product step.
+register, at a fixed worst-case T, and is priced on the full order-finding board, alone (on the coherent or the
+semiclassical readout), beside a full-run design or beside the streamed comparator (a design or the comparator at
+δ = 1e-2 only). The hosted verifier builds a file that declares it on the readout route whatever its readout. It is refused beside a catalytic phase-product step.
 This pack's local pricing does not price it: check it with `./forshor check`, and read its price on the boards.
 
 **Synthesis methods beside the streamed comparator.** Two combinations are shipped (`SUBMISSION_FORMAT.md` section 2,

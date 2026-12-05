@@ -184,6 +184,12 @@ def hybrid_print_case(*declarations, imports=(), measured=True, **axes):
 #: mixed tree (explicit nodes beside band tables) with the hybrid, whose census is its own recursion's.
 PRINT_ONLY = {
     "hybrid-mixed": ({}, (COMPARATOR_IMPORT,), (SEMICLASSICAL, COMPARATOR), {"comparator": True}),
+    # the approximate-QFT driver on the hybrid, on the mixed tree: the driver's cuts are folded into the hybrid's slots, whose
+    # census is the tree's own recursion
+    "hybrid-driver-mixed": ({}, (COMPARATOR_IMPORT, AQFT_IMPORT),
+                            (SEMICLASSICAL, COMPARATOR, "def submittedAqftDriver : Shor.AqftDriver := "
+                                                        "{ work := .directCT 85, dataCarry := .arithmeticCT 85 }"),
+                            {"comparator": True, "aqft": True}),
     # the scaled-QFT route B (it builds the a = -M member under a catalytic comparator family, a design, so only on the
     # semiclassical readout: Lean refuses it beside the coherent one), the flag-carry Step 3 and the approximate-CT cuts, on the
     # bands tree, measured and coherent

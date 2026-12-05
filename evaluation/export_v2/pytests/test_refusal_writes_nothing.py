@@ -115,10 +115,10 @@ def archive_into(checkout, order):
     """The production writer (`archive_policy.write_policy`) on a real checkout, recording when it was reached."""
     (checkout / archive_policy.INDEX_PATH).parent.mkdir(parents=True)
 
-    def write(v, **kind):
+    def write(v, check=None, **kind):
         order.append(("archive", kind))
         archive_policy.write_policy(checkout, v, login="tester", pull=PULL, head_sha=HEAD, run_id=RUN,
-                                    source=v["leanSource"], **kind)
+                                    source=v["leanSource"], check=check, **kind)
         return {"path": f"{archive_policy.DIR}/{HEAD}", "commit": "c" * 40, "added": True}
     return write
 

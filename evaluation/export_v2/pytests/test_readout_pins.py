@@ -27,7 +27,7 @@ from export_v2.canon import canonical_json  # noqa: E402
 DATA = Path(__file__).parent / "data"
 HEAD = "7ad16dbe4eaf2a4751d40aa2a966631e727812ba"
 OLD = ("3a2b878c7e6194e182e10ad9bc06dec90e027a06", "892db5df3fba435e93509499862f804dc95d65faaa21aace116775f735f70903")
-NEW = ("ca934108f733b51cd5c5098cb131074c346cf6ca", "ea5949aadea3fde89a0904f412396a14f1192ebc3d3da1e145588a590564ec38")
+NEW = ("3ed5646037137fe27be2c25c07d350c784424fb1", "f3092cf75699273d750a4f930787a158a1d097ccf38db754f7e6f048c399b604")
 #: canonical sha256 of `request["priced"]` (rows and panels, every board and delta) for this receipt, as the earlier
 #: publisher (forshor-submissions 471ba21 at ForShor 3a2b878) priced it offline (its recorded pricing of head
 #: 7ad16dbe4eaf): the archived receipt must still price to exactly these bytes.
@@ -137,14 +137,15 @@ def policy(archived):
 def test_the_two_pairs():
     # Fails if the current pin or readout rule moves without this literal, or the recorded pair is edited.
     assert readout_pins.current_pair() == NEW
-    assert set(readout_pins.RECORDED_READOUT_PAIRS) == {OLD}
+    assert OLD in readout_pins.RECORDED_READOUT_PAIRS     # the exact set, with the ca93410 pair, is in test_readout_pins_ca.py
 
 
 def test_the_ledger_is_the_snapshot():
     # Fails if an object is dropped from (or a block is added to) the ledger without moving the snapshot it was read
-    # from: 21 measured receipts at 86b6457, 20 distinct evidence objects (8 at 9904f4a + 12 after it).
-    assert readout_pins.RECORDED_SNAPSHOT == "86b6457a6274ba67531492d9780055baab93140c"
-    assert len(readout_pins.RECORDED_READOUT_EVIDENCE) == 20
+    # from: 43 measured receipts at 1eb9222, 42 distinct evidence objects (8 at 9904f4a + 12 after it under the first
+    # pair, 22 under the later recorded pair).
+    assert readout_pins.RECORDED_SNAPSHOT == "1eb922262215c91bcf42e57bcf0c6613cea3bad0"
+    assert len(readout_pins.RECORDED_READOUT_EVIDENCE) == 42
     assert R2_LEDGER_9904F4A < readout_pins.RECORDED_READOUT_EVIDENCE
 
 
@@ -317,3 +318,4 @@ def test_a_later_receipt_prices_byte_identically_to_the_pre_e10_publisher(later)
     assert {readout_pins.pair_of(p["verification"]["readout"]) for p in panels} == {OLD}
     rules = {p["fullRun"]["readoutQft"]["componentRules"]["readout"] for p in panels if (p.get("fullRun") or {}).get("readoutQft")}
     assert rules == ({OLD[1]} if full_run else set())
+

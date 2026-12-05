@@ -88,6 +88,17 @@ def submitted_comparator(repo: Path) -> bool:
     return declared_comparator((Path(repo) / SUBMISSION).read_text(encoding="utf-8"))
 
 
+def submitted_phase_leaf(repo: Path) -> bool:
+    """Whether the submission in `repo` declares a PhaseProduct leaf other than the default (`.rotations m` with m not
+    Ross-Selinger, `.uniform` or `.cma`). ForShor prints a leaf, and catalyticB2's selector for `.uniform`, only with
+    `--balanced --readout submitted`, so a declared leaf takes `--qualify-readout` whatever its readout. Same recogniser
+    as the CI source gate (`policy_source.declared_leaf`); `ValueError` for a leaf declaration it does not accept, and the
+    verifier then refuses before Lean, as for `submitted_readout`."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_leaf
+    return declared_leaf((Path(repo) / SUBMISSION).read_text(encoding="utf-8")) is not None
+
+
 #: `evaluation/intake_v2.py`'s `BUILD_FAILED` and `MULTI_CAUSE_CHARS` (that file is not imported here; a test holds the
 #: two copies equal).
 BUILD_FAILED = "ForShor's build of the policy template failed: "
@@ -117,6 +128,17 @@ def submitted_coherent_design(repo: Path) -> bool:
     sys.path.insert(0, str(HERE.parent))
     from scripts.ci.policy_source import declared_coherent_design
     return declared_coherent_design((Path(repo) / SUBMISSION).read_text(encoding="utf-8"))
+
+
+def submitted_full_board_primitive(repo: Path) -> bool:
+    """Whether the submission in `repo` declares the full-board primitive in its shipped form
+    (`def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2`, or `.adaptiveB3` written the same way). The
+    intake prices catalyticB2 only on the readout route's build, whatever the readout, and refuses adaptiveB3 there by
+    name, so either takes `--qualify-readout`. Same recogniser as the intake (`policy_source.declared_full_board_primitive`);
+    any other mention of `submittedPrimitive` is False here and keeps the intake's standing refusal."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_full_board_primitive
+    return declared_full_board_primitive((Path(repo) / SUBMISSION).read_text(encoding="utf-8")) is not None
 
 
 def check(name: str, ok: bool, details: str) -> Dict[str, str]:
@@ -252,11 +274,13 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
     elif all(c["status"] == "success" for c in checks) and not preflight:
         forshor = env.get("FORSHOR_TREE")
         sto = env.get("STO_TREE") or str(repo)
-        readout, unreadable, hybrid, coherent_design = None, None, False, False
+        readout, unreadable, hybrid, coherent_design, primitive, leaf = None, None, False, False, False, False
         try:
             readout = submitted_readout(repo)
             hybrid = submitted_comparator(repo)
             coherent_design = submitted_coherent_design(repo)
+            primitive = submitted_full_board_primitive(repo)
+            leaf = submitted_phase_leaf(repo)
         except ValueError as error:
             unreadable = str(error)
         except OSError as error:
@@ -271,11 +295,11 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
             cmd = intake or [env.get("ENGINE_PYTHON") or sys.executable, str(HERE.parent / "evaluation" / "intake_v2.py")]
             cmd = cmd + ["--lean-policy", str(repo / SUBMISSION), "--login", env.get("TABLE_GEN_LOGIN") or "local-check", "--no-publish", "--tree", sto, "--forshor-tree", forshor,
                          "--workdir", str(out_dir / "work"), "--verification-out", str(receipt_path), "--out", str(result_path)]
-            if readout == "semiclassical" or hybrid or coherent_design:
+            if readout == "semiclassical" or hybrid or coherent_design or primitive or leaf:
                 # The ONE conditional flag, and the one that makes the two-job flow able to carry a measured result:
                 # without it the build is coherent and the receipt has no `localReadoutQualification`, so the
-                # publisher has nothing to establish an origin for. A coherent submission adds nothing here and its
-                # command is byte-identical to the one this job has always run.
+                # publisher has nothing to establish an origin for. A coherent submission that declares none of these
+                # adds nothing here and its command is byte-identical to the one this job has always run.
                 cmd += ["--qualify-readout"]
             if summary_data is not None:
                 cmd += ["--summary", str(repo / SUMMARY)]

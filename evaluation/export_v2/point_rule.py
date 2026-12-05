@@ -551,6 +551,14 @@ def kernel_record(policy_json: Dict[str, Any], kernel: Dict[str, Any], cross: Di
             "exact_ladder": kernel["exactLadder"], "kernel": kernel, "crossCheck": cross}
 
 
+def _kernel_pin_ok(commit: Any, pinned: str) -> bool:
+    """Whether a kernel record built at ForShor `commit` is accepted under the pinned verifier `pinned`: the pin itself,
+    or the verifier pin of a recorded earlier readout pair (`readout_pins.RECORDED_READOUT_PAIRS`). A published
+    row keeps the kernel proof it was published with after the pin moves; a record at any other revision is refused."""
+    from .readout_pins import RECORDED_READOUT_PAIRS
+    return commit == pinned or any(commit == pin for pin, _ in RECORDED_READOUT_PAIRS)
+
+
 def check_kernel_record(rec: Any, policy_json: Dict[str, Any], n: int, forshor_commit: str) -> Optional[str]:
     """Why `rec` is not a general-path record for `policy_json` at width `n` from the kernel at `forshor_commit`, or None.
     The kernel's fields must be complete (both theorems, the pinned commit, the board width, a ladder), and the
@@ -565,7 +573,7 @@ def check_kernel_record(rec: Any, policy_json: Dict[str, Any], n: int, forshor_c
     if kernel["theorems"] != list(KERNEL_THEOREMS) or kernel["statement"] != BOARD_CHECK_STATEMENT \
             or kernel["width"] != n or n != BOARD_WIDTH:
         return "the kernel record does not name board_check and board_ladder at the board width"
-    if kernel["forshorCommit"] != forshor_commit:
+    if not _kernel_pin_ok(kernel["forshorCommit"], forshor_commit):
         return f"the kernel ran at ForShor {str(kernel['forshorCommit'])[:9]}, not the pinned verifier {forshor_commit[:9]}"
     if kernel["ladderModuleSha256"] != hashlib.sha256(ladder_module(kernel["exactLadder"]).encode()).hexdigest():
         return "the ladder module the kernel built is not the one for the recorded ladder"
@@ -662,7 +670,7 @@ def check_tree_kernel_record(rec: Any, policy_json: Dict[str, Any], forshor_comm
     if kernel["theorems"] != list(TREE_THEOREMS) or kernel["statement"] != BOARD_TABLES_STATEMENT \
             or kernel["width"] != BOARD_WIDTH:
         return "the kernel record does not name board_tables and the tree's widths at the board width"
-    if kernel["forshorCommit"] != forshor_commit:
+    if not _kernel_pin_ok(kernel["forshorCommit"], forshor_commit):
         return f"the kernel ran at ForShor {str(kernel['forshorCommit'])[:9]}, not the pinned verifier {forshor_commit[:9]}"
     if widths_module_sha256 is not None and kernel["widthsModuleSha256"] != widths_module_sha256:
         return "the widths module the kernel built is not this tree's"

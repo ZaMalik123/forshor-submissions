@@ -822,9 +822,9 @@ class ComparatorSelector(unittest.TestCase):
     SHIPPED_ONLY = (f'the HRS-PP-hybrid comparator is accepted only in its shipped form `{HYBRID}` ({SHAPE}), on the '
                     'PhaseProduct board')
     APPROX_ONLY = (f'`submittedHybridApproxCT` is accepted only beside `{HYBRID}`, as one structure literal on the line of '
-                   'its declaration that sets only cutoff slots -- `t1`, `t2`, `t5` to `some (.truncated t)` or '
-                   '`some (.leadingBit t)`, `wide`, `carry`, `accum`, `low` to `some t` (each may be `none`) -- with t a '
-                   f'numeral, as {SHAPE}')
+                   'its declaration that sets only cutoff slots -- `t1`, `t2`, `t5` to `some (.truncated t)`, '
+                   '`some (.leadingBit t)` or `some (.classic m)`, `wide`, `carry`, `accum`, `low` to `some t` (each may '
+                   f'be `none`) -- with t and m numerals, as {SHAPE}')
 
     def src(self, body, head=None, board='PolicySubmission'):
         return f'{self.HEAD if head is None else head}namespace {board}\n{body}\ndef points := #[1, 2, 3]\nend {board}\n'
@@ -950,6 +950,27 @@ class ComparatorSelector(unittest.TestCase):
                    '{ t2 := some (Shor.HybridCut.leadingBit 12) }'):
             with self.subTest(ct=ct):
                 validate(self.src(self.HYBRID + f'\ndef submittedHybridApproxCT : Shor.HybridApproxCT := {ct}'))
+
+    def test_the_classic_cut_is_accepted_on_the_work_and_data_slots_only(self):
+        # ApproxQFT's order-truncated plan is a `HybridCut` Lean accepts in t1/t2/t5, the cut the driver's `classic m`
+        # folds into. Fails if the direct form stays refused, or if the classic cut is admitted where Lean has no such
+        # constructor (the comparator's members are numerals) or in a malformed spelling.
+        for ct in ('{ t1 := some (.classic 60), t5 := some (.classic 60) }',
+                   '{ t1 := some (.classic 60), t2 := some (.classic 60), t5 := some (.classic 60) }',
+                   '{ t2 := some (Shor.HybridCut.classic 7), wide := some 85 }',
+                   '{ t1 := some (.classic 60), t2 := some (.leadingBit 85), t5 := some (.truncated 85) }'):
+            with self.subTest(ct=ct):
+                validate(self.src(self.HYBRID + f'\ndef submittedHybridApproxCT : Shor.HybridApproxCT := {ct}'))
+        expected = f'{self.PREFIX}5, {self.APPROX_ONLY}'
+        for ct in ('{ wide := some (.classic 60) }', '{ t1 := some (.classic) }', '{ t1 := some (.classic m) }',
+                   '{ t1 := some (.classical 60) }', '{ t1 := .classic 60 }', '{ t1 := some (.classic 60 7) }',
+                   '{ t1 := some (.classic -1) }'):
+            with self.subTest(ct=ct):
+                self.assertEqual(self.refusal(self.src(
+                    self.HYBRID + f'\ndef submittedHybridApproxCT : Shor.HybridApproxCT := {ct}')), expected)
+        self.assertEqual(self.refusal(self.src(
+            'def submittedHybridApproxCT : Shor.HybridApproxCT := { t1 := some (.classic 60) }')),
+            expected.replace('line 5', 'line 4'))
 
     def test_the_comparator_qft_family_is_accepted_beside_the_hybrid(self):
         # Fails if the `comparator` family stays refused by name beside the shipped hybrid.

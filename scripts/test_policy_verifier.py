@@ -415,6 +415,8 @@ class OptionalSummary(unittest.TestCase):
 
 DESIGN = "def submittedDesign : Shor.SubmissionDesign := { readout := .coherent }\n"
 MEASURED = "def submittedDesign : Shor.SubmissionDesign := { readout := .semiclassical }\n"
+B2 = "def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2\n"
+B3 = "def submittedPrimitive : Shor.PrimitiveSynthesis := .adaptiveB3\n"
 
 
 def with_design(text, declaration):
@@ -516,6 +518,41 @@ class ReadoutQualification(unittest.TestCase):
         self.assertIn("submittedComparator", result["checks"][-1]["details"])
         self.assertIsNone(argv, "no build was started")
 
+    def test_a_declared_phase_leaf_asks_for_the_readout_build_whatever_its_readout(self):
+        # ForShor prints a PhaseProduct leaf (and the uniform leaf's catalyticB2 selector) only with `--balanced --readout
+        # submitted`. Production change that would fail this: routing a coherent leaf submission to the ordinary build.
+        for value in (".rotations .fallback", ".rotations .direct", ".uniform", ".cma ⟨25, 5, by decide, by decide, by decide⟩",
+                      ".cma ⟨25, 5, by decide, by decide, by decide⟩ (some 24) .mixedFallback"):
+            leaf = f"def submittedPhaseLeaf : Shor.PhaseLeaf := {value}\n"
+            for text in (with_design(PP, leaf), with_design(PP, MEASURED + leaf)):
+                self.setUp()
+                code, result, argv = self.run_pv(text)
+                self.assertEqual((code, result["status"]), (0, "success"), value)
+                self.assertIn("--qualify-readout", argv, value)
+                self.assertTrue(pv.submitted_phase_leaf(self.repo))
+        # the explicit default prints nothing and takes the build an omitted leaf takes
+        self.setUp()
+        code, result, argv = self.run_pv(with_design(PP, "def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .rossSelinger\n"))
+        self.assertEqual((code, result["status"]), (0, "success"))
+        self.assertNotIn("--qualify-readout", argv)
+        self.assertFalse(pv.submitted_phase_leaf(self.repo))
+
+    def test_a_leaf_form_the_gate_refuses_refuses_before_anything_is_built(self):
+        # Fails if the verifier picks a build for a leaf it cannot read: rest without maxLeafBits, the leaf beside
+        # catalyticB2, a second declaration.
+        for text, anchor in (
+                ("def submittedPhaseLeaf : Shor.PhaseLeaf := .cma ⟨25, 5, by decide, by decide, by decide⟩ .fallback\n", "R:leaf-rest"),
+                ("def submittedPhaseLeaf : Shor.PhaseLeaf := .uniform\n"
+                 "def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2\n", "R:leaf-twice"),
+                ("def submittedPhaseLeaf : Shor.PhaseLeaf := .uniform\ndef submittedPhaseLeaf : Shor.PhaseLeaf := .uniform\n",
+                 "submittedPhaseLeaf")):
+            self.setUp()
+            code, result, argv = self.run_pv(with_design(PP, text))
+            self.assertEqual((code, result["status"]), (1, "failure"))
+            self.assertEqual(result["checks"][-1]["name"], "policy-source")
+            self.assertIn(anchor, result["checks"][-1]["details"])
+            self.assertIsNone(argv, "no build was started")
+
     def test_a_comparator_declared_twice_refuses_before_anything_is_built(self):
         # the double-declaration audit. Fails if the verifier builds a file that declares the scratch default and the hybrid together.
         twice = ("def submittedComparator : Shor.ComparatorChoice := .scratch\n"
@@ -525,6 +562,44 @@ class ReadoutQualification(unittest.TestCase):
         self.assertEqual(result["checks"][-1]["name"], "policy-source")
         self.assertIn("`submittedComparator` is declared twice", result["checks"][-1]["details"])
         self.assertIsNone(argv, "no build was started")
+
+    def test_the_full_board_primitive_asks_for_the_readout_build_whatever_its_readout(self):
+        # catalyticB2 is priced only on the readout route's build, and adaptiveB3 is refused there by name. Production
+        # change that would fail this: selecting the flag only for the semiclassical readout, a comparator or a coherent
+        # design, so that a coherent catalyticB2 policy is refused at intake while the same tables on a tree publish.
+        omitted = self.run_pv(PP)[2]
+        for line in (B2, B3):
+            for text in (with_design(PP, line), with_design(PP, DESIGN + line), with_design(PP, MEASURED + line)):
+                self.setUp()
+                code, result, argv = self.run_pv(text)
+                self.assertEqual((code, result["status"]), (0, "success"))
+                self.assertEqual(argv, omitted + ["--qualify-readout"], text)
+                self.assertTrue(pv.submitted_full_board_primitive(self.repo))
+
+    def test_a_primitive_off_its_shipped_form_takes_the_build_it_always_did(self):
+        # Production change that would fail this: recognising `submittedPrimitive` by its token, which would send the
+        # default, a mis-shaped or a misplaced declaration down another build instead of the intake's standing refusal.
+        omitted = self.run_pv(PP)[2]
+        for text in (with_design(PP, "def submittedPrimitive : Shor.PrimitiveSynthesis := .rossSelinger\n"),
+                     with_design(PP, "  " + B2), with_design(PP, "private " + B2), with_design(PP, B2 + B2),
+                     with_design(PP, "def submittedPrimitive : Shor.PrimitiveSynthesis :=\n  .catalyticB2\n"),
+                     with_design(PP, "-- " + B2), PP + B2, with_design(PTP, B2)):
+            self.setUp()
+            self.assertEqual(self.run_pv(text)[2], omitted, text)
+            self.assertFalse(pv.submitted_full_board_primitive(self.repo), text)
+
+    def test_the_primitive_recogniser_is_the_intakes(self):
+        # Fails if the verifier job and the intake disagree about which line declares the full-board primitive.
+        sys.path.insert(0, str(Path(pv.__file__).resolve().parents[1] / "evaluation"))
+        import intake_v2
+        for text in (PP, with_design(PP, B2), with_design(PP, "  " + B2), PP + B2, with_design(PP, MEASURED + B2)):
+            (self.repo / pv.SUBMISSION).write_text(text)
+            self.assertEqual(pv.submitted_full_board_primitive(self.repo), intake_v2.full_board_primitive_declared(text) is not None)
+        (self.repo / pv.SUBMISSION).write_text(with_design(PP, B3))
+        self.assertTrue(pv.submitted_full_board_primitive(self.repo))
+        with self.assertRaises(intake_v2.Refused) as caught:
+            intake_v2.full_board_primitive_declared(with_design(PP, B3))
+        self.assertTrue(caught.exception.reason.startswith("R:exclusive:"))
 
 
 class RefusalDetails(unittest.TestCase):

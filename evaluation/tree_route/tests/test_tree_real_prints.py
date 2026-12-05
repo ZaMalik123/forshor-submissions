@@ -36,7 +36,7 @@ def recorded(case):
 
 
 def test_a_real_print_is_recorded_for_every_selector_that_needs_the_lowerer_record():
-    assert {"hybrid-measured", "hybrid-coherent", "hybrid-driver", "hybrid-mixed", "driver",
+    assert {"hybrid-measured", "hybrid-coherent", "hybrid-driver", "hybrid-mixed", "hybrid-driver-mixed", "driver",
             "hybrid-route-leafY-measured", "hybrid-route-extendedHalf-measured", "hybrid-flag-carry-measured",
             "hybrid-flag-carry-coherent", "hybrid-cuts-measured", "hybrid-cuts-coherent"} <= set(RECORDED)
 
