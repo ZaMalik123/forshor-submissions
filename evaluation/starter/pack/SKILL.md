@@ -44,9 +44,9 @@ Every board is ranked by the score **Q × T** (qubits times T count, lower is be
 |---|---|---|
 | PhaseProduct (PP) | a banded PP policy in `Policy.lean` | T of one phase product at the exact widths the board derives; Q the peak of one product |
 | PhaseTripleProduct (PTP) | a banded PTP policy in `Policy.lean` | T of one triple product at exact widths (digital triple-product leaf); Q the peak of one triple product |
-| Full order finding | a PP policy: the board prices any k; **submitted as the Lean file `Policy.lean`** (bands k ≤ 8), which ForShor builds (the `ForShor` tag) | single-run T of Shor's order-finding circuit on the IR ForShor prints under `--balanced`; Q its peak (12,890 base registers plus the policy's extra) |
+| Full order finding | a PP policy that is already on the PhaseProduct board: the board prices any k; **submitted as the Lean file `Policy.lean`** (bands k ≤ 8), which ForShor builds (the `ForShor` tag) | single-run T of Shor's order-finding circuit on the IR ForShor prints under `--balanced`; Q its peak (12,890 base registers plus the policy's extra) |
 
-A PP policy enters both the PP board and the full run. They often prefer different policies: price both.
+A policy first enters the PP board. An order-finding submission takes a policy that is already on that board. The two boards often prefer different policies: price both.
 
 The full run is priced on ForShor's IR:
 - exact register widths;
@@ -222,7 +222,7 @@ the design rules and the refusals. The short form:
 | the streamed comparator with synthesis methods on the **coherent** readout, or beside the **approximate-QFT driver** (the two combinations under "Synthesis methods beside the streamed comparator") | **submittable for a score**: ranked on an **expected** T, at δ = 1e-2 |
 | the HRS streamed comparator (`def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid`), with its optional cutoffs (`submittedHybridApproxCT`), its scaled-QFT route (`submittedScaledCatalyticRoute`) and the `comparator` QFT family | **submittable for a score** in the shipped forms only: verified and priced by hosted intake; its full order-finding row is published and ranked at δ = 1e-2 only (its PhaseProduct rows at all four deltas) |
 | `def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2` built on the readout route (`--balanced --readout submitted`), alone, beside a full-run design or beside the streamed comparator | **submittable for a score** on the full order-finding board, in that one shipped form: verified and priced by hosted intake; its T is a fixed worst case, not an expectation; not beside a catalytic phase-product step |
-| a **tree submission** (`namespace TreePolicySubmission`, `def policy : ShorTreeSubmission`): a table chosen per call of the recursion rather than per width | **submittable for a score** on the PhaseProduct and full order-finding boards; it takes every design option above, exactly as a policy does (the list is under "Tree submissions") |
+| a **tree submission** (`namespace TreePolicySubmission`, `def policy : ShorTreeSubmission`): a table chosen per call of the recursion rather than per width | **submittable for a score** on the PhaseProduct board (an order-finding submission takes a tree that is already on that board); it takes every design option above, exactly as a policy does (the list is under "Tree submissions") |
 | the standalone synthesis primitive `.adaptiveB3`, and `.catalyticB2` off the readout route (the PhaseProduct and PhaseTripleProduct boards) | **local only; does not publish**: attested and priced locally; not accepted by hosted intake; no score |
 | anything else, including any precision other than δ = 1e-2 | refused, naming what it found |
 

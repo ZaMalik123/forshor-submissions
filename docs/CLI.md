@@ -28,7 +28,8 @@ The CLI fetches main from the fixed upstream submission repository, checks all
 committed and working changes, then prepares a generated checker checkout inside
 the checkout's Git metadata. The verifier, scoring configuration, adapters, and
 scientific model come from the fetched main commit. Only the editable submission
-file and allowed Lean helpers are copied into that checker. Symlinks and changes
+file is copied into that checker, with its Lean helpers when the submission is not a policy file.
+A policy file may change only `Policy.lean` and `summary.tex`. Symlinks and changes
 outside the submission boundary are rejected.
 
 A policy submission may also carry an optional LaTeX summary,

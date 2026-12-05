@@ -13,7 +13,7 @@ is not a submission. There are three boards, each ranked separately by **Q × T*
 |---|---|---|---|
 | PhaseProduct (PP), Q × T of one phase product at n = 2048 | a banded PP policy in `Policy.lean` | Python (Qualtran costing) at the **exact** widths, which the board derives | the policy's tables and thresholds, through the policy check |
 | PhaseTripleProduct (PTP), the same for a triple product | a banded PTP policy in `Policy.lean` | Python (Qualtran costing) at exact widths, digital triple-product leaf | the policy's tables and thresholds at exact widths, through the PhaseTripleProduct harness (ForShor's `Shor.PTP`); ForShor also proves a gate-level recursion following the policy correct, at the scan and at the exact widths (O2, O5; with the suite's own Toffoli+Rz+Toffoli sandwich leaf, not the board's digital leaf) |
-| Full order finding, Q × T (single-run T) of Shor's order-finding circuit at n = 2048 | a PP policy (site policy JSON; submitted as the Lean file `Policy.lean`) | the IR ForShor prints under `--balanced`, priced exactly: exact register widths, the balanced split for unequal operands, m2048, Step 4 `cmpLtNW`, 4095 modular multiplications | ForShor's operational verifier (`ShorPolicySubmission`, C1 to C4 by `decide +kernel`, `policy_submission_correct`) |
+| Full order finding, Q × T (single-run T) of Shor's order-finding circuit at n = 2048 | a PP policy that is already on the PhaseProduct board (site policy JSON; submitted as the Lean file `Policy.lean`) | the IR ForShor prints under `--balanced`, priced exactly: exact register widths, the balanced split for unequal operands, m2048, Step 4 `cmpLtNW`, 4095 modular multiplications | ForShor's operational verifier (`ShorPolicySubmission`, C1 to C4 by `decide +kernel`, `policy_submission_correct`) |
 
 **Trust, in one line.** The T counts are Qualtran's, counted in Python, and *not proved in Lean*; Q is a formula over the policy's widths (ForShor has
 checked it in Lean for the boards' own policies, not for yours). Lean proves the structure: the tables, the thresholds and the widths (and, for the full run, ForShor's
@@ -54,7 +54,7 @@ python starter.py examples --check     # prices every example and compares with 
   with your own. Different bands may carry different tables of the same k, selected per width band. Do not declare widths.
   If you declare a width ladder, the board ignores it and shows a notice (see
   `examples/declared_ladder_ignored.policy.json`).
-* **Full order finding:** the same PP policy. **What you submit is one Lean file, `TableGeneration/Submission/Policy.lean`**
+* **Full order finding:** a PP policy that is already on the PhaseProduct board. To add a new policy, submit it to the PhaseProduct challenge first. **What you submit is one Lean file, `TableGeneration/Submission/Policy.lean`**
   (a pull request may change that file and, optionally, a LaTeX summary of your policy in `TableGeneration/Submission/summary.tex`, and nothing else; see `SKILL.md`, "Optional LaTeX Summary", and the template `examples/summary.tex`). Write it by hand from `templates/Policy.lean` (ForShor's shipped template, from
    `21e129a`, with this challenge's submission limits), or generate it with `python starter.py template my_pp_policy.json --out Policy.lean`.
    A PhaseProduct file written by `starter.py template` ends with `def slicedAdd : Bool := true`, the bit-sliced adder (every shifted add is priced

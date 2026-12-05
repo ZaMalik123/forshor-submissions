@@ -46,7 +46,7 @@ Declaring widths directly (for instance, any width at or above the exact one) is
 ## 2. The submission file `Policy.lean` (and the full order-finding board)
 
 A submission is this one Lean file, `Policy.lean`, holding the policy: for PhaseProduct a ForShor `ShorPolicySubmission` (bands with 2 ≤ k ≤ 8), for PhaseTripleProduct a ForShor `PTPPolicy` in `namespace PTPPolicySubmission` (bands with 2 ≤ k ≤ 8; the format is `templates/ptp.Policy.lean`, ForShor's `PTPPolicyTemplate.lean`, and `starter.py template` writes it from a PTP site policy). Either kind may have at most 256 bands. The namespace the file declares says which board it is for. Both are built by ForShor (`lake build PolicySubmission forshor_policy_submission`, or `lake build PTPPolicySubmission forshor_ptp_policy_submission`) after ForShor's lexical gate; the PhaseTripleProduct files are in ForShor `main` from `349849e` (PR #83), not in the pinned `21e129a`, which is otherwise unchanged by them.
-The full order-finding board prices every PP policy (section 1). ForShor's Lean library is `ForShor`. For a manual verifier build, use the submissions repository's operational pin in `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout. If you write the file by hand, these rules apply:
+The full order-finding board prices the PP policies that are already on the PhaseProduct board (section 1). ForShor's Lean library is `ForShor`. For a manual verifier build, use the submissions repository's operational pin in `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout. If you write the file by hand, these rules apply:
 
 * **One file: `TableGeneration/Submission/Policy.lean`, the only file a pull request must change** (the optional `TableGeneration/Submission/summary.tex`, section 6, is the only other file it may carry), at most 1,000,000 bytes. For ForShor's build it is
   copied to `ForShor/ShorVerification/Submission/PolicyTemplate.lean` (ForShor's name for the file); nothing else in the ForShor tree changes.
@@ -711,7 +711,7 @@ GitHub (`gh auth login`) first:
    hourly and daily limits.
 5. When it passes, **Publish Verified Results** prices the policy (section 3; for the semiclassical readout and a QFT design,
    the measured circuit, with the design on the full order-finding board at δ = 0.01), publishes its rows and panels to the
-   boards, archives the policy, comments on the pull request and closes it without merging. `./forshor submit` then prints
+   board of its challenge, archives the policy, comments on the pull request and closes it without merging. `./forshor submit` then prints
    the row's name and boards. Whatever you send, quote the `starter.py price` output you got for the same policy as JSON (and, for a full-run policy, the `forshor-doc` output), and name the pack's build date
 (`MANIFEST.json`). The boards' numbers are the ones that count.
 
@@ -773,6 +773,6 @@ printed document's `lowerer` record. A driver on a tree without the comparator c
 
 `./forshor check` runs the tree route's checks on such a file (source, kernel, the printed document and its kernel
 binding, an independent Python check, the board rules, the policy check of the bands, the price and the qubit proof).
-An accepted tree is published and ranked like a policy, on both boards, by Q × T. On the PhaseProduct board its Q is the
+An accepted tree is published and ranked like a policy, on the PhaseProduct board, by Q × T. An order-finding submission takes a tree that is already on that board. On the PhaseProduct board its Q is the
 kernel-checked live peak (unless the tree declares `.catalyticB2`, whose row ranks the primitive's own Q); on the full
 board its Q is kernel-checked only when the tree declares no circuit-design option, and is evaluated otherwise.

@@ -14,7 +14,7 @@ ForShor's `Submission/TreePolicyTemplate.lean`) and a writer from plain data
 (`evaluation/starter/pack/harness/tree_to_template.py`, the same as `evaluation/tree_route/starter.py`).
 
 **Tree submissions are published and ranked like band policies.** A PhaseProduct-board check whose bands the policy
-check accepted is publishable; `intake_v2.py --publish-from` publishes it on both boards (`evaluation/tree_route/publish.py`),
+check accepted is publishable; `intake_v2.py --publish-from` publishes it on the PhaseProduct board (`evaluation/tree_route/publish.py`); an order-finding submission takes a tree that is already on that board,
 and its rows rank by T, Q and Q × T in the same tables as every other row. See "Publication" below.
 
 ## What runs
