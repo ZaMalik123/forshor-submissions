@@ -12,7 +12,7 @@ outcome that is not a clean pass is a stop, and the class says what the particip
                  to the submission (empty output, unknown wording, errors only in files the platform owns).
 
 Text a submission can print (a `trace` message, a string literal quoted in an error) never decides a class on its own: limit
-wordings are read from the first line of an error diagnostic located in the stage's own files, a killed process is read from its
+wordings are read from the start of the first line of an error diagnostic located in the stage's own files, a killed process is read from its
 exit status, and a wording that is not recognised is a `TOOL` stop, never a verdict.
 """
 from __future__ import annotations
@@ -31,13 +31,15 @@ VERDICT, LIMIT, TOOL, DETERMINISTIC = "verdict", "limit", "tool", "deterministic
 #: of it and the executable that prints it. An error anywhere else (a dependency, a platform file) is not about the submission.
 BUILD_FILES = ("TreePolicyTemplate.lean", "TreePolicyCheck.lean", "TreePolicyMain.lean")
 
-# Lean's own limit wordings, read from the FIRST line of an error diagnostic of the stage's files (never from other lines, which can quote
-# a string a submission wrote). Each is (pattern, class, label).
+# Lean's own limit wordings, read ONLY at the start of the first line of an error diagnostic of the stage's files, after the `error: <file>.lean:L:C: ` prefix
+# (with the `(kernel) ` or `(deterministic) ` prefix Lean prints), by `match`: a message that merely mentions a wording (a type error quoting it) is not a limit.
+# Each is (pattern, class, label).
+_PREFIX = r"(?:\((?:kernel|deterministic)\)\s+)?"
 _LIMIT_WORDINGS = (
-    (re.compile(r"excessive memory consumption detected", re.I), LIMIT, "memory"),
-    (re.compile(r"maximum recursion depth has been reached|deep recursion detected", re.I), DETERMINISTIC, "recursion depth"),
-    (re.compile(r"maximum number of heartbeats|\(deterministic\) timeout|deterministic timeout", re.I), DETERMINISTIC, "heartbeat"),
-    (re.compile(r"^\(kernel\) interrupted", re.I), TOOL, "interruption"),
+    (re.compile(_PREFIX + r"excessive memory consumption detected", re.I), LIMIT, "memory"),
+    (re.compile(_PREFIX + r"(?:maximum recursion depth has been reached|deep recursion detected)", re.I), DETERMINISTIC, "recursion depth"),
+    (re.compile(_PREFIX + r"(?:deterministic timeout|timeout at\b|maximum number of heartbeats)", re.I), DETERMINISTIC, "heartbeat"),
+    (re.compile(r"\(kernel\)\s+interrupted", re.I), TOOL, "interruption"),
 )
 # Faults of the machine or the toolchain, read from the first line of an error diagnostic and from stderr: the stop is a TOOL stop.
 _ENVIRONMENT = re.compile(r"no space left on device|permission denied|failed to fetch|object file .* does not exist|unknown module prefix"
@@ -172,7 +174,7 @@ def judge(record: Dict[str, Any], *, source: str, files: Sequence[str], failure:
     mine = _mine(errors, files)
     for error in mine:                                              # Lean's own limits, in the stage's own files
         for pattern, fault, label in _LIMIT_WORDINGS:
-            if pattern.search(error.first_line):
+            if pattern.match(error.first_line):
                 if fault == LIMIT:
                     return Outcome(LIMIT, "memory", f"memory limit ({memory_mb} MB)", error.first_line[:200])
                 return Outcome(fault, None, f"Lean's {label} limit was reached" if fault == DETERMINISTIC else f"Lean was interrupted ({label})",
