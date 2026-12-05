@@ -227,7 +227,7 @@ async function finalize({ github: client, context, core, outcome,
     }
     if (outcome === 'failure' && readStale()) {
       await finishCheck(github, context, state, 'failure', 'Verification out of date',
-        'The verification rules changed on main while this submission was verified (not a verdict on your policy). A re-run reuses the old starting point; close and reopen the PR, or push a new commit, to verify against current main.');
+        'The verification rules changed on main while this submission was verified (not a verdict on your policy). A re-run of this verification reuses the old starting point and cannot clear it; push a new commit to this PR (a new commit starts a new check against the current main).');
       await tellPublicationIncomplete({ github, context, core, state, author: current.user?.login, cause: 'stale' });
       return;
     }

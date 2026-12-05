@@ -7,7 +7,7 @@ run-name: restart:${{ inputs.run_id }}${{ inputs.dry_run && ' (dry run)' || '' }
 # trusted scripts loaded from main (admission, publication) are current. So a run
 # whose base predates a change to a verification input is refused here: it could only
 # repeat the old rules, and the publisher would refuse its result as stale. The author
-# closes and reopens the PR or pushes. A change to the workflow file alone does not
+# pushes a new commit, which starts a new check against the current main. A change to the workflow file alone does not
 # alter the identity: the re-run is allowed (with a warning that it keeps the old limits).
 on:
   workflow_dispatch:

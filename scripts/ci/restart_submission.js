@@ -76,7 +76,7 @@ async function restart({ github: client, context, core, runId, dryRun = false, i
     const list = inputsMoved.slice(0, 8).join(', ');
     throw new Error(`Run ${id} started from base ${baseSha.slice(0, 8)}; main is ${mainSha.slice(0, 8)} and ${inputsMoved.length} verification input(s) changed since `
       + `(${list}). A re-run reuses the old rules and its result could not be published (stale verification). `
-      + `Ask ${pr.user.login} to close and reopen PR #${pr.number} or push a new commit, or re-run with allow_stale_base.`);
+      + `Ask ${pr.user.login} to push a new commit to PR #${pr.number} (a new commit starts a new check against the current main), or re-run with allow_stale_base.`);
   }
   const note = `Run ${id} (attempt ${run.run_attempt}, ${run.conclusion}) for PR #${pr.number} by ${pr.user.login} at ${run.head_sha.slice(0, 8)}.`;
   if (dryRun) {
