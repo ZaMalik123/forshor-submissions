@@ -20,7 +20,7 @@ and nothing else: NO archive table, DP-library table, seeded planner policy or S
     explanatory header in ptp_template_header.txt);
   * examples/forshor_dropin.policy.json and forshor_upstream_scan.policy.json are pack inputs (in pack/examples), not copied from the engine:
     ForShor `21e129a`'s own printed documents for its shipped template, `lake exe forshor_policy_submission --balanced` and the default width scan
-    (printed 2026-11-08; both price to the same T as the documents the engine carries, and add the `negation` and `negate_charge` fields);
+    (both price to the same T as the documents the engine carries, and add the `negation` and `negate_charge` fields);
   * examples/board_snapshot.json: the rows of the boards at delta = 0.01 (name, T, Q, Q x T per board), so `starter.py price` can say where a policy would
     rank. By default the rows are the starting policies priced by the pack's own engine. `--seed` (the exporter's epoch input, forshor.epoch-input/v2) takes them from a
     results seed instead: pass only a seed that lists just the starting policies (the exporter with `--kmy-only`), or the snapshot would show the scores of the policies the challenge removed;
