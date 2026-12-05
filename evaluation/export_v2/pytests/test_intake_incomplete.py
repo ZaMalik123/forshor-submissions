@@ -1,17 +1,16 @@
 """intake_v2: a resource stop is an UNFINISHED RUN, never a verdict on the policy.
 
-Owner priority 2026-11-24: "being able to handle and correctly differentiate incorrect policies
-from correct policies is the priority". A timeout or a memory stop says nothing about the policy,
+A timeout or a memory stop says nothing about the policy,
 so it must not be reported in the same class as a refusal (the policy is bad) or as an
 infrastructure fault (the harness is bad). `Incomplete` is that third class: exit 2 with a `stage`
 and the sentence "This is not a verdict on the policy.", no success receipt, no mutated results.
 
-Two gaps this pins, both found by the refusal-cause census for this release:
+Two properties this pins:
 
-  * F2 - the OUTER wall-clock stop escaped `verify_submission` as `subprocess.TimeoutExpired` and
-    was reported with no stage and no not-a-verdict sentence, indistinguishable from a KeyError bug;
-  * C18 - the incomplete-stage allow-list was two inline string literals, so a resource stop the
-    harness named differently would have been reported as a refusal of the policy.
+  * the OUTER wall-clock stop never escapes `verify_submission` as a bare `subprocess.TimeoutExpired`: it carries
+    a stage and the not-a-verdict sentence, so it cannot be mistaken for a bug in the code;
+  * the incomplete-stage allow-list is tied to the stages `memcap` can report, so a resource stop the harness
+    names differently cannot be reported as a refusal of the policy.
 
 Every test names the production change that would make it fail.
 """

@@ -389,7 +389,7 @@ def test_without_the_converter_a_full_run_key_keeps_its_standing_refusal(measure
     # --- the converter-present branch, which is this tree: refused by name, on the topology.
     with pytest.raises(intake_v2.Refused) as present:
         publish({**deepcopy(v), "printed": printed}, tmp_path, qualified_in_run=True)
-    # Reworded 2026-11-24 in participant terms (no internal module names). Production change that would fail this:
+    # Production change that would fail this:
     # reverting the wording, or naming anything but the topology that was asked for.
     assert present.value.reason == (
         "full-run selection 'quotient-exact' selects the multiplier topology 'quotient_stream', which is not the "
