@@ -1,16 +1,15 @@
 # tcost: the T-count cost model
 
-`tcost` prices a ShorTableOptimization recursion policy by the Qualtran gate counts of the
+`tcost` prices a table-multiplication recursion policy by the Qualtran gate counts of the
 recursive phase product it induces. The counts are converted to T. This file explains the
-construction, its certification and its trust model. The trust model was written for the
-`tcount` branch of STO, where this T is the leaderboard score; upstream `main` has no such
-score, and the sections on the verifier, leaderboard and CI jobs describe that branch only.
+construction, its certification and its trust model. The trust model describes a pipeline in which
+this T is the ranked score, and the sections on the verifier, leaderboard and CI jobs describe that pipeline.
 
 ## Verified table in, T count out
 
 ```text
 # the formally verified table(s) of a built checkout (`lake build TableGeneration` done):
-python -m tcost.tcount --lean <ShorTableOptimization checkout> --mode PhaseProduct --k 3 [--k 5 ...] [--delta 0.01 | --eps 1e-12] [--n 2048]
+python -m tcost.tcount --lean <checkout with the Lean tables> --mode PhaseProduct --k 3 [--k 5 ...] [--delta 0.01 | --eps 1e-12] [--n 2048]
 
 # the same tables from archived verifier output, or a whole width-banded policy:
 python -m tcost.tcount --operations results/policies/<id>/operations.json --mode PhaseProduct --k 3
@@ -33,7 +32,7 @@ python -m tcost.tcount --policy policy.json      # any format tcost.tables.polic
   n range; `--out` writes the full JSON report. About 2.5 s per run, mostly the Qualtran
   import.
 
-## Lineage (ResearchSkills Q01 / Q02)
+## Lineage
 
 The construction is copied from **Lean-To-Qualtran** and generalized:
 
@@ -56,7 +55,7 @@ The score is a Qualtran closed form evaluated at n. It never comes from a decomp
 * `bloqs.SymbolicPhaseProduct(mode, chain)` gives level `i` the width symbol `w_i`
   (`w_0 = n`). Qualtran's `QECGatesCost` and `CNOTCount` are then small polynomials in
   `(n, w_1, …, w_d)`. For example, the golden PhaseProduct reference policy
-  (`scripts/fixtures/reference_policies.json`, chain k = 6, 3, 2, 2, 2; the 19d683c library's optimum, 68,819,254 T) gives
+  (`scripts/fixtures/reference_policies.json`, chain k = 6, 3, 2, 2, 2; the library's optimum, 68,819,254 T) gives
   `rotation = 1485·w5²`, `and = 226·w1 + 418·w2 + 440·w3 + 1320·w4 + 1485·w5² + 3960·w5 − 6364`,
   with `w1 = Max(⌊n/6⌋ + 42, n − 5⌊n/6⌋ + 41) + 1`. Regenerate with
   `python -m tcost.score <policy.json>`.
@@ -64,7 +63,7 @@ The score is a Qualtran closed form evaluated at n. It never comes from a decomp
   `tables.width_form` runs Lean's width scan on three integers per slot, because every slot
   width is `max(T + c_T, L + c_L, c_0)` with `L = ⌊w/k⌋` and `T = w − (k−1)L`. So each
   relation is `1 + Max(⌊w/k⌋ + a, w − (k−1)⌊w/k⌋ + b[, c])`, at most three terms. (Nesting
-  sympy `Max` naively grows combinatorially; that was the earlier slowdown.)
+  sympy `Max` naively grows combinatorially.)
 * `score_policy` substitutes n: about 0.001–0.03 s per policy at n = 2048 (in process; the
   CLI's wall time is dominated by importing Qualtran, about 2 s). The closed form is labelled
   EXACT, and `valid_n` is the *maximal contiguous window* around the scored n (searched within
@@ -179,13 +178,10 @@ Pair levels with k ≥ 3 have child widths of 14–41 bits even at w = 5, and a 
 
 `scripts/test_tcost.py` and `scripts/test_tcount_backend.py` are the fast subset that CI
 runs in a trusted job. They include golden T values and ladders of the reference policies
-(`scripts/fixtures/`), currency pins, the signed diagonal check, and every adversarial case
-from the 2026-10-12 audit. The audit's surviving mutants (T formula, width off-by-one,
-unsigned sign bit) now fail them.
+(`scripts/fixtures/`), currency pins, the signed diagonal check, and adversarial cases that mutate the T formula, the width and the sign bit: each mutant fails them.
 
-ResearchSkills `bloq_gate.py` (HG9) specs are in `certification/specs/`, each carrying its
-exact regenerate command, and their witnesses are in `certification/results/`. `bloq_gate.py` is not part of this
-repository: only the author can regenerate these witnesses. Everyone can read and validate them:
+The certification specs are in `certification/specs/`, each carrying its exact regenerate command, and their witnesses are in `certification/results/`. Regenerating them needs the `bloq_gate.py` tool, which is not part of this
+repository; everyone can read and validate the witnesses:
 
 * The φ = 0 specs (`pair_k2_w4`, `pair_k2k2_w4`, `triple_k2_w2`) **PASS**. At φ = 0 every
   leaf cell is skipped, so they certify the arithmetic and extension scaffold and clean
@@ -196,7 +192,7 @@ repository: only the author can regenerate these witnesses. Everyone can read an
 
 ## Trust model (who can influence a ranked number)
 
-This section applies when `tcost` is part of a ranking pipeline (the `tcount` branch). A user of this folder as a
+This section applies when `tcost` is part of a ranking pipeline. A user of this folder as a
 cost tool needs only `tcost.lean` (the nonce protocol) from it.
 
 Submissions are untrusted Lean code; the verifier builds them. The defences:
