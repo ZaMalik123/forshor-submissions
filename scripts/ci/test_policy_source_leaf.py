@@ -193,6 +193,37 @@ class LeafBesideDesigns(unittest.TestCase):
                                head=self.FULL))
         self.assertNotIn("R:leaf-design", str(caught.exception))
 
+    def where_design(self, *fields):
+        return "def submittedFullRunDesign : Shor.FullRunDesign where\n" + "\n".join(f"  {f}" for f in fields)
+
+    def test_a_where_design_beside_a_leaf_is_read_as_the_same_record_as_the_brace_literal(self):
+        # Fails if `_leaf_design_problem` reads the `where` form as a non-literal again (`_declared_value` drops the
+        # keyword, so a `startswith('where')` test can never fire): an offered override written with `where` beside a
+        # rotations or cma leaf must pass exactly as its brace form does.
+        for value in (".rotations .fallback", f".cma {CEILING}"):
+            for fields in (("step2 := some .fallback",), ("step2 := some .fallback", "dataRotations := some .direct")):
+                ps.validate(source(self.MEASURED, self.where_design(*fields), leaf(value), head=self.FULL))
+
+    def test_a_topology_in_the_where_form_is_still_refused_as_leaf_design(self):
+        # Fails if the `where` branch is placed before the `_LEAF_DESIGN_TOKENS` check (or returns early), so a topology or a
+        # selectiveKick step passes beside a leaf once it is written with `where`.
+        for value in (".rotations .fallback", f".cma {CEILING}"):
+            for fields in (("multiplier := .quotientStream",), ("step2 := some .fallback", "multiplier := .splitCompare"),
+                           ("step4 := some .selectiveKick",)):
+                with self.assertRaisesRegex(ValueError, "R:leaf-design"):
+                    ps.validate(source(self.MEASURED, self.where_design(*fields), leaf(value), head=self.FULL))
+
+    def test_a_where_design_that_is_not_plain_fields_is_still_refused_as_leaf_design(self):
+        # Fails if the `where` branch accepts a design it cannot read: a field spread or copied from another record (which
+        # may carry a topology), a name that is no field of the record, or text that sets no field. The brace form of a
+        # profile (`quotientCatalytic`) is refused the same way.
+        for fields in (("step2 := some .fallback", "__ := Shor.FullRunDesign.quotientCatalytic"),
+                       ("step2 := some .fallback", "with Shor.FullRunDesign.quotientCatalytic"),
+                       ("topology := .reference",), ("Shor.FullRunDesign.quotientCatalytic",)):
+            for value in (".rotations .fallback", f".cma {CEILING}"):
+                with self.assertRaisesRegex(ValueError, "R:leaf-design.*not a structure literal"):
+                    ps.validate(source(self.MEASURED, self.where_design(*fields), leaf(value), head=self.FULL))
+
     def test_a_leaf_on_the_coherent_readout_is_admitted(self):
         # Fails if the gate refuses a rotations or cma leaf on the coherent readout, reference or hybrid.
         head = HEAD + CMP_IMPORT

@@ -587,6 +587,12 @@ def _leaf_line(text):
 _LEAF_DESIGN_TOKENS = re.compile(r"(?<![\w'])(multiplier|quotientStream|splitCompare|selectiveKick)(?![\w'])")
 
 
+#: Every field of Lean's `Shor.FullRunDesign` record; a `where` design beside a leaf may name only these.
+_FULL_RUN_RECORD_FIELDS = (
+    'multiplier', 'data', 'work', 'scratch', 'exponent', 'dataRotations', 'workRotations', 'scratchRotations',
+    'exponentRotations', 'step1', 'step2', 'step4', 'step5', 'comparator', 'comparatorRotations', 'synthesis')
+
+
 def _leaf_design_problem(text):
     """Why the declared full-run design is not one a rotations or cma leaf is priced beside, or None: it names a
     multiplier topology or a `selectiveKick` step, or it is not a structure literal (a qualified profile or a name, which
@@ -598,7 +604,16 @@ def _leaf_design_problem(text):
     value = _declared_value(residual.split('\n'), number - 1) or ''
     if (hit := _LEAF_DESIGN_TOKENS.search(value)):
         return f'the full-run design names `{hit[0]}`'
-    if value.strip() and not (value.strip().startswith('{') or value.strip().startswith('where')):
+    # `_declared_value` drops the `where` keyword, so the form is read off the declaration itself. A `where` design is the
+    # same record as the brace literal (Lean elaborates both to a `FullRunDesign`), so it is held to the same reading:
+    # plain `field := value` lines of the record, nothing copied or spread.
+    first, end = _declaration_span(residual.split('\n'), number - 1)
+    where = re.search(r":=|(?<![\w'])where(?![\w'])", '\n'.join(residual.split('\n')[first:end]))
+    if where and where[0] == 'where':
+        if value.strip() and (problem := _design_literal_problem(value, True, _FULL_RUN_RECORD_FIELDS)) is not None:
+            return f'the full-run design `{value.strip()}` is not a structure literal ({problem})'
+        return None
+    if value.strip() and not value.strip().startswith('{'):
         return f'the full-run design `{value.strip()}` is not a structure literal (a profile may set a multiplier topology)'
     return None
 
