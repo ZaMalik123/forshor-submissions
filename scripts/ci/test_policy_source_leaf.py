@@ -41,6 +41,8 @@ class ShippedForms(unittest.TestCase):
             f".cma {CEILING} (some 24) .mixedFallback": {"form": "cma", "units": 25, "scale": 5, "maxLeafBits": 24,
                                                          "rest": "mixed_fallback"},
             f".cma {CEILING} none": {"form": "cma", "units": 25, "scale": 5, "maxLeafBits": None, "rest": "ross_selinger"},
+            f".cma {CEILING} none .rossSelinger": {"form": "cma", "units": 25, "scale": 5, "maxLeafBits": None,
+                                                  "rest": "ross_selinger"},
         }
         for value, want in cases.items():
             text = source(leaf(value))
@@ -94,6 +96,19 @@ class Refusals(unittest.TestCase):
         # Fails if `rest` is admitted without the cutoff it is the method of (Lean's `leafRest`).
         self.refused(source(leaf(f".cma {CEILING} .fallback")), "R:leaf-rest")
         self.refused(source(leaf(f".cma {CEILING} none .fallback")), "R:leaf-rest")
+        for method in (".mixedFallback", ".direct", "Shor.RotationBackend.fallback"):
+            self.refused(source(leaf(f".cma {CEILING} none {method}")), "R:leaf-rest")
+
+    def test_default_rest_without_max_leaf_bits_is_the_bare_declaration(self):
+        # Fails if the gate refuses `none .rossSelinger` (any spelling of the default method) with R:leaf-rest, as the
+        # `if m['none'] and m['rest']` form did: Lean's `leafRest` is `.cma _ none r => r == .rossSelinger`, so the default
+        # `rest` is valid and prints nothing; the declaration must equal the bare `.cma ⟨..⟩` one (same export binding).
+        bare = ps.declared_leaf(source(leaf(f".cma {CEILING}")))
+        for value in (f".cma {CEILING} none .rossSelinger", f"Shor.PhaseLeaf.cma {CEILING} none Shor.RotationBackend.rossSelinger",
+                      f".cma {CEILING} none Shor.RotationBackend.rossSelinger", f"Shor.PhaseLeaf.cma {CEILING} none .rossSelinger"):
+            text = source(leaf(value))
+            self.assertEqual(ps.declared_leaf(text), bare, value)
+            ps.validate(text)
 
     def test_a_non_default_leaf_beside_catalytic_b2_is_refused_by_name(self):
         # Fails if the legacy spelling of the uniform leaf and a leaf that is not the default are both admitted (Lean's

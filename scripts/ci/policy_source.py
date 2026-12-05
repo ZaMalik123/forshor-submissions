@@ -652,7 +652,7 @@ def check_leaf_selector(text):
     elif form == 'uniform':
         declared = {'form': 'uniform'}
     else:
-        if m['none'] and m['rest']:
+        if m['none'] and m['rest'] and m['rest'] != 'rossSelinger':  # Lean's `leafRest`: `.cma _ none r => r == .rossSelinger`
             raise ValueError(f'{LEAF_REFUSAL}: line {number}, R:leaf-rest: `rest` is the method of the leaves wider than '
                              '`maxLeafBits`, so it needs `(some k)`')
         if m['bits'] is not None and int(m['bits']) == 0:
