@@ -402,7 +402,7 @@ def test_forshor_timeout_is_incomplete_not_a_failed_proof(monkeypatch, tmp_path,
             return {"returncode": None, "outcome": "timeout", "reason": f"killed: timeout {timeout:g} s", "signal": None,
                     "stdout": "", "stderr": ""}
         if step == "build":
-            Path(stdout_path).write_text("error: proof failed\n")
+            Path(stdout_path).write_text("error: ./ForShor/ShorVerification/Submission/PolicyTemplate.lean:1:0: proof failed\n")
         return {"returncode": 1, "outcome": None, "reason": None, "signal": None, "stdout": "", "stderr": "proof failed"}
 
     monkeypatch.setattr(intake_v2.subprocess, "run", process)
