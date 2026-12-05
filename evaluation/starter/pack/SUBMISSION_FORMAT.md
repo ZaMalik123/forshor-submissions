@@ -514,8 +514,8 @@ def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .fallback
   ledger in exact fractions and the ranked T. A leaf version of tables you have already published is a separate row beside
   the plain one.
 
-**What is refused, by name:** a leaf together with `submittedPrimitive := .catalyticB2` (`R:leaf-twice`; `.uniform` is that
-primitive); a leaf in a PhaseTripleProduct file (`R:leaf-ptp`); a method for the wider leaves without `(some k)`
+**What is refused, by name:** a leaf other than the default together with `submittedPrimitive := .catalyticB2` (`R:leaf-twice`; `.uniform` is that
+primitive; the explicit default `.rotations .rossSelinger` is omission and is accepted beside it); a leaf in a PhaseTripleProduct file (`R:leaf-ptp`); a method other than Ross-Selinger for the wider leaves without `(some k)`
 (`R:leaf-rest`); `(some 0)` (`R:leaf-max-leaf-bits`); a rotations or cma leaf beside a multiplier topology, a qualified
 profile or a `selectiveKick` step, or beside the HRS-PP-hybrid with any `step4` field (`R:leaf-design`); a rotations or
 cma leaf on the coherent readout beside a full-run design other than the ones offered there (`R:semiclassical`); the

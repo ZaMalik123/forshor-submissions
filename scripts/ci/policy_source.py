@@ -538,8 +538,11 @@ def declared_full_board_primitive(source):
     for earlier in lines[:found[0]]:
         if (m := re.fullmatch(r'namespace[ \t]+(\S+)[ \t]*', earlier)):
             namespace.append(m.group(1))
+        elif re.fullmatch(r'section(?:[ \t]+\S+)?[ \t]*', earlier):
+            namespace.append('')                       # `end` closes the innermost scope, a section included
         elif re.fullmatch(r'end(?:[ \t]+\S+)?[ \t]*', earlier) and namespace:
             namespace.pop()
+    namespace = [name for name in namespace if name]   # a section does not change the namespace
     continued = found[0] + 1 < len(lines) and lines[found[0] + 1][:1].isspace() and lines[found[0] + 1].strip()
     if namespace not in (['PolicySubmission'], ['TreePolicySubmission']) or continued:
         return None
@@ -584,6 +587,12 @@ def _leaf_line(text):
 _LEAF_DESIGN_TOKENS = re.compile(r"(?<![\w'])(multiplier|quotientStream|splitCompare|selectiveKick)(?![\w'])")
 
 
+#: Every field of Lean's `Shor.FullRunDesign` record; a `where` design beside a leaf may name only these.
+_FULL_RUN_RECORD_FIELDS = (
+    'multiplier', 'data', 'work', 'scratch', 'exponent', 'dataRotations', 'workRotations', 'scratchRotations',
+    'exponentRotations', 'step1', 'step2', 'step4', 'step5', 'comparator', 'comparatorRotations', 'synthesis')
+
+
 def _leaf_design_problem(text):
     """Why the declared full-run design is not one a rotations or cma leaf is priced beside, or None: it names a
     multiplier topology or a `selectiveKick` step, or it is not a structure literal (a qualified profile or a name, which
@@ -595,7 +604,16 @@ def _leaf_design_problem(text):
     value = _declared_value(residual.split('\n'), number - 1) or ''
     if (hit := _LEAF_DESIGN_TOKENS.search(value)):
         return f'the full-run design names `{hit[0]}`'
-    if value.strip() and not (value.strip().startswith('{') or value.strip().startswith('where')):
+    # `_declared_value` drops the `where` keyword, so the form is read off the declaration itself. A `where` design is the
+    # same record as the brace literal (Lean elaborates both to a `FullRunDesign`), so it is held to the same reading:
+    # plain `field := value` lines of the record, nothing copied or spread.
+    first, end = _declaration_span(residual.split('\n'), number - 1)
+    where = re.search(r":=|(?<![\w'])where(?![\w'])", '\n'.join(residual.split('\n')[first:end]))
+    if where and where[0] == 'where':
+        if value.strip() and (problem := _design_literal_problem(value, True, _FULL_RUN_RECORD_FIELDS)) is not None:
+            return f'the full-run design `{value.strip()}` is not a structure literal ({problem})'
+        return None
+    if value.strip() and not value.strip().startswith('{'):
         return f'the full-run design `{value.strip()}` is not a structure literal (a profile may set a multiplier topology)'
     return None
 
@@ -639,11 +657,11 @@ def check_leaf_selector(text):
     if consumed.get(LEAF_SELECTOR_NAME) == 'PTPPolicySubmission':
         raise ValueError(f'{LEAF_REFUSAL}: line {number}, R:leaf-ptp: a PhaseProduct leaf is not offered on the '
                          'PhaseTripleProduct board; remove it')
+    if LEAF_SELECTOR_NAME in defaults:      # Lean's `leafTwice p l = (p == .rossSelinger || l.isDefault)`: the explicit default
+        return None                         # leaf is omission, so it passes beside B2 as it does beside anything
     if full_board_b2_declared(text):
         raise ValueError(f'{LEAF_REFUSAL}: line {number}, R:leaf-twice: `submittedPrimitive := .catalyticB2` is the '
                          'uniform leaf (`submittedPhaseLeaf := .uniform`), and a run has one leaf; declare one of them')
-    if LEAF_SELECTOR_NAME in defaults:
-        return None
     m = _LEAF_PARSE.match(line.rstrip())
     form = m['form']
     if form == 'rotations':
@@ -652,7 +670,7 @@ def check_leaf_selector(text):
     elif form == 'uniform':
         declared = {'form': 'uniform'}
     else:
-        if m['none'] and m['rest']:
+        if m['none'] and m['rest'] and m['rest'] != 'rossSelinger':  # Lean's `leafRest`: `.cma _ none r => r == .rossSelinger`
             raise ValueError(f'{LEAF_REFUSAL}: line {number}, R:leaf-rest: `rest` is the method of the leaves wider than '
                              '`maxLeafBits`, so it needs `(some k)`')
         if m['bits'] is not None and int(m['bits']) == 0:

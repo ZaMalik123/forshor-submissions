@@ -41,6 +41,8 @@ class ShippedForms(unittest.TestCase):
             f".cma {CEILING} (some 24) .mixedFallback": {"form": "cma", "units": 25, "scale": 5, "maxLeafBits": 24,
                                                          "rest": "mixed_fallback"},
             f".cma {CEILING} none": {"form": "cma", "units": 25, "scale": 5, "maxLeafBits": None, "rest": "ross_selinger"},
+            f".cma {CEILING} none .rossSelinger": {"form": "cma", "units": 25, "scale": 5, "maxLeafBits": None,
+                                                  "rest": "ross_selinger"},
         }
         for value, want in cases.items():
             text = source(leaf(value))
@@ -94,11 +96,44 @@ class Refusals(unittest.TestCase):
         # Fails if `rest` is admitted without the cutoff it is the method of (Lean's `leafRest`).
         self.refused(source(leaf(f".cma {CEILING} .fallback")), "R:leaf-rest")
         self.refused(source(leaf(f".cma {CEILING} none .fallback")), "R:leaf-rest")
+        for method in (".mixedFallback", ".direct", "Shor.RotationBackend.fallback"):
+            self.refused(source(leaf(f".cma {CEILING} none {method}")), "R:leaf-rest")
 
-    def test_a_leaf_beside_catalytic_b2_is_refused_by_name(self):
-        # Fails if the legacy spelling of the uniform leaf and a leaf are both admitted (Lean's `leafTwice`).
-        for value in (".uniform", ".rotations .fallback", ".rotations .rossSelinger", f".cma {CEILING}"):
+    def test_default_rest_without_max_leaf_bits_is_the_bare_declaration(self):
+        # Fails if the gate refuses `none .rossSelinger` (any spelling of the default method) with R:leaf-rest, as the
+        # `if m['none'] and m['rest']` form did: Lean's `leafRest` is `.cma _ none r => r == .rossSelinger`, so the default
+        # `rest` is valid and prints nothing; the declaration must equal the bare `.cma ⟨..⟩` one (same export binding).
+        bare = ps.declared_leaf(source(leaf(f".cma {CEILING}")))
+        for value in (f".cma {CEILING} none .rossSelinger", f"Shor.PhaseLeaf.cma {CEILING} none Shor.RotationBackend.rossSelinger",
+                      f".cma {CEILING} none Shor.RotationBackend.rossSelinger", f"Shor.PhaseLeaf.cma {CEILING} none .rossSelinger"):
+            text = source(leaf(value))
+            self.assertEqual(ps.declared_leaf(text), bare, value)
+            ps.validate(text)
+
+    def test_a_non_default_leaf_beside_catalytic_b2_is_refused_by_name(self):
+        # Fails if the legacy spelling of the uniform leaf and a leaf that is not the default are both admitted (Lean's
+        # `leafTwice p l = (p == .rossSelinger || l.isDefault)` is false for them).
+        for value in (".uniform", ".rotations .fallback", ".rotations .mixedFallback", ".rotations .direct",
+                      f".cma {CEILING}", f".cma {CEILING} (some 24) .fallback",
+                      "Shor.PhaseLeaf.rotations Shor.RotationBackend.direct"):
             self.refused(source(leaf(value), B2), "R:leaf-twice")
+            self.refused(source(B2, leaf(value)), "R:leaf-twice")
+
+    def test_the_explicit_default_leaf_beside_catalytic_b2_is_omission(self):
+        # Fails if `check_leaf_selector` tests `full_board_b2_declared` before it returns for the explicit default leaf
+        # (the pre-fix order, which refused this pair with R:leaf-twice): Lean accepts it, `leafTwice` is true for a default
+        # leaf (`OptIn.lean`: "The explicit default leaf is omission"), and the route is exactly the one without the line.
+        for value in (".rotations .rossSelinger", "Shor.PhaseLeaf.rotations Shor.RotationBackend.rossSelinger"):
+            for lines in ((leaf(value), B2), (B2, leaf(value))):
+                text = source(*lines)
+                self.assertIsNone(ps.declared_leaf(text), value)
+                ps.validate(text)
+                self.assertEqual(ps.full_board_b2_declared(ps.strip_lean_comments(text)), True)
+        # the pair reads as the B2 file alone, and the default leaf alone, as before
+        self.assertEqual(ps.declared_leaf(source(B2)), ps.declared_leaf(source(leaf(".rotations .rossSelinger"), B2)))
+        # a default leaf is still refused on the PhaseTripleProduct board, and twice
+        self.refused(source(leaf(".rotations .rossSelinger"), board="PTPPolicySubmission"), "R:leaf-ptp")
+        self.refused(source(leaf(".rotations .rossSelinger"), leaf(".uniform"), B2), "declared twice")
 
     def test_the_driver_pairs_are_refused_by_name(self):
         # Fails if a uniform or cma leaf is admitted beside a driver, or a rotations leaf beside the reference
@@ -158,6 +193,37 @@ class LeafBesideDesigns(unittest.TestCase):
                                head=self.FULL))
         self.assertNotIn("R:leaf-design", str(caught.exception))
 
+    def where_design(self, *fields):
+        return "def submittedFullRunDesign : Shor.FullRunDesign where\n" + "\n".join(f"  {f}" for f in fields)
+
+    def test_a_where_design_beside_a_leaf_is_read_as_the_same_record_as_the_brace_literal(self):
+        # Fails if `_leaf_design_problem` reads the `where` form as a non-literal again (`_declared_value` drops the
+        # keyword, so a `startswith('where')` test can never fire): an offered override written with `where` beside a
+        # rotations or cma leaf must pass exactly as its brace form does.
+        for value in (".rotations .fallback", f".cma {CEILING}"):
+            for fields in (("step2 := some .fallback",), ("step2 := some .fallback", "dataRotations := some .direct")):
+                ps.validate(source(self.MEASURED, self.where_design(*fields), leaf(value), head=self.FULL))
+
+    def test_a_topology_in_the_where_form_is_still_refused_as_leaf_design(self):
+        # Fails if the `where` branch is placed before the `_LEAF_DESIGN_TOKENS` check (or returns early), so a topology or a
+        # selectiveKick step passes beside a leaf once it is written with `where`.
+        for value in (".rotations .fallback", f".cma {CEILING}"):
+            for fields in (("multiplier := .quotientStream",), ("step2 := some .fallback", "multiplier := .splitCompare"),
+                           ("step4 := some .selectiveKick",)):
+                with self.assertRaisesRegex(ValueError, "R:leaf-design"):
+                    ps.validate(source(self.MEASURED, self.where_design(*fields), leaf(value), head=self.FULL))
+
+    def test_a_where_design_that_is_not_plain_fields_is_still_refused_as_leaf_design(self):
+        # Fails if the `where` branch accepts a design it cannot read: a field spread or copied from another record (which
+        # may carry a topology), a name that is no field of the record, or text that sets no field. The brace form of a
+        # profile (`quotientCatalytic`) is refused the same way.
+        for fields in (("step2 := some .fallback", "__ := Shor.FullRunDesign.quotientCatalytic"),
+                       ("step2 := some .fallback", "with Shor.FullRunDesign.quotientCatalytic"),
+                       ("topology := .reference",), ("Shor.FullRunDesign.quotientCatalytic",)):
+            for value in (".rotations .fallback", f".cma {CEILING}"):
+                with self.assertRaisesRegex(ValueError, "R:leaf-design.*not a structure literal"):
+                    ps.validate(source(self.MEASURED, self.where_design(*fields), leaf(value), head=self.FULL))
+
     def test_a_leaf_on_the_coherent_readout_is_admitted(self):
         # Fails if the gate refuses a rotations or cma leaf on the coherent readout, reference or hybrid.
         head = HEAD + CMP_IMPORT
@@ -197,6 +263,60 @@ class LeafBesideDesigns(unittest.TestCase):
         # leaf message (leafDeclaredSemiclassical).
         with self.assertRaisesRegex(ValueError, "R:semiclassical.*the leaf alone is accepted on the coherent readout"):
             ps.validate(source(self.design("{ step2 := some .fallback }"), leaf(f".cma {CEILING}"), head=self.FULL))
+
+PLAIN = HEAD.replace("import ForShor.ShorVerification.Framework.PhaseLeaf\n", "")    # B2 takes no leaf import
+
+
+class FullBoardPrimitiveScopes(unittest.TestCase):
+    """`declared_full_board_primitive` tracks `namespace`/`section` openers and pops on `end`, so an `end` that closes a
+    nested `section` does not close the submission's namespace (it did: a false refusal of valid Lean)."""
+
+    @staticmethod
+    def raw(*body, board="PolicySubmission", close=None):
+        close = f"end {board}\n" if close is None else close
+        return f"{PLAIN}namespace {board}\n" + "".join(f"{line}\n" for line in body) + close
+
+    def recognised(self, text):
+        # Fails if the recogniser does not answer, or the intake gate refuses valid Lean.
+        self.assertEqual(ps.declared_full_board_primitive(text), "catalyticB2", text)
+        ps.validate(text)
+
+    def test_an_empty_section_before_the_declaration_is_recognised(self):
+        # Fails if `end` pops the innermost `namespace` only (the old tracker popped PolicySubmission on the section's
+        # `end`, so the declaration was read outside any namespace and the verifier added no `--qualify-readout`).
+        self.recognised(self.raw("section", "end", B2))
+        self.recognised(self.raw("section", "end", B2, close="end PolicySubmission\n"))
+
+    def test_a_named_section_and_nested_sections_are_recognised(self):
+        # Fails if a named `section Foo` is not pushed, or if `end` does not pop the innermost scope each time.
+        self.recognised(self.raw("section Helpers", "end Helpers", B2))
+        self.recognised(self.raw("section A", "section B", "end B", "end A", B2))
+        self.recognised(self.raw("section A", "section", "end", "end A", "section", "end", B2))
+
+    def test_the_declaration_inside_an_open_section_still_counts_as_in_the_namespace(self):
+        # Fails if a section is read as a different namespace (sections do not change the namespace in Lean).
+        self.recognised(self.raw("section", B2, "end"))
+
+    def test_an_end_with_the_namespace_name_still_closes_the_namespace(self):
+        # Fails if `end PolicySubmission` stops popping: the declaration after it is outside the namespace, so no
+        # recognition (the intake's standing primitive refusal decides), and a section does not save it.
+        for body in (("end PolicySubmission", B2), ("section", "end", "end PolicySubmission", B2),
+                     ("end", B2)):
+            text = f"{PLAIN}namespace PolicySubmission\n" + "".join(f"{l}\n" for l in body)
+            self.assertIsNone(ps.declared_full_board_primitive(text), body)
+
+    def test_a_section_opened_outside_the_namespace_does_not_widen_what_is_recognised(self):
+        # Fails if an extra `end` is absorbed by a section that was never opened (an unbalanced `end` before the
+        # declaration must still leave it outside the namespace), or a reopened namespace is read as the submission's.
+        self.assertIsNone(ps.declared_full_board_primitive(self.raw("end", "end", B2)))
+        self.assertIsNone(ps.declared_full_board_primitive(
+            self.raw("namespace PolicySubmission", B2, close="end PolicySubmission\nend PolicySubmission\n")))
+        self.assertIsNone(ps.declared_full_board_primitive(self.raw("namespace Other", "end Other", "end", B2)))
+
+    def test_a_tree_namespace_with_a_section_is_recognised(self):
+        # Fails if the section handling is applied to the PolicySubmission namespace only.
+        text = self.raw("section", "end", B2, board="TreePolicySubmission")
+        self.assertEqual(ps.declared_full_board_primitive(text), "catalyticB2")
 
 
 if __name__ == "__main__":
