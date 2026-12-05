@@ -93,7 +93,7 @@ class Docs(unittest.TestCase):
         self.assertRegex("Option R, 2026-12-05, D-07, by decision", private)
         documents = list(DOCS) + [ROOT / n for n in (
             "evaluation/INTAKE_FOR_CI.md", "evaluation/export_v2/README.md", "evaluation/starter/README.md", "evaluation/starter/pack/README.md",
-            "evaluation/starter/pack/SUBMISSION_FORMAT.md", "evaluation/starter/pack/SKILL.md", "evaluation/starter/pack/harness/LEAN_CHECKS.md",
+            "evaluation/starter/pack/SUBMISSION_FORMAT.md", "evaluation/starter/pack/SKILL.md", "evaluation/starter/pack/AGENT_RULES.md", "evaluation/starter/pack/harness/LEAN_CHECKS.md",
             "evaluation/starter/pack/examples/README.md", "evaluation/estimator/tcost/README.md")]
         for doc in documents:
             if doc.name == "PROVENANCE.md":
