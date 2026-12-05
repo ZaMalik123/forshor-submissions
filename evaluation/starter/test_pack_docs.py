@@ -7,8 +7,8 @@ from pathlib import Path
 STALE = ["FastMultiplication", "qubitCount", "f9adbe9", "10fe620", "run.sh", "probe-scan", "<LIB>", "PTP suite", "ptp-suite", "policy-mirror",
          "November 1 to December 1", "static-layout formula at exact widths", "sto_site",
          "courtneyjzapata", "port/forshor-21e129a", "ShorTableOptimization_temp", "interim STO fork", "harness/ptp-fast-report",
-         "STO mirror", "STO policy mirror", "STO's table contract", "GeneratorPolicy"]   # the participant-facing name is "policy check" (the site dropped "STO" on 2026-11-14)
-ALLOWED = {"harness/policy_to_template.py": ["FastMultiplication", "qubitCount"]}   # a comment saying the old name no longer exists
+         "STO mirror", "STO policy mirror", "STO's table contract", "GeneratorPolicy"]   # the participant-facing name is "policy check", never "STO"
+ALLOWED = {"harness/policy_to_template.py": ["FastMultiplication", "qubitCount"]}   # a comment saying the name does not exist
 pack = Path(sys.argv[1])
 bad = []
 for f in sorted(pack.rglob("*")):
@@ -33,9 +33,8 @@ for f in sorted(pack.rglob("*.lean")):
         bad.append(f"{rel}: a Lean file in the pack that is not named Policy.lean")
 if not (pack / "templates" / "Policy.lean").exists():
     bad.append("templates/Policy.lean is missing")
-# the old wording must not survive: the pack never says the file is submitted as PolicyTemplate.lean, and never quotes the old k <= 6 limit.
-# `templates/Policy.lean` carries the same limits in prose, so the scan covers the pack's Lean files too (it used to be *.md only, and the
-# template's stale `1 < k <= 6` escaped it).
+# the pack never says the file is submitted as PolicyTemplate.lean, and never quotes a k <= 6 limit.
+# `templates/Policy.lean` carries the same limits in prose, so the scan covers the pack's Lean files too.
 PROSE = [f for f in sorted(pack.rglob("*")) if f.is_file() and f.suffix in {".md", ".lean"} and not str(f.relative_to(pack)).startswith("engine/")]
 for w in ("PolicyTemplate.lean`; you", "k ≤ 6 is the supported", "1 < k ≤ 6", "1 < k <= 6", "2 ≤ k ≤ 6"):
     for f in PROSE:
@@ -80,10 +79,16 @@ for need in ("TableGeneration/Submission/summary.tex", "Optional LaTeX Summary",
 for old_way in ("Optional LaTeX Notes", "/-! ... -/", "notes live inside that file", "A separate `.tex`"):
     for f in sorted(pack.rglob("*.md")):
         if not str(f.relative_to(pack)).startswith("engine/") and old_way in f.read_text():
-            bad.append(f"{f.relative_to(pack)}: {old_way!r} (the notes are the separate summary.tex now)")
+            bad.append(f"{f.relative_to(pack)}: {old_way!r} (the optional summary is the separate summary.tex)")
 for f in sorted(pack.rglob("*.md")):
     if not str(f.relative_to(pack)).startswith("engine/") and "the only file a pull request may change" in f.read_text():
         bad.append(f"{f.relative_to(pack)}: still says Policy.lean is the only file a pull request may change")
+# a failed check is one of four classes, with the same words as the PR comment and the CLI
+for name in ("SKILL.md", "SUBMISSION_FORMAT.md"):
+    text = (pack / name).read_text()
+    for need in ("Rejected: proof check failed", "Stopped: memory limit reached", "Stopped: time limit reached", "Verification could not complete", "Verification stopped (deterministic)"):
+        if need not in text:
+            bad.append(f"{name} does not say {need!r}")
 manifest = json.loads((pack / "MANIFEST.json").read_text()) if (pack / "MANIFEST.json").exists() else {"files": []}
 if manifest["files"] and "examples/summary.tex" not in {x["path"] for x in manifest["files"]}:
     bad.append("MANIFEST.json does not list examples/summary.tex")

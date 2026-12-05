@@ -14,11 +14,13 @@ Once installed, the pack's pricing and template commands work offline without si
 
 Both PP and PTP submissions allow up to 256 bands, each with `2 ≤ k ≤ 8`.
 
-Use a machine with at least 16 GB of memory. Run one or two Lean checks at a time and keep every run under a memory cap (each tree's `scripts/memcap.py`). Measured on earlier policies: most checks take seconds to a few minutes; a PhaseProduct policy with a k = 8 first band took about 2.4 hours in the policy check's interpreted report stage (the same stage as PhaseTripleProduct's: Lean's interpreter never memoises the closures a table's state is built from, so its cost doubles about every ten operations), and the PhaseTripleProduct policy with a k = 8
-first band did not finish that stage in 12 hours. Both harnesses now have a `--fast` option (`check_banded_policy.py --widths exact --fast` for PhaseProduct, `check_ptp_policy.py --fast` for PhaseTripleProduct, both in the submissions repository; the hosted check uses it) that skips that interpreted stage: the ladder comes from Python
-and the kernel certificate re-proves it, so a wrong ladder makes the certificate fail. With it a k = 8 PhaseProduct policy that took 2.4 hours in the report stage was accepted in about two minutes, and a PhaseTripleProduct k = 8 policy and a k = 6 baseline in about a minute each, with the same audited theorems; the census and formula numbers of the report (and PhaseProduct's advisory `bands_contract` theorem) are not
-evaluated (they are diagnostics). Give a long run a stage limit (`--timeout`), and set `TMPDIR` to a directory you control: a run that long lost a file in the system temporary directory once.
-A `rejected` record whose reason is a missing object file, a constructor-field error or a missing file in a temporary directory is an infrastructure failure, not a verdict on the policy: fix it and run again.
+Use a machine with at least 16 GB of memory. Run one or two Lean checks at a time and keep every run under a memory cap (each tree's `scripts/memcap.py`). Most checks take seconds to a few minutes; a PhaseProduct policy with a k = 8 first band takes about 2.4 hours in the policy check's interpreted report stage (the same stage as PhaseTripleProduct's: Lean's interpreter never memoises the closures a table's state is built from, so its cost doubles about every ten operations), and the PhaseTripleProduct policy with a k = 8
+first band does not finish that stage in 12 hours. Both harnesses have a `--fast` option (`check_banded_policy.py --widths exact --fast` for PhaseProduct, `check_ptp_policy.py --fast` for PhaseTripleProduct, both in the submissions repository; the hosted check uses it) that skips that interpreted stage: the ladder comes from Python
+and the kernel certificate re-proves it, so a wrong ladder makes the certificate fail. With it a k = 8 PhaseProduct policy is accepted in about two minutes, and a PhaseTripleProduct k = 8 policy and a k = 6 baseline in about a minute each, with the same audited theorems; the census and formula numbers of the report (and PhaseProduct's advisory `bands_contract` theorem) are not
+evaluated (they are diagnostics). Give a long run a stage limit (`--timeout`), and set `TMPDIR` to a directory you control: a run that long can lose a file in the system temporary directory.
+
+**What an exit means.** The checkers exit 0 for an accepted policy, 1 for a rejection or a limit, and 3 when the check could not complete. A record's `verdict` is `accepted`, `rejected` or `incomplete`. A `rejected` record is a verdict **unless its stage is `memory` or `timeout`**, which is a limit; an `incomplete` record (a missing object file, a Lean or lake process that died, a pin that does not match, a checker that disagreed with Lean) says nothing about the policy. Lean's recursion-depth, memory and heartbeat messages are read as a limit only from the first line of a positioned error of a source file; a wording the checker does not recognise is an `incomplete` stop, never a rejection. Fix the setup (or give the run more memory or time) and run again.
+Every Lean command runs in its own session, and no `lean` or `lake` process outlives the checker that started it. A checker waits for a free Lean slot (fewer than two `lean` processes running) for at most `FORSHOR_LEAN_SLOT_WAIT` seconds in total: unset gives 300, `0` or a negative number turns the wait off, a value above 3600 is 3600, and a value that is not a number gives 300.
 
 ## 1. PhaseProduct: the policy check
 
@@ -125,7 +127,7 @@ table policy JSON, which refuses every design key with `table policy JSON cannot
 * **Anything else.** No typed selector exists for it. A QFT design may set only the `data`, `work` and `scratch` families;
   any other field is refused, and the refusal names it. A QFT design is priced at δ = 1e-2 only.
 
-A `rejected` record is a verdict; a **timeout or memory stop is not**. An incomplete attempt says nothing about the policy and may be retried.
+A `rejected` record is a verdict unless its stage is `memory` or `timeout`; a **limit, an `incomplete` record or a deterministic stop is not a verdict**. It says nothing about the policy; a limit or a tool stop may be retried, and a deterministic stop gives the same result again.
 
 **k = 5 to 8, many bands, repeated k.** ForShor accepts them, through run-time IR extraction: up to 256 bands, and several bands may carry different tables of the
 same k, since C1 to C4 are proved per table and per band and `sorted` constrains the thresholds only.
