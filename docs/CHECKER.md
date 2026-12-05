@@ -29,7 +29,7 @@ lake build TableGeneration.RecursiveCost.BandedPolicy \
            TableGeneration.RecursiveCost.PTPCheck.AxiomAudit
 ```
 
-`BridgeClosure` imports most of the pinned library. Measured on 2026-11-03 on an M-series Mac: a cold build of the library took about 7 minutes (peak 7.5 GB) and the modules here
+`BridgeClosure` imports most of the pinned library. Measured on an M-series Mac: a cold build of the library took about 7 minutes (peak 7.5 GB) and the modules here
 about 4.5 minutes more (peak 5.8 GB). CI warms these environments with `policy-build-cache.yml`.
 
 ## Check a policy by hand
@@ -39,7 +39,18 @@ python3 scripts/check_banded_policy.py policies/ref_pp_2048.json  --target-width
 python3 scripts/check_ptp_policy.py    policies/ref_ptp_2048.json --target-width 2048 --widths exact --out ref_ptp.record.json
 ```
 
-Each exits 0 when the policy is accepted and 1 when it is rejected, and writes a record that names the stage that failed. The stages (generate Lean, build, kernel check, trusted
+Each exits 0 when the policy is accepted, 1 when it is rejected or stopped by a limit, and 3 when the check could not complete (a tool failed, or it stopped in a way that running it again does not change), and writes a record
+with a `verdict`: `accepted`, `rejected` or `incomplete`. A rejection names the stage that failed and is reserved for a positioned Lean error in the policy's own generated modules, a failed audit of the replayed
+statements, or a rule the checker owns (`threshold`, `widths`, `check`, `cert`, `replay`). A limit is recorded as `rejected` with the stage `memory` or `timeout`, taken from the process outcome the checker observed (the exit status of its
+own command, the guard's record) and never from searching the output: Lean's recursion-depth and memory messages are a `memory` stop, its heartbeat and kernel-time messages a `timeout` stop, read only from the first line of a
+positioned error of a source file (`error: X.lean:L:C: ...` or `X.lean:L:C: error: ...`); an unrecognised wording, or a failure with no positioned error, is an `incomplete` tool stop, never a rejection. An `incomplete`
+record carries `incomplete.kind` (`tool` or `deterministic`), the stage and the reason: a pin that does not match, a missing audit, a checker and a crosscheck that disagree, a Python exception in the checker and a Lean command
+that died are such stops. The policy intake and the hosted job turn the record into the classes of [CLI.md](CLI.md) ("What you see when verification does not pass").
+
+Every Lean and lake command a checker runs is cut from the one job deadline (see [POLICY_CI.md](POLICY_CI.md), "The job deadline"; locally there is none and only `--timeout` applies) and runs as the leader of its own session
+under `scripts/memcap.py`, which kills the whole session and its descendants on any exit of the checker, so no `lean` or `lake` process outlives it. `scripts/memcap.py` exits 137 if it killed the command (or the system's out-of-memory killer did) and 125
+if it could not supervise it. The checkers wait for a free Lean slot (fewer than two `lean` processes on the machine) for at most `FORSHOR_LEAN_SLOT_WAIT` seconds in total: unset gives 300, `0` or a negative number switches the wait off, a value above 3600
+is 3600, and a value that is not a plain number (`nan`, `inf`, text) gives 300. The stages (generate Lean, build, kernel check, trusted
 kernel replay, axiom and statement audit) are described at the top of each script. Useful options: `--widths scan|exact` (the width rule), `--fast` (skip the interpreted report stage,
 which is the slow one for a policy with a large first band), `--cap-gb` (memory cap; kernel replay peaks at about 6 GB per module), `--timeout`, `--workdir` or `--in-place`.
 
