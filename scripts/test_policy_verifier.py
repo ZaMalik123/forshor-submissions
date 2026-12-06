@@ -467,6 +467,8 @@ DESIGN = "def submittedDesign : Shor.SubmissionDesign := { readout := .coherent 
 MEASURED = "def submittedDesign : Shor.SubmissionDesign := { readout := .semiclassical }\n"
 B2 = "def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2\n"
 B3 = "def submittedPrimitive : Shor.PrimitiveSynthesis := .adaptiveB3\n"
+#: The PhaseProduct-board entry an order-finding design takes as its input (R:pp-input-missing without it).
+ENTRY = 'def phaseProductEntry : String := "' + "ab" * 20 + '"\n'
 
 
 def with_design(text, declaration):
@@ -505,7 +507,7 @@ class ReadoutQualification(unittest.TestCase):
         # THE LINK. Production change that would fail this: scripts/policy_verifier.py not passing
         # `--qualify-readout`, which is exactly the state found before this check -- the verifier job then emits a coherent
         # receipt with no `localReadoutQualification` and the publisher has nothing to establish an origin for.
-        code, result, argv = self.run_pv(with_design(PP, MEASURED))
+        code, result, argv = self.run_pv(with_design(PP, ENTRY + MEASURED))
         self.assertEqual((code, result["status"]), (0, "success"))
         self.assertIn("--qualify-readout", argv)
 
@@ -551,7 +553,7 @@ class ReadoutQualification(unittest.TestCase):
         # ForShor prints the HRS-PP-hybrid only with `--balanced --readout submitted`. Production change that would
         # fail this: routing a coherent hybrid to the ordinary build (Lean's flag rule then refuses it).
         hybrid = "def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid\n"
-        for text in (with_design(PP, hybrid), with_design(PP, MEASURED + hybrid)):
+        for text in (with_design(PP, ENTRY + hybrid), with_design(PP, ENTRY + MEASURED + hybrid)):
             self.setUp()
             code, result, argv = self.run_pv(text)
             self.assertEqual((code, result["status"]), (0, "success"))
@@ -574,7 +576,7 @@ class ReadoutQualification(unittest.TestCase):
         for value in (".rotations .fallback", ".rotations .direct", ".uniform", ".cma ⟨25, 5, by decide, by decide, by decide⟩",
                       ".cma ⟨25, 5, by decide, by decide, by decide⟩ (some 24) .mixedFallback"):
             leaf = f"def submittedPhaseLeaf : Shor.PhaseLeaf := {value}\n"
-            for text in (with_design(PP, leaf), with_design(PP, MEASURED + leaf)):
+            for text in (with_design(PP, leaf), with_design(PP, ENTRY + MEASURED + leaf)):
                 self.setUp()
                 code, result, argv = self.run_pv(text)
                 self.assertEqual((code, result["status"]), (0, "success"), value)
@@ -619,12 +621,53 @@ class ReadoutQualification(unittest.TestCase):
         # design, so that a coherent catalyticB2 policy is refused at intake while the same tables on a tree publish.
         omitted = self.run_pv(PP)[2]
         for line in (B2, B3):
-            for text in (with_design(PP, line), with_design(PP, DESIGN + line), with_design(PP, MEASURED + line)):
+            for text in (with_design(PP, line), with_design(PP, DESIGN + line), with_design(PP, ENTRY + MEASURED + line)):
                 self.setUp()
                 code, result, argv = self.run_pv(text)
                 self.assertEqual((code, result["status"]), (0, "success"))
                 self.assertEqual(argv, omitted + ["--qualify-readout"], text)
                 self.assertTrue(pv.submitted_full_board_primitive(self.repo))
+
+    def test_an_order_finding_design_without_a_phase_product_entry_refuses_before_anything_is_built(self):
+        # Fails if the rule that an order-finding design takes a PhaseProduct-board entry is left to the publish job
+        # alone: the participant would wait for a whole Lean build to learn it. A PhaseProduct-row option (a leaf, the
+        # full-board primitive) needs no entry.
+        hybrid = "def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid\n"
+        for text in (with_design(PP, MEASURED), with_design(PP, hybrid), with_design(PP, MEASURED + hybrid)):
+            self.setUp()
+            code, result, argv = self.run_pv(text)
+            self.assertEqual((code, result["status"]), (1, "failure"))
+            self.assertEqual(result["checks"][-1]["name"], "pp-input")
+            self.assertTrue(result["checks"][-1]["details"].startswith(pv.VERDICT_PREFIX))
+            self.assertIn("R:pp-input-missing", result["checks"][-1]["details"])
+            self.assertIsNone(argv, "no build was started")
+        for text in (with_design(PP, B2), with_design(PP, "def submittedPhaseLeaf : Shor.PhaseLeaf := .uniform\n")):
+            self.setUp()
+            self.assertEqual(self.run_pv(text)[:2][0], 0, text)
+
+    def test_a_phase_product_entry_not_in_its_one_form_refuses_before_anything_is_built(self):
+        for bad in ('def phaseProductEntry : String := "' + "AB" * 20 + '"\n', ENTRY + ENTRY):
+            self.setUp()
+            code, result, argv = self.run_pv(with_design(PP, bad + MEASURED))
+            self.assertEqual((code, result["status"]), (1, "failure"))
+            self.assertEqual(result["checks"][-1]["name"], "policy-source")
+            self.assertIn("phaseProductEntry is not accepted as written", result["checks"][-1]["details"])
+            self.assertIsNone(argv, "no build was started")
+
+    def test_a_fetched_phase_product_entry_is_handed_to_the_intake(self):
+        # Fails if the bundle the job fetched (`scripts/ci/pp_entry.py fetch`) never reaches the intake, which then runs
+        # the mirror again for a policy the PhaseProduct entry already holds evidence for.
+        fetched = self.tmp / "pp-entry"
+        fetched.mkdir()
+        (fetched / "lookup.json").write_text("{}")
+        (self.repo / pv.SUBMISSION).write_text(with_design(PP, ENTRY + MEASURED))
+        pv.run(self.repo, self.out, get_changed_files=lambda repo: (True, [pv.SUBMISSION], "Compared base...head."),
+               env={"FORSHOR_TREE": str(self.tmp / "forshor"), "PP_ENTRY_DIR": str(fetched)},
+               intake=stub(self.tmp, {"verified": True, "policy": {"digest": "a" * 64, "mode": "PhaseProduct", "bands": 1, "forshorPolicy": True}}))
+        argv = json.loads((self.repo / "args.json").read_text())
+        self.assertEqual(argv[argv.index("--pp-entry") + 1], str(fetched))
+        self.assertEqual(pv.pp_entry_args({"PP_ENTRY_DIR": str(self.tmp / "nothing")}), [], "no lookup: the command it always ran")
+        self.assertEqual(pv.pp_entry_args({}), [])
 
     def test_a_primitive_off_its_shipped_form_takes_the_build_it_always_did(self):
         # Production change that would fail this: recognising `submittedPrimitive` by its token, which would send the

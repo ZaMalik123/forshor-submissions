@@ -146,6 +146,37 @@ def submitted_full_board_primitive(repo: Path) -> bool:
     return declared_full_board_primitive((Path(repo) / SUBMISSION).read_text(encoding="utf-8")) is not None
 
 
+#: The refusal, before any Lean, of an order-finding design that names no PhaseProduct-board entry (the publish job's
+#: `archive_policy` refuses the same, R:pp-input-missing, from the compiled document).
+PP_INPUT_MISSING = ("this file declares an order-finding design (a semiclassical readout, the HRS-PP-hybrid comparator or a "
+                    "full-run design), and an order-finding submission takes a policy that is already on the PhaseProduct board: "
+                    "submit the PhaseProduct policy first, then declare `def phaseProductEntry : String := \"<its pull request's "
+                    "head commit>\"` beside the design (R:pp-input-missing)")
+
+
+def pp_input_problem(repo: Path) -> Optional[str]:
+    """Why the submission in `repo` cannot be verified as it stands under the rule that an order-finding design takes a
+    PhaseProduct-board entry as its input, or None. Lexical only (`policy_source.declared_order_finding_design` and
+    `declared_pp_entry`), so it fires before any build; `ValueError` for a declaration the source gate refuses."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_order_finding_design, declared_pp_entry
+    text = (Path(repo) / SUBMISSION).read_text(encoding="utf-8")
+    if declared_pp_entry(text) is not None:                  # `ValueError` here: the declaration is refused as written
+        return None
+    try:
+        design = declared_order_finding_design(text)
+    except ValueError:                                       # a design declaration the gate refuses: refused below, as always
+        return None
+    return PP_INPUT_MISSING if design else None
+
+
+def pp_entry_args(env: Dict[str, str]) -> List[str]:
+    """`--pp-entry DIR` when the job fetched the PhaseProduct entry the file names (`scripts/ci/pp_entry.py fetch` writes
+    `lookup.json` there); nothing otherwise, so a run without it is the run it has always been."""
+    directory = env.get("PP_ENTRY_DIR")
+    return ["--pp-entry", directory] if directory and (Path(directory) / "lookup.json").is_file() else []
+
+
 def check(name: str, ok: bool, details: str) -> Dict[str, str]:
     return {"name": name, "status": "success" if ok else "failure", "details": details}
 
@@ -271,6 +302,7 @@ def _run_tree(repo: Path, out_dir: Path, env: Dict[str, str], checks: List[Dict[
            "--sto-tree", env.get("STO_TREE") or str(repo)]
     if summary_data is not None:
         cmd += ["--summary", str(repo / SUMMARY)]
+    cmd += pp_entry_args(env)
     if env.get("POLICY_STAGE_TIMEOUT"):
         cmd += ["--timeout", env["POLICY_STAGE_TIMEOUT"]]
     exited: Optional[int] = None
@@ -338,6 +370,17 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
         found, summary_data = summary_check(repo, files)
         if summary_data is not None or found["status"] != "success":
             checks.append(found)
+    if all(c["status"] == "success" for c in checks) and not preflight:
+        try:
+            problem = pp_input_problem(repo)
+        except ValueError as error:                          # `phaseProductEntry` not in its one form: the source gate's words
+            problem = None
+            checks.append(check("policy-source", False, VERDICT_PREFIX + str(error)[:DETAIL_CHARS]))
+        except OSError as error:
+            problem = None
+            checks.append(check("verification", False, stop_detail("tool", f"stage policy-source: the submitted {SUBMISSION} could not be read: {error}")))
+        if problem is not None:
+            checks.append(check("pp-input", False, VERDICT_PREFIX + problem[:DETAIL_CHARS]))
     tree = all(c["status"] == "success" for c in checks) and not preflight and is_tree_file((repo / SUBMISSION).read_text(errors="replace"))
     if tree:
         policy = _run_tree(repo, out_dir, env, checks, lock_fd, summary_data)
@@ -373,6 +416,7 @@ def _run(repo, out_dir, get_changed_files, env, intake, preflight, lock_fd):
                 cmd += ["--qualify-readout"]
             if summary_data is not None:
                 cmd += ["--summary", str(repo / SUMMARY)]
+            cmd += pp_entry_args(env)
             if env.get("POLICY_STAGE_TIMEOUT"):
                 cmd += ["--stage-timeout", env["POLICY_STAGE_TIMEOUT"]]
             if env.get("POLICY_MIRROR_TIMEOUT"):
