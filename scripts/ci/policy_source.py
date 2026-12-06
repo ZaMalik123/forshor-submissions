@@ -186,6 +186,25 @@ SLICED_BESIDE = {
     'leaf': ('a PhaseProduct leaf (`submittedPhaseLeaf` in any form but the explicit default; `starter.py template` writes the '
              '`slicedAdd` line by default, so delete it to declare a leaf)'),
 }
+# The PhaseProduct-board entry an order-finding submission takes as its input: one public `def` at column 0 directly
+# inside `namespace PolicySubmission` or `namespace TreePolicySubmission`, typed `String`, valued the 40-hex id of an
+# entry already on the PhaseProduct board (its pull request's head commit, lower case), on its own line, nothing
+# continuing it, no attribute or modifier line before it, declared exactly once and mentioned nowhere else. It is INERT
+# as `slicedAdd` is: Lean elaborates it and ForShor reads no declaration of that name. Only this gate, the verifier
+# (`scripts/policy_verifier.py`, which reuses the entry's verification) and the publish job (`evaluation/archive_policy.py`,
+# which refuses an order-finding design without it, R:pp-input-*) read it.
+PP_ENTRY_NAME = 'phaseProductEntry'
+PP_ENTRY_SELECTOR = re.compile(r"(?<![\w'])phaseProductEntry(?![\w'])")
+_PP_ENTRY_FORMS = {PP_ENTRY_NAME: (r':[ \t]*String[ \t]*:=[ \t]*"[0-9a-f]{40}"', _PP_BOARDS)}
+_PP_ENTRY_DECL = {name: re.compile(rf'def[ \t]+{name}[ \t]*{form}[ \t]*(?:\n|\Z)') for name, (form, _) in _PP_ENTRY_FORMS.items()}
+_PP_ENTRY_VALUE = re.compile(r'def[ \t]+phaseProductEntry[ \t]*:[ \t]*String[ \t]*:=[ \t]*"([0-9a-f]{40})"')
+#: The leading sentence of every refusal of the declaration; the cause follows it after a colon.
+PP_ENTRY_REFUSAL = 'phaseProductEntry is not accepted as written'
+SHIPPED_PP_ENTRY_FORM = 'def phaseProductEntry : String := "<the 40-hex id of a PhaseProduct-board entry>"'
+PP_ENTRY_SHIPPED_ONLY = (f'the PhaseProduct entry an order-finding submission takes is declared only as `{SHIPPED_PP_ENTRY_FORM}`, '
+                         'the id in lower case, one public `def` at column 0 directly inside `namespace PolicySubmission` or '
+                         '`namespace TreePolicySubmission`, the value on the line of its declaration, nothing continuing it, no '
+                         'attribute or modifier line before it, declared exactly once and mentioned nowhere else (R:pp-input-form)')
 _COMMAND_START = re.compile(r'(?:end|def|abbrev|theorem|lemma|example|namespace|open|section|variable|universe|structure|inductive)\b')
 _MODIFIER_LINE = re.compile(r'(?:@\[|private\b|protected\b|noncomputable\b|unsafe\b|partial\b|nonrec\b|scoped\b|local\b)')
 _NAMESPACE = re.compile(r'namespace[ \t]+([A-Za-z_][\w.]*)[ \t]*$')
@@ -220,7 +239,7 @@ def default_selectors(text, *, forms=_DEFAULT_FORMS, declarations=_DEFAULT_DECL)
             scopes.pop()
             prefixes.pop()
         namespace = prefixes[-1]
-        found = re.match(r"def[ \t]+(submitted\w+|slicedAdd(?![\w']))", line)       # column 0 only
+        found = re.match(r"def[ \t]+(submitted\w+|slicedAdd(?![\w'])|phaseProductEntry(?![\w']))", line)       # column 0 only
         if not found or found[1] not in declarations or found[1] in consumed or namespace not in forms[found[1]][1]:
             continue
         rest = '\n'.join(lines[i:i + 2]) + '\n'
@@ -1126,6 +1145,43 @@ def declared_sliced_add(source):
     return check_sliced_selector(strip_lean_comments(source))
 
 
+def check_pp_entry_selector(text):
+    """The PhaseProduct-entry gate, for comment-stripped source: the declared 40-hex id, or None when the source does not
+    mention the name at all. Raises `ValueError` with `PP_ENTRY_REFUSAL`, the line and an `R:pp-input-*` id for any other
+    mention: a second declaration, another type or value, a modifier, a use in a term, or a declaration on the
+    PhaseTripleProduct board, which has no order-finding run (R:pp-input-ptp). Recognition is lexical only."""
+    if not PP_ENTRY_SELECTOR.search(text):
+        return None
+    rest, consumed = default_selectors(text, forms=_PP_ENTRY_FORMS, declarations=_PP_ENTRY_DECL)
+    declared = [n for n, line in enumerate(text.split('\n'), 1) if re.match(rf"def[ \t]+{PP_ENTRY_NAME}(?![\w'])", line)]
+    if (found := PP_ENTRY_SELECTOR.search(rest)):
+        number = rest.count('\n', 0, found.start()) + 1
+        if PP_ENTRY_NAME in consumed and len(declared) > 1:
+            raise ValueError(f'{PP_ENTRY_REFUSAL}: line {declared[1]}, `{PP_ENTRY_NAME}` is declared twice, at lines {declared[0]} '
+                             f'and {declared[1]}; declare it exactly once (R:pp-input-twice)')
+        if re.search(r'^[ \t]*namespace[ \t]+PTPPolicySubmission[ \t]*$', text, re.M):
+            raise ValueError(f'{PP_ENTRY_REFUSAL}: line {number}, a PhaseTripleProduct policy has no order-finding run, so it '
+                             'takes no PhaseProduct entry (R:pp-input-ptp)')
+        raise ValueError(f'{PP_ENTRY_REFUSAL}: line {number}, {PP_ENTRY_SHIPPED_ONLY}')
+    lines = text.split('\n')
+    return _PP_ENTRY_VALUE.match(lines[declared[0] - 1])[1]
+
+
+def declared_pp_entry(source):
+    """The PhaseProduct-board entry `source` names as its input (40 hex), None when it names none, or `ValueError`."""
+    return check_pp_entry_selector(strip_lean_comments(source))
+
+
+def declared_order_finding_design(source):
+    """Whether `source` declares a design that re-prices the full order-finding board only, read lexically before any
+    build: the semiclassical readout, the HRS-PP-hybrid comparator or a full-run design beside the coherent readout
+    (each of which also carries any synthesis method or approximate-QFT driver it is declared with). Such a submission
+    takes a PhaseProduct-board entry as its input (`phaseProductEntry`). The publish job decides the same question again
+    from the compiled document (`archive_policy.order_finding_axes`); this is the early refusal. `ValueError` for a
+    declaration one of the recognisers refuses."""
+    return declared_readout(source) == 'semiclassical' or declared_comparator(source) or declared_coherent_design(source)
+
+
 def declared_comparator(source):
     """Whether `source` selects the HRS-PP-hybrid comparator (True), none (False), or is refused (ValueError)."""
     return check_comparator_selector(strip_lean_comments(source))
@@ -1258,6 +1314,7 @@ def validate(source, *, qualify_full_run=False):
         line = text.count('\n', 0, found.start()) + 1
         raise ValueError(f'Policy.lean line {line}: {found[0]} is outside the policy source rules')
     check_sliced_selector(text)            # a tree and a PhaseTripleProduct policy mention the name only to be refused by it
+    check_pp_entry_selector(text)          # a PhaseTripleProduct policy mentions it only to be refused by it
     if _TREE_NAMESPACE_LINE.search(text):
         if qualify_full_run:
             raise ValueError(f'{TREE_REFUSAL}: a tree submission has no full-run qualification')
