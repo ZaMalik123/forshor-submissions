@@ -27,7 +27,7 @@ from export_v2.canon import canonical_json  # noqa: E402
 DATA = Path(__file__).parent / "data"
 HEAD = "7ad16dbe4eaf2a4751d40aa2a966631e727812ba"
 OLD = ("3a2b878c7e6194e182e10ad9bc06dec90e027a06", "892db5df3fba435e93509499862f804dc95d65faaa21aace116775f735f70903")
-NEW = ("3ed5646037137fe27be2c25c07d350c784424fb1", "f3092cf75699273d750a4f930787a158a1d097ccf38db754f7e6f048c399b604")
+NEW = ("99f671f8f1d08b25c78e2b51b736c3524e3f9998", "bce6ca07cc9388898f047ec62a42df3ab3abcb5862a74548274a97908d119994")
 #: canonical sha256 of `request["priced"]` (rows and panels, every board and delta) for this receipt, as the earlier
 #: publisher (forshor-submissions 471ba21 at ForShor 3a2b878) priced it offline (its recorded pricing of head
 #: 7ad16dbe4eaf): the archived receipt must still price to exactly these bytes.
@@ -142,10 +142,10 @@ def test_the_two_pairs():
 
 def test_the_ledger_is_the_snapshot():
     # Fails if an object is dropped from (or a block is added to) the ledger without moving the snapshot it was read
-    # from: 43 measured receipts at 1eb9222, 42 distinct evidence objects (8 at 9904f4a + 12 after it under the first
-    # pair, 22 under the later recorded pair).
-    assert readout_pins.RECORDED_SNAPSHOT == "1eb922262215c91bcf42e57bcf0c6613cea3bad0"
-    assert len(readout_pins.RECORDED_READOUT_EVIDENCE) == 42
+    # from: 47 measured receipts at 63859d5, 46 distinct evidence objects (8 at 9904f4a + 12 after it under the first
+    # pair, 26 under the later recorded pairs: 25 under ca93410 and 1 under 3ed5646).
+    assert readout_pins.RECORDED_SNAPSHOT == "63859d54babbba0d207a62fe5f2c2add45351351"
+    assert len(readout_pins.RECORDED_READOUT_EVIDENCE) == 46
     assert R2_LEDGER_9904F4A < readout_pins.RECORDED_READOUT_EVIDENCE
 
 

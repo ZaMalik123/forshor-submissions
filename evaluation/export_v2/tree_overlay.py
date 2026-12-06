@@ -642,14 +642,35 @@ def price_full(raw: dict, deltas) -> dict:
 EXPONENT_WIDTHS = (4095, 4096)
 
 
+def _full_peak(raw: dict):
+    """`({xW: peak extra}, root pairs)` of one run of the full-board budget: the extras as `full_peak_extras` states them and
+    the distinct `(wx, wz)` at which the budget asks the tree's peak recurrence (`TreeRun.pp`), sorted."""
+    run = run_of(raw)
+    seen, pp = set(), run.pp
+
+    def recording(a, b):
+        seen.add((int(a), int(b)))
+        return pp(a, b)
+
+    run.pp = recording                      # `site_peak` and `qft_peak` call `self.pp`; nothing else reads the instance attribute
+    widths = dict(run.fa.core(N).widths)
+    phases = run.phase_peaks(widths["yW"], widths["workW"], widths["scratchW"])
+    extras = {xw: max(max(phases), run.qft_peak(xw)) for xw in EXPONENT_WIDTHS}
+    return extras, sorted(seen)
+
+
 def full_peak_extras(raw: dict) -> dict:
     """`{xW: peak extra}` of the balanced order-finding run at each 2048-bit exponent width: the most extra qubits any
     phase needs (`modmul_phase_peaks`, every site split, the tree's `Tree.peakNeed`) or the exponent's inverse QFT, as
     ForShor's `Rec.orderFindingPeakUL (ofTree P t) (Tree.peakNeed P t)` evaluates it."""
-    run = run_of(raw)
-    widths = dict(run.fa.core(N).widths)
-    phases = run.phase_peaks(widths["yW"], widths["workW"], widths["scratchW"])
-    return {xw: max(max(phases), run.qft_peak(xw)) for xw in EXPONENT_WIDTHS}
+    return _full_peak(raw)[0]
+
+
+def full_peak_roots(raw: dict) -> list:
+    """The distinct `(wx, wz)` at which that budget calls the tree's peak recurrence, for both exponent widths, sorted: the
+    table `tree_route.lean_modules.full_qubits_source` has the kernel evaluate once each. Untrusted data there (a pair the kernel
+    does not need costs time; a pair it needs and lacks falls back to the recurrence), so it need not equal ForShor's calls."""
+    return _full_peak(raw)[1]
 
 
 def explicit_tree_at(policy, depth: int):

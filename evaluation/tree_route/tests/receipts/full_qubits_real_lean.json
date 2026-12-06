@@ -1,0 +1,31 @@
+{
+ "schema": "forshor.real-lean-receipt/v1",
+ "module": "TreePolicyFullQubits",
+ "skeletonSha256": "d48491ca3ae9acff84ac0b2a680f07747de26664f1c52124d62617191d24b136",
+ "sourceSha256": "99be11119116da9a4858236dbb485cff682e2cfb56cc580b7dbe24d09e74d74b",
+ "fixture": "ref_mixed",
+ "extra": 416,
+ "roots": 64,
+ "lean": "leanprover/lean4:v4.36.0-rc1",
+ "forshorPin": "99f671f8f1d08b25c78e2b51b736c3524e3f9998",
+ "exitCode": 0,
+ "errors": 0,
+ "axioms": {
+  "TreePolicyFullQubits.peakAt4096": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyFullQubits.peakAt4095": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ],
+  "TreePolicyFullQubits.fullQubits": [
+   "Classical.choice",
+   "Quot.sound",
+   "propext"
+  ]
+ },
+ "date": "2026-12-06"
+}

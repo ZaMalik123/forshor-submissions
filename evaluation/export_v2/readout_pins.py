@@ -39,12 +39,15 @@ RECORDED_READOUT_PAIRS: Dict[Tuple[str, str], str] = {
     ("ca934108f733b51cd5c5098cb131074c346cf6ca",
      "ea5949aadea3fde89a0904f412396a14f1192ebc3d3da1e145588a590564ec38"):
         "the operational pin before the PhaseProduct leaf (ForShor ca93410); the measured receipts archived on submission-results",
+    ("3ed5646037137fe27be2c25c07d350c784424fb1",
+     "f3092cf75699273d750a4f930787a158a1d097ccf38db754f7e6f048c399b604"):
+        "the operational pin before the move to ForShor 99f671f (ForShor 3ed5646); the measured receipts archived on submission-results",
 }
 #: The first recorded pin: the only one whose receipts were published with design rule labels older than the current ones.
 FIRST_RECORDED_PIN = "3a2b878c7e6194e182e10ad9bc06dec90e027a06"
 #: The `submission-results` commit the ledger below was read from (every measured receipt archived up to and including
 #: it). A receipt archived under a recorded pair after this snapshot is refused (`RECORDED_ONLY`) until it is appended.
-RECORDED_SNAPSHOT = "1eb922262215c91bcf42e57bcf0c6613cea3bad0"
+RECORDED_SNAPSHOT = "63859d54babbba0d207a62fe5f2c2add45351351"
 #: sha256 of `canonical_json` of every measured readout evidence object archived under a recorded pair
 #: (`origin/submission-results`, `results/policy-submissions/<head>/verification.json`). Append-only, one block per
 #: snapshot read.
@@ -94,6 +97,11 @@ RECORDED_READOUT_EVIDENCE = frozenset({
     "d879829117bb2003a0a2812518c6a005f42a5d4fc8e8f70879c8565cc8b692bf",  # fed00ee0367c
     "e6c7e37a68d636c55afd3133661f82a9aef4c5d84e07dbd3b067ef0f00de67c8",  # 6e02e89ea580
     "f8279b2d4ae107dd80080dc52844a1c92ded745aa3bccc2c638452448562e379",  # e1ed3aeb15d8
+    # 63859d5: three more receipts under the ca93410 pair, and the first under the 3ed5646 pair (verifierPin 3ed5646, ruleSha256 f3092cf7)
+    "4471fc804b2118f5dedac448a1413f194e0e4f2677901bcb218a97b40f62bba7",  # a91ca5b3b002
+    "b4339981631ef7a25a306356d7f309df7e4b1b3fce078a4bee05ce2b2966bf10",  # 18098dbdf599
+    "5722c519aa93b35904fb25e25f619b3f3bef984fbe395944dd1da8d34e8a7670",  # 5ed7f5ff394d
+    "a330ec1437342892b3b51c1cad795225b2fab4444bb9c5c2fa8ef461ae14ea8e",  # ba60020e8b9c
 })
 #: The refusal for evidence that binds neither the current verifier nor a recorded one (the standing message).
 NOT_BOUND = "the qualified readout evidence does not bind this source and this verifier"

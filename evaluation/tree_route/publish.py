@@ -45,6 +45,24 @@ def policy_json_of(raw: dict) -> Dict[str, Any]:
     return normalise(tree_overlay.policy_of(raw).to_json())
 
 
+def full_qubits_text(full: Any, extra: int):
+    """The one Lean text a record's `fullQubitsProof` may carry, or `None` when its `roots` are not a valid table. The record says
+    which text: no `roots` key, the text generated before the root table (records verified earlier stay publishable); a `roots` key,
+    the text those roots generate, the roots being a JSON list of sorted, distinct pairs of naturals. A record never chooses between
+    the two texts by its source alone, and a record with the earlier text may not carry roots."""
+    if not isinstance(full, dict):
+        return None
+    if "roots" not in full:
+        return lean_modules.full_qubits_source(extra, legacy=True)
+    roots = full["roots"]
+    if not isinstance(roots, list) or not all(isinstance(pair, list) for pair in roots):
+        return None
+    try:
+        return lean_modules.full_qubits_source(extra, roots)
+    except ValueError:
+        return None
+
+
 def check_record(v: Dict[str, Any], *, model: Dict[str, Any], store) -> Dict[str, Any]:
     """Re-derive what a tree's verification record claims, or raise `TreeRefused`. Returns
     `{"raw", "policy", "mirror", "proof"}`: the printed submission, the bands' policy document, their policy-check evidence
@@ -102,8 +120,8 @@ def check_record(v: Dict[str, Any], *, model: Dict[str, Any], store) -> Dict[str
     need(len(set(extras.values())) == 1, "full-qubits",
          f"{FULL_PROOF_REFUSAL}: the peak extra differs between the exponent widths ({extras})")
     full_extra = next(iter(extras.values()))
-    full_source = lean_modules.full_qubits_source(full_extra)
-    need(isinstance(full, dict) and full.get("extra") == full_extra and full.get("source") == full_source
+    full_source = full_qubits_text(full, full_extra)
+    need(full_source is not None and full.get("extra") == full_extra and full.get("source") == full_source
          and full.get("sha256") == hashlib.sha256(full_source.encode("utf-8")).hexdigest()
          and full.get("theorem") == f"{lean_modules.FULL_QUBITS_NAMESPACE}.fullQubits"
          and all(name in axioms for name in lean_modules.FULL_QUBIT_OBLIGATIONS), "full-qubits",

@@ -433,12 +433,13 @@ def policy_json_of_raw(raw: dict) -> Dict[str, Any]:
 
 def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, board: str = "pp",
            timeout: float = 7200.0, lake: Optional[Lake] = None, pricer=None, sto_tree: Optional[Path] = None,
-           mirror_fn=None, full_extras=None, summary: Optional[str] = None) -> Dict[str, Any]:
+           mirror_fn=None, full_extras=None, full_roots=None, summary: Optional[str] = None) -> Dict[str, Any]:
     """Run every stage on the submitted bytes. Never raises for a bad submission. `summary` is the text of the optional summary.tex that goes with the
     policy: held to the shared rules before any Lean runs, then carried in the record as data (the three keys the publisher compares with the file at the
-    head commit; it never changes the digest or the verdict). `lake`, `pricer`, `mirror_fn` and
-    `full_extras` are test seams (`pricer(raw, board_rules, deltas)` defaults to the overlay, `mirror_fn` to the policy
-    check's harness on `sto_tree`, `full_extras(raw)` to `tree_overlay.full_peak_extras`)."""
+    head commit; it never changes the digest or the verdict). `lake`, `pricer`, `mirror_fn`,
+    `full_extras` and `full_roots` are test seams (`pricer(raw, board_rules, deltas)` defaults to the overlay, `mirror_fn` to the policy
+    check's harness on `sto_tree`, `full_extras(raw)` to `tree_overlay.full_peak_extras`, `full_roots(raw)` to
+    `tree_overlay.full_peak_roots`)."""
     workdir = Path(workdir).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -607,7 +608,8 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
             raise Stop("tool-failure", "full-qubits", f"the full board's peak extra differs between the exponent widths "
                                                        f"({extras}); ForShor's claim states one number for both", deterministic=True)
         full_extra = next(iter(extras.values()))
-        full_source = lean_modules.full_qubits_source(full_extra)
+        full_roots_ = [list(pair) for pair in (full_roots or tree_overlay.full_peak_roots)(raw)]
+        full_source = lean_modules.full_qubits_source(full_extra, full_roots_)
         (lake.tree / FULL_QUBITS).write_text(full_source, encoding="utf-8", newline="\n")
         full = lake.lean(FULL_QUBITS, logs / "full_qubits.json")
         took("full-qubits", full)
@@ -617,7 +619,8 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         required += list(lean_modules.FULL_QUBIT_OBLIGATIONS)
         record["fullQubitsProof"] = {"module": "ForShor.ShorVerification.Submission.TreePolicyFullQubits",
                                      "theorem": f"{lean_modules.FULL_QUBITS_NAMESPACE}.fullQubits", "extra": full_extra,
-                                     "source": full_source, "sha256": sha256_bytes(full_source.encode("utf-8"))}
+                                     "roots": full_roots_, "source": full_source,
+                                     "sha256": sha256_bytes(full_source.encode("utf-8"))}
 
         envelope = _py("palette", _palette_gate, policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn, document=document,
                        widths_sha256=widths_proof["sha256"], forshor_commit=checkout_commit(forshor_tree))
