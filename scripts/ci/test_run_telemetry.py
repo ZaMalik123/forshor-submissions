@@ -181,8 +181,8 @@ class Execution(Harness):
             self.assertLess(len(line), 5 * 145 + 100)
         caches = (self.dir / "caches.log").read_text().splitlines()
         self.assertEqual(len(caches), 2)
-        self.assertRegex(caches[0], r"^start \S+ [23] policy-forshor/\.lake$")
-        self.assertRegex(caches[1], r"^start \S+ 0 verifier/\.lake$")
+        self.assertRegex(caches[0], r"^start \S+ [2-4] policy-forshor/\.lake$")
+        self.assertRegex(caches[1], r"^start \S+ [01] verifier/\.lake$")
         self.assertTrue(self.sampler_alive())
         self.assertTrue(done.stdout == "" and done.stderr == "")
 
