@@ -292,6 +292,65 @@ jobs:
         working-directory: submission
         run: python3 ../verifier/scripts/test_submission_syntax_gate.py
 
+      # Run telemetry, for capacity planning. A background sampler (lowest priority, outside the uploaded results directory) appends one line every two seconds: free
+      # memory and swap, the load, and the five largest processes with their command lines. The cache sizes are measured once here and once after the verifier. It reads
+      # only the process table and `/proc`, never the environment, and it cannot change a result: every command is allowed to fail, and nothing downstream reads its output.
+      - name: Start run telemetry
+        if: steps.format.outputs.kind == 'policy'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          set +e
+          dir="$RUNNER_TEMP/run-telemetry"
+          rm -rf "$dir" || true
+          mkdir -p "$dir" || exit 0
+          cat > "$dir/sample.sh" <<'SAMPLER' || exit 0
+          #!/bin/bash
+          dir=$1
+          interval=${TELEMETRY_INTERVAL:-2}
+          limit=${TELEMETRY_MAX_BYTES:-2097152}
+          span=${TELEMETRY_MAX_SECONDS:-6000}
+          proc=${TELEMETRY_PROC:-/proc}
+          log=$dir/samples.log
+          trap 'exit 0' TERM INT HUP
+          now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+          header() {
+            printf 'H=%s %s ncpu=%s interval=%s\n' "$(now)" "$(awk '/^MemTotal:/{m=$2} /^SwapTotal:/{s=$2} END{printf "memtotal_kb=%s swaptotal_kb=%s", m, s}' "$proc/meminfo")" \
+              "$(nproc 2>/dev/null)" "$interval" >> "$log"
+          }
+          sample() {
+            local mem load procs
+            mem=$(awk '/^MemAvailable:/{a=$2} /^SwapFree:/{s=$2} END{printf "avail_kb=%s swapfree_kb=%s", a, s}' "$proc/meminfo" 2>/dev/null)
+            read -r load _ < "$proc/loadavg" 2>/dev/null
+            procs=$(ps -eo rss=,args= -ww 2>/dev/null | sort -rn | head -5 | awk '{$1=$1; printf " | %s", substr($0,1,140)}')
+            printf 'T=%s %s load1=%s%s\n' "$(now)" "$mem" "$load" "$procs" | tr -c '[:print:]\n' ' ' >> "$log"
+          }
+          if [ ! -r "$proc/meminfo" ]; then
+            printf 'H=%s no-proc\n' "$(now)" > "$log"
+            exit 0
+          fi
+          header
+          started=$(date +%s)
+          while [ ! -e "$dir/stop" ] && [ $(( $(date +%s) - started )) -lt "$span" ]; do
+            sample
+            if [ $(( $(wc -c < "$log" 2>/dev/null || echo 0) )) -gt "$limit" ]; then
+              mv -f "$log" "$log.1"
+              header
+            fi
+            sleep "$interval" || exit 0
+          done
+          exit 0
+          SAMPLER
+          timeout 60 nice -n 19 du -sm policy-forshor/.lake verifier/.lake 2>/dev/null \
+            | awk -v t="$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{print "start", t, $1, $2}' >> "$dir/caches.log" || true
+          if command -v setsid > /dev/null; then
+            setsid nohup nice -n 19 bash "$dir/sample.sh" "$dir" > /dev/null 2>&1 < /dev/null &
+          else
+            nohup nice -n 19 bash "$dir/sample.sh" "$dir" > /dev/null 2>&1 < /dev/null &
+          fi
+          echo $! > "$dir/sampler.pid" || true
+          exit 0
+
       # The Lean budget is what is left until JOB_DEADLINE_EPOCH (see "Record the job start"), not a constant: a cold environment build or a long admission
       # wait that ate the time shrinks it, and the deadline already holds back the reporting reserve. At most 2400 s, and 600 s of that for the mirror. With
       # under 120 s left Lean is not started: `expired` makes the next step stop as a time limit. The tree route uses `stage` as ONE budget for all its
@@ -371,6 +430,43 @@ jobs:
             stop_on_time
           fi
           exit "$status"
+
+      # Stops the sampler, measures the caches again and copies the small logs (at most 2 MiB each, regular files only) into a fresh directory for upload.
+      - name: Stop run telemetry
+        if: always() && steps.format.outputs.kind == 'policy'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          set +e
+          dir="$RUNNER_TEMP/run-telemetry"
+          out="$RUNNER_TEMP/run-telemetry-out"
+          touch "$dir/stop" 2>/dev/null || true
+          pid=$(cat "$dir/sampler.pid" 2>/dev/null)
+          case "$(ps -p "${pid:-0}" -o args= 2>/dev/null)" in
+            *run-telemetry/sample.sh*) kill "$pid" 2>/dev/null || true ;;
+          esac
+          timeout 60 nice -n 19 du -sm policy-forshor/.lake verifier/.lake 2>/dev/null \
+            | awk -v t="$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{print "end", t, $1, $2}' >> "$dir/caches.log" || true
+          rm -rf "$out" || true
+          mkdir -p "$out" || exit 0
+          for name in samples.log samples.log.1 caches.log; do
+            if [ -f "$dir/$name" ] && [ ! -L "$dir/$name" ]; then
+              head -c 2097152 "$dir/$name" > "$out/$name" || true
+            fi
+          done
+          echo "Run telemetry: $(cat "$out"/samples.log* 2>/dev/null | grep -c '^T=') samples"
+          exit 0
+
+      - name: Upload run telemetry
+        if: always() && steps.format.outputs.kind == 'policy'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: run-telemetry-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/run-telemetry-out/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Collect compact policy diagnostics
         if: always() && steps.format.outputs.kind == 'policy'
