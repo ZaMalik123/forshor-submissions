@@ -20,7 +20,11 @@
     "PolicySubmission",
     "PTPPolicySubmission",
     "forshor_policy_submission",
-    "forshor_ptp_policy_submission"
+    "forshor_ptp_policy_submission",
+    "forshor_policy_submission_core",
+    "TreePolicySubmission",
+    "forshor_tree_policy_submission",
+    "forshor_tree_policy_submission_core"
   ],
   "engine_requirements": "evaluation/engine/requirements.txt"
 }
