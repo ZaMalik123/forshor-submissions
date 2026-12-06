@@ -1761,20 +1761,25 @@ def verify_submission(policy_doc: Any, *, lean_policy: Optional[str] = None, sum
                       forshor_tree: Optional[Path] = None, stage_timeout: Optional[int] = None, mirror_timeout: int = 7200,
                       run_mirror_fn: Optional[Callable[..., Dict[str, Any]]] = None, python: str = sys.executable,
                       qualify_readout: bool = False, qualify_primitive: bool = False, publishing: bool = False,
-                      log: Callable[[str], None] = lambda s: print(s, flush=True), deadline: Optional[Deadline] = None) -> Dict[str, Any]:
+                      log: Callable[[str], None] = lambda s: print(s, flush=True), deadline: Optional[Deadline] = None,
+                      pp_entry_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Everything up to the publish: the reserved handle and (when a publisher URL is given) the epoch, then ForShor's gate and build (a Lean submission), the STO mirror
     and ForShor's check. Returns the verification: the policy, ForShor's printed document, the mirror's envelope and the model it was verified under, as data a trusted
     job can publish from (`publish_verification`). Nothing is priced and nothing leaves the machine. Raises `Refused`, `ReservedHandle`, `ModelMismatch`.
 
     Every wall-clock limit on Lean work (each ForShor build and run, the mirror and its stages, the slot wait) is cut from one deadline: the job's start plus its
     limit minus the reporting reserve (`memcap.Deadline.from_env`; `stage_timeout`, the Lean budget the job computed, stands in for it where there is no job clock).
-    A stage that would start with too little left stops as `Incomplete("timeout")` naming itself."""
+    A stage that would start with too little left stops as `Incomplete("timeout")` naming itself.
+
+    `pp_entry_dir`: the PhaseProduct-board entry an order-finding submission names (`export_v2.pp_input`, fetched by
+    `scripts/ci/pp_entry.py`). The entry must hold this very policy, and its mirror evidence is used instead of running
+    the mirror again; without it (a local check) the mirror runs as it always has."""
     workdir.mkdir(parents=True, exist_ok=True)
     deadline = deadline or Deadline.from_env(stage_timeout=stage_timeout)
     with exclusive_attempt(workdir / ".verification.lock"):
         return _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree, workdir, forshor_tree,
                                   stage_timeout, mirror_timeout, run_mirror_fn, python, qualify_readout,
-                                  qualify_primitive, publishing, log, deadline)
+                                  qualify_primitive, publishing, log, deadline, pp_entry_dir)
 
 
 def _run_mirror_or_incomplete(run, policy_json, board, tree, out_dir, deadline: Optional[Deadline] = None, **kw):
@@ -1918,9 +1923,30 @@ def mirror_stop(envelope: Dict[str, Any], why: Optional[str]) -> Exception:
     return Incomplete("mirror", f"the STO mirror's evidence does not match this run ({why or 'no reason given'})", deterministic=True)
 
 
+def pp_entry_bundle(lean_policy: Optional[str], pp_entry_dir: Optional[Path]) -> Optional[Dict[str, Any]]:
+    """The PhaseProduct-board entry the submitted file names (`def phaseProductEntry`), as fetched into `pp_entry_dir`, or
+    None when it names none or nothing was fetched. Raises `Refused` (stage `pp-input`) for an entry the archive does not
+    have, `Incomplete` when the fetched bundle cannot be read."""
+    if lean_policy is None or pp_entry_dir is None:
+        return None
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_pp_entry
+    from export_v2 import pp_input
+    try:
+        declared = declared_pp_entry(lean_policy)
+    except ValueError as error:                                 # the source gate refuses the same text first
+        raise Refused("pp-input", str(error)) from None
+    try:
+        return pp_input.load(pp_entry_dir, declared)
+    except pp_input.PPInputRefused as refusal:
+        raise Refused(refusal.stage, refusal.reason) from None
+    except pp_input.PPInputUnavailable as error:
+        raise Incomplete("tool", str(error)) from None
+
+
 def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree, workdir, forshor_tree,
                        stage_timeout, mirror_timeout, run_mirror_fn, python, qualify_readout, qualify_primitive,
-                       publishing, log, deadline=None):
+                       publishing, log, deadline=None, pp_entry_dir=None):
     deadline = deadline or Deadline()
     each = stage_timeout or 7200          # the longest one ForShor command may run (the job's Lean budget when it is given)
     from export_v2 import engine, epoch
@@ -1950,6 +1976,7 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
         if state["model"] != model:
             raise ModelMismatch(f"live epoch {state['epoch']} was built for a different model than this checkout's; not publishing")
 
+    pp_bundle = pp_entry_bundle(lean_policy, pp_entry_dir)     # before any Lean: an unknown entry is refused at once
     printed = None
     if lean_policy is not None:                                 # a Lean submission: ForShor builds it, its printed document is the policy
         log("ForShor's lexical gate, build and printed document (the submitted Lean file) ...")
@@ -1960,6 +1987,12 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
     policy_json = normalise(policy_doc)
     digest = policy_digest(policy_json)
     board = "ptp" if policy_json["mode"] == eng.tables.TRIPLE else "pp"
+    if pp_bundle is not None:
+        from export_v2 import pp_input
+        try:
+            pp_input.check_parent(pp_bundle, digest=digest, mode=policy_json["mode"], route="policy")
+        except pp_input.PPInputRefused as refusal:
+            raise Refused(refusal.stage, refusal.reason) from None
     P = eng.tables.Policy.from_json(policy_json)
     primitive = None
     if qualify_primitive:
@@ -1978,7 +2011,16 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
         comparator = comparator_bound.evidence if comparator_bound is not None else None
     from export_v2 import point_rule
     general = board == "pp" and point_rule.policy_rule(policy_json) == GENERAL_POINTS
-    if general:
+    reused = None
+    if pp_bundle is not None:
+        from export_v2 import pp_input
+        reused = pp_input.reusable_envelope(pp_bundle, policy_json, model, board)
+    if reused is not None:
+        # The PhaseProduct entry's own evidence for this very policy (checked again below like any envelope): the mirror,
+        # or the non-dyadic kernel ladder, is not run a second time for a design built on it.
+        log(f"policy {digest[:12]}: the mirror evidence of PhaseProduct entry {pp_bundle['id'][:12]}, which holds this policy ...")
+        envelope = reused
+    elif general:
         # A table on a non-dyadic point is not the STO mirror's (its contract has `validPoint?`): ForShor's kernel
         # checks it in the submission's own build (`board_check`), and `board_ladder` pins the ladder.
         no_kernel = general_points_planned(policy_json, printed, forshor_tree)
@@ -2040,6 +2082,9 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
            "envelope": envelope, "forshor": forshor, "model": model, "login": login, "createdAt": _now()}
     if general:
         out["pointRule"] = GENERAL_POINTS
+    if pp_bundle is not None:
+        from export_v2 import pp_input
+        out[pp_input.RECEIPT_KEY] = pp_input.receipt(pp_bundle, ["mirror"] if reused is not None else [])
     if qualify_readout:
         out.update(qualification_record(P, printed, selected, readout, full_primitive, comparator_bound))
     if qualify_primitive:
@@ -2086,6 +2131,20 @@ def write_receipt(path: Path, verification: Dict[str, Any]) -> None:
 def archive_policy_rules() -> Dict[str, str]:
     import archive_policy
     return archive_policy.DUPLICATE_RULES
+
+
+def declared_pp_entry_of(v: Dict[str, Any]) -> Optional[str]:
+    """The PhaseProduct-board entry a verification's source names (`policy_source.declared_pp_entry`), or None. Raises
+    `Refused` for a declaration the source gate refuses."""
+    source = v.get("leanSource")
+    if not isinstance(source, str):
+        return None
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_pp_entry
+    try:
+        return declared_pp_entry(source)
+    except ValueError as error:
+        raise Refused("pp-input", str(error)) from None
 
 
 def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, token: str, workdir: Path, head_sha: Optional[str] = None, run_id: Optional[str] = None,
@@ -2548,6 +2607,10 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
                                               f"request prices {sorted(priced_variant['submission']['boards'])}")
             planned["template"] = priced_variant
 
+        # The PhaseProduct-board entry an order-finding design is built on, read from the verified source (the archive
+        # compares that source with the file at the head commit): `archive_policy.write_policy` refuses an order-finding
+        # design without one, and one without a design (R:pp-input-*).
+        pp_entry = declared_pp_entry_of(v)
         archived = archive_write(v, readout="semiclassical" if measured else "coherent",
                                  primitive="catalyticB2" if pp_preparation is not None else None, design=design,
                                  **({"comparator": comparator} if comparator is not None else {}),
@@ -2556,7 +2619,8 @@ def publish_verification(v: Dict[str, Any], *, login: str, pull: int, url: str, 
                                  **({"aqft": aqft} if aqft is not None else {}),
                                  **({"adder": "sliced"} if sliced is not None else {}),
                                  **({"route": "tree"} if provider is not None else {}),
-                                 **({"leaf": leaf} if leaf is not None else {}), check=check_variant)
+                                 **({"leaf": leaf} if leaf is not None else {}),
+                                 **({"pp_entry": pp_entry} if pp_entry is not None else {}), check=check_variant)
         # The archive entry says which boards this submission occupies: your own earlier copy priced the other way keeps
         # the boards both results price alike, so this one is a variant of it and enters the full board alone. The
         # request is priced again with that earlier entry named (`primitiveFrom`) so it carries the same boards; only a
@@ -2664,6 +2728,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--archive", type=Path, help="a checkout of the `submission-results` branch (as publish_v2.py reads it; needs GH_TOKEN); omit for a local rehearsal. With --publish-from "
                     "the policy is first archived there (Policy.lean, policy.json, verification.json, index entry; pushed to the branch) and then published")
     ap.add_argument("--archive-commit", help="the submission-results commit to record (default: the live snapshot's, read from the published dashboard)")
+    ap.add_argument("--pp-entry", type=Path, help="with --lean-policy: the PhaseProduct-board entry the file names (`phaseProductEntry`), as "
+                    "`scripts/ci/pp_entry.py fetch` wrote it; its mirror evidence is used for this policy. Omit it and the mirror runs")
     ap.add_argument("--stage-timeout", type=int)
     ap.add_argument("--mirror-timeout", type=int, default=7200)
     ap.add_argument("--out", type=Path, help="write the result JSON here")
@@ -2737,7 +2803,7 @@ def _run_args(a, ap, verification_path):
     archive_write = None
     if a.archive and a.publish_from is not None:
         def archive_write(v, *, readout="coherent", primitive=None, design=None, comparator=None, synthesis=None,
-                          full_primitive=None, aqft=None, route=None, adder=None, leaf=None, check=None):
+                          full_primitive=None, aqft=None, route=None, adder=None, leaf=None, check=None, pp_entry=None):
             # The result kind is the CALLER's: `publish_verification` is the only thing that has checked the compiled
             # document, so it says which result is being archived and this closure only carries it through. The
             # defaults are `archive_policy`'s own (`KIND_DEFAULT`), so a caller that names no axis still writes the
@@ -2760,7 +2826,9 @@ def _run_args(a, ap, verification_path):
                                       **({"adder": adder} if adder is not None else {}),
                                       **({"route": route} if route is not None else {}),
                                       **({"leaf": leaf} if leaf is not None else {}),
-                                      **({"check": check} if check is not None else {}))
+                                      **({"check": check} if check is not None else {}),
+                                      **({"pp_entry": pp_entry, "retired_ids": set(state.get("retiredSubmissionIds", []))}
+                                         if pp_entry is not None else {}))
     try:
         if a.publish_from is not None:
             # The trusted workflow supplies the origin; the receipt never does. `trusted_origin` reads GH_TOKEN only
@@ -2778,7 +2846,8 @@ def _run_args(a, ap, verification_path):
             v = verify_submission(json.loads(a.policy.read_text()) if a.policy else None, lean_policy=source, summary=summary_text, login=a.login,
                                   url=a.publisher_url, token=token, tree=a.tree, workdir=a.workdir, forshor_tree=a.forshor_tree, stage_timeout=a.stage_timeout,
                                   mirror_timeout=a.mirror_timeout, **({"qualify_readout": True} if a.qualify_readout else {}),
-                                  **({"qualify_primitive": True} if a.qualify_primitive else {}))
+                                  **({"qualify_primitive": True} if a.qualify_primitive else {}),
+                                  **({"pp_entry_dir": a.pp_entry} if a.pp_entry is not None else {}))
             write_receipt(verification_path, v)
             result = {"verified": True, "verification": str(verification_path), "policy": {"digest": v["digest"], "mode": v["mode"], "bands": len(v["policy"]["bands"]),
                       "stoMirror": True, "forshorPolicy": bool(v["forshor"]), "forshorChecked": v["printed"] is not None}}
@@ -2796,6 +2865,8 @@ def _run_args(a, ap, verification_path):
         result, code = {"refused": True, "stage": getattr(e, "stage", type(e).__name__), "reason": getattr(e, "reason", str(e))}, 1
     except __import__("archive_policy").DuplicatePolicy as e:
         result, code = {"refused": True, "stage": "duplicate", "reason": str(e), "duplicateOf": e.duplicate_of}, 1
+    except __import__("archive_policy").PPInputRefused as e:
+        result, code = {"refused": True, "stage": "pp-input", "reason": str(e)}, 1
     except __import__("archive_policy").ArchiveRefused as e:
         result, code = {"refused": True, "stage": "archive", "reason": str(e)}, 1
     except MemoryError:
