@@ -155,6 +155,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             scripts/ci/policy_source.py
+            scripts/ci/pp_entry.py
             scripts/verifier.py
             scripts/leaderboard.py
             leaderboard/config.json
@@ -166,6 +167,17 @@ jobs:
         # that pinned mathematical verifier. Never use the fork's helper.
         working-directory: controls
         run: python3 scripts/ci/policy_source.py ../submission/TableGeneration/Submission/Policy.lean --artifacts ../submission/artifacts
+
+      # An order-finding submission names the PhaseProduct-board entry it takes as its input (`def phaseProductEntry`). Copy
+      # that entry's archived files (public, read only) so the verifier reuses its mirror evidence and, for a tree, its
+      # kernel proofs, instead of running them again. Never fails the job: no entry, or no archive, means no reuse, and
+      # the publish job decides the rule from the archive itself. From current main, like the source gate.
+      - name: Fetch the named PhaseProduct entry
+        if: steps.format.outputs.kind == 'policy'
+        working-directory: controls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/pp_entry.py fetch --source ../submission/TableGeneration/Submission/Policy.lean --out "$RUNNER_TEMP/pp-entry" || true
 
       # The publisher compares this marker with main's verification identity (publication.js `archive`): it is the check that main's rules did not change
       # while the submission was verified. Policy submissions write no receipt, so nothing is looked up.
@@ -382,6 +394,7 @@ jobs:
           POLICY_STAGE_TIMEOUT: ${{ steps.budget.outputs.stage || '2400' }}
           POLICY_MIRROR_TIMEOUT: ${{ steps.budget.outputs.mirror || '600' }}
           BUDGET_EXPIRED: ${{ steps.budget.outputs.expired }}
+          PP_ENTRY_DIR: ${{ runner.temp }}/pp-entry
           TABLE_GEN_LOGIN: ${{ github.event.pull_request.user.login || 'local-check' }}
           TABLE_GEN_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           TABLE_GEN_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
