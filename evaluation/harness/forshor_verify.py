@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The ForShor Lean harness of the site (PLAN_v2 Stage 3.2): a banded policy goes through ForShor's Lean checks, then Python.
+"""The ForShor Lean harness of the site: a banded policy goes through ForShor's Lean checks, then Python.
 
     python harness/forshor_verify.py verify <template-or-policy> [--forshor DIR] [--out DIR] [--install]
     python harness/forshor_verify.py verify site-policy.json --from-policy      # write the template from a site policy first
@@ -23,7 +23,7 @@ Stages (each fails closed and names itself):
                circuit at selected widths) and `lake exe forshor_policy_submission` (prints `policy.json`). Time and peak memory
                are measured.
   4 python     `policy.json` is data, not trusted. The schema, the organiser-fixed constants (bits, trial count, eta, m) against
-               the document the trusted tree's own built `forshor_policy_submission` emits (Stage 15: read from the build, never
+               the document the trusted tree's own built `forshor_policy_submission` emits (read from the build, never
                a fixed number; the tree's checked-in `policy.json` only when no binary is built), thresholds strictly decreasing, each band's table replayed (`tcost`) and its
                Toom-Cook identity checked (the same checks as an STO table).
   4b negation  (swap 002) With `--from-policy`: the `negation` key of the policy JSON ("oneQubit", the default, or "scratch") must equal
@@ -42,11 +42,11 @@ width (ForShor says so). The price is Qualtran's count in Python, not Lean. Runn
 machine after the lexical gate: use a disposable VM or container for code you do not trust.
 
 Build tree: `.cache/forshor_latest_build`, ForShor 21e129a (the merge commit of PR #80, containing #79's eb00c5a; Lean v4.36.0-rc1, Mathlib
-4dc43842), a copy-on-write copy of a warm clone with `forshor_policy_submission` built (Stage 15 made it at 10fe620; swap 002 re-made it). A tree
+4dc43842), a copy-on-write copy of a warm clone with `forshor_policy_submission` built. A tree
 older than eb00c5a prints no `negation` and is refused at stage 4b (`REQUIRE_PRINTED_NEGATION`); `$FORSHOR_BUILD` or `--forshor` overrides it.
 `.cache/forshor_main_build`
 (ForShor-main, Lean v4.28.0) is kept as the alternative tree. Every record names the ForShor commit and toolchain (`forshor`).
-Resources: before Lean starts the harness waits while three or more `lean` processes run (the limit was 2 until the coordinator raised it on 2026-10-28); each stage runs in its own process
+Resources: before Lean starts the harness waits while three or more `lean` processes run (the limit is `LEAN_SLOT_LIMIT`); each stage runs in its own process
 group (killed with its descendants on a timeout or at the memory cap, orphans swept after it returns,
 `harness/pgroup_stage.py`); memory cap 8 GB on the stage's process tree (`top` mem, compressed included).
 """
@@ -79,13 +79,13 @@ from sto_verify import ENV_ALLOW, HarnessError, _clone, _env, python_verify  # n
 from tcost import tables as tt  # noqa: E402
 import pgroup_stage as pg  # noqa: E402
 
-#: Stage 15 (2026-10-28): the latest ForShor (10fe620, Lean v4.36.0-rc1). ForShor-main (v4.28.0) is the alternative.
+#: The latest ForShor build (Lean v4.36.0-rc1); ForShor-main (v4.28.0) is the alternative.
 DEFAULT_FORSHOR = ROOT / ".cache" / "forshor_latest_build"
 FALLBACK_FORSHOR = ROOT / ".cache" / "forshor_main_build"
 PROVENANCE_REL = ".sto_site_forshor.json"          # written by the site when it made the copy (commit, toolchain)
 REFERENCE_CACHE = ROOT / ".cache" / "forshor_reference"
 MEM_CAP_BYTES = 8 << 30                            # per stage, the stage's whole process tree (top mem, compressed included)
-LEAN_SLOT_LIMIT = 3                                # wait while this many `lean` processes run (coordinator, 2026-10-28: was 2)
+LEAN_SLOT_LIMIT = 3                                # wait while this many `lean` processes run
 MEM_POLL_S = 2.0
 DEFAULT_OUT = ROOT / ".cache" / "harness_runs"
 INSTALL_DIR = ENGINE / "data" / "forshor_submitted"
@@ -338,7 +338,7 @@ def _run_rss(cmd: List[str], cwd: Path, timeout: int, log: Path, stdout_to: Opti
 # ---------------------------------------------------------------------------------------------- the trusted tree
 def exe_args(forshor: Path) -> List[str]:
     """Arguments the tree's `forshor_policy_submission` runs with, from its `.sto_site_forshor.json` (`exe_args`). The
-    drop-in tree (Stage 18) runs `--balanced --probe-scan` (user decision 2026-10-28); stock ForShor runs none."""
+    drop-in tree runs `--balanced --probe-scan`; stock ForShor runs none."""
     f = Path(forshor) / PROVENANCE_REL
     try:
         return [str(a) for a in json.loads(f.read_text()).get("exe_args", [])] if f.is_file() else []
@@ -377,9 +377,8 @@ REFERENCE_FIXED = {"benchmark": ("bits", "trial_count"), "precision": ("eta", "m
 
 def reference_document(forshor: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """The organiser-fixed document of the trusted tree: what ITS OWN built `forshor_policy_submission` prints (the
-    shipped template), cached by the binary's sha256. Stage 15: this replaces comparing with a fixed value, so a document
-    printed by any ForShor revision is compared with that revision's own constants (10fe620: trial count 386; ForShor-main:
-    2,216,900,437,333,460). Without a built binary, the tree's checked-in `policy.json`."""
+    shipped template), cached by the binary's sha256. This replaces comparing with a fixed value, so a document
+    printed by any ForShor revision is compared with that revision's own constants (trial counts differ between ForShor revisions). Without a built binary, the tree's checked-in `policy.json`."""
     forshor = Path(forshor)
     exe = forshor / ".lake" / "build" / "bin" / "forshor_policy_submission"
     checked_in = forshor / "policy.json"
@@ -586,10 +585,10 @@ def python_stage(doc: Dict[str, Any], forshor: Path, name: str) -> Tuple[tt.Poli
 
 # ---------------------------------------------------------------------------------------------- stage 5
 def price(doc: Dict[str, Any], P: tt.Policy, delta: float, n: int = HERO_N) -> Dict[str, Any]:
-    """Stage 5: the site's one full-run pricer (`site_engine.fullalg`, PLAN_v2 Stage 11) on the policy, and the
+    """Stage 5: the site's one full-run pricer (`site_engine.fullalg`) on the policy, and the
     conversion check: ForShor's printed document and the converted site policy must price alike under it."""
     from site_engine import fullalg as fa
-    # Stage 18: the document's own width rule picks the IR it is checked on. A drop-in document ("exact", balanced IR) is
+    # The document's own width rule picks the IR it is checked on. A drop-in document ("exact", balanced IR) is
     # priced on the board's IR (fullalg.REFERENCE); a scan document (stock ForShor tree) on upstream ForShor's IR at
     # scanned widths (fullalg.REFERENCE_SCAN), the board's labelled cross-check. Comparing a scan document with the
     # exact board price would fail the conversion check for a faithful conversion.

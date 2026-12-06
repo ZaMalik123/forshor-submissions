@@ -1,14 +1,12 @@
 """A refused policy must name WHICH cause refused it.
 
-Owner priority 2026-11-24: "being able to handle and correctly differentiate incorrect policies
-from correct policies is the priority". A message shared by several causes cannot tell a
+A message shared by several causes cannot tell a
 PARTICIPANT ERROR (rewrite the file) from an UNSUPPORTED-BUT-VALID request (use the dedicated
 route) — those need different participant actions — so each class gets its own, anchored reason.
 
 Every test below names the production change that would make it fail. Matching is by
 anchored, class-level patterns on the *cause* clause, never on incidental wording.
-The two causes that used to collide here are census collisions C1 and C2, enumerated as the
-module-level patterns below, one per cause, and each test drives the one it names.
+The two causes are enumerated as the module-level patterns below, one per cause, and each test drives the one it names.
 """
 import re
 import sys
@@ -28,10 +26,10 @@ FULL_RUN_ANCHOR = "compiled submitted_full_run is accepted only together with th
 COHERENT_ANCHOR = "is not supported by the coherent pricing route"
 
 #: Cause classes. Each pattern is anchored on a word that names the CAUSE, not the rule.
-# Reworded 2026-11-24 without "qualification route": the cause states that the semiclassical readout is priced with the
+# The cause states that the semiclassical readout is priced with the
 # readout. Production change that would fail this: losing that cause, or reverting to the route jargon.
 QUALIFIED_ROUTE = re.compile(r"priced only together with the semiclassical readout", re.I)     # unsupported-but-valid
-# Reworded 2026-11-24 to name the cause only. Production change that would fail this: losing the cause.
+# Production change that would fail this: losing the cause.
 UNKNOWN_READOUT = re.compile(r"it is not a readout mode;", re.I)   # participant error
 LEGACY_KEY = re.compile(r"legacy `?readout`? key", re.I)                  # wrong key
 

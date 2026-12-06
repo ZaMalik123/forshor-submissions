@@ -60,16 +60,18 @@ def run(tmp_path, doc, monkeypatch, commit="pin", **kw):
     return result, fake
 
 
-def test_a_palette_the_board_refuses_stops_before_the_expensive_lean_stages(tmp_path, monkeypatch):
-    result, fake = run(tmp_path, document(fixture("anneal_free_min_qt")["raw"]), monkeypatch)       # no `board_tables` in the printed document
-    assert (result["status"], result["phase"]) == ("refused", "points"), result["detail"]
+def test_a_document_the_kernels_board_fields_do_not_match_stops_before_the_expensive_lean_stages(tmp_path, monkeypatch):
+    """The printed document has no `board_tables` (the platform's verifier did not print them): a stop of the verification, never a rejection."""
+    result, fake = run(tmp_path, document(fixture("anneal_free_min_qt")["raw"]), monkeypatch)
+    assert (result["status"], result["phase"], result["fault"], result["deterministic"]) == ("tool-failure", "points", "deterministic", True), result["detail"]
     assert fake.calls == EARLY, "the qubit, widths and full-qubit proofs must not run for a palette the gate will refuse"
     assert "envelope" not in result and not (tmp_path / "work" / "evidence").exists()
 
 
 def test_a_wrong_verifier_pin_stops_before_any_lean(tmp_path, monkeypatch):
     result, fake = run(tmp_path, doc_with_palette(), monkeypatch, commit="0" * 40)
-    assert (result["status"], result["phase"]) == ("refused", "points") and "000000000" in result["detail"]
+    assert (result["status"], result["phase"], result["fault"], result["deterministic"]) == ("tool-failure", "setup", "deterministic", True)
+    assert "000000000" in result["detail"] and result["status"] != "refused", "a checkout at another commit is never a rejection of the policy"
     assert fake.calls == [], "an environment error costs no Lean second"
     assert "Lean seconds" not in result["detail"]
 
@@ -117,7 +119,7 @@ def test_the_early_hash_is_the_hash_of_the_text_the_widths_proof_states(tmp_path
 
 
 def test_a_refused_palette_still_leaves_the_evidence_the_diagnostics_step_collects(tmp_path, monkeypatch):
-    """R2: the late gate wrote `work/evidence/*.json` (uploaded as `mirror-diagnostics`) even when it refused (bad STO pins, a palette the policy
+    """The late gate writes `work/evidence/*.json` (uploaded as `mirror-diagnostics`) even when it refused (bad STO pins, a palette the policy
     check rejects); the early dry run writes to `work/preflight/evidence`, so a refusal copies it to the place the workflow collects from."""
     def refusing(policy_json, board, sto, out, fast=False):
         out.mkdir(parents=True, exist_ok=True)

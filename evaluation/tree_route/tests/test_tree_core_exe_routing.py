@@ -23,7 +23,7 @@ OLD = "lean_exe forshor_tree_policy_submission where\n  root := `A\n"
 
 
 def as_guard(fn):
-    """`Lake._run` runs its command under `tree_route.guard.run` (I-09) and reads its record; this stands a `subprocess.run`-style stub in for it."""
+    """`Lake._run` runs its command under `tree_route.guard.run` and reads its record; this stands a `subprocess.run`-style stub in for it."""
     def run(args, **kw):
         done = fn(args, **kw)
         return {"returncode": done.returncode, "outcome": None, "reason": None, "signal": None, "stdout": done.stdout,

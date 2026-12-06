@@ -232,9 +232,7 @@ def catalog_entries(
     """Every accepted PhaseProduct table, champion or not, as planner candidates.
 
     Candidates deeper than the champion at the same arity are excluded; see
-    `champion_layer_bound`. There used to be a second, unbounded list as well,
-    because the browser planner applied no such bound and the two had to be
-    comparable. The browser planner is gone, so there is one catalogue.
+    `champion_layer_bound`. There is one catalogue.
     """
     configured = {
         target["k"] for target in config_targets if target["mode"] == CATALOG_MODE

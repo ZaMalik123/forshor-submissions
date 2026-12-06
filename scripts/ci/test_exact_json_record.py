@@ -1,9 +1,9 @@
-"""Regression fixture for PR 243: a tree's printed bands carry integers above 2^53 (points of 2^230), the publication scripts read the
+"""Regression fixture: a tree's printed bands carry integers above 2^53 (points of 2^230), the publication scripts read the
 verification record with JavaScript and write it back for the Python publisher, which hashes it. Before `a1dd241` (`exact_json.js`)
 JSON.parse + JSON.stringify turned 1725436586697640946858688965569256363112777243042596638790631055949824 into 1.725436586697641e+69 and
 the publisher refused two verified heads: "the record's printed tree does not match its digest".
 
-`scripts/tests/pr243_verification_slim.json` is the real record of that PR (only the keys read by the tests). With it: the digest the
+`scripts/tests/large_integer_tree_verification.json` is the real record of that PR (only the keys read by the tests). With it: the digest the
 Python verifier wrote still equals `digest_of(printed.raw)`; the JS round trip is exact and the Python digest of what JS wrote is the
 record's (`scripts/test_policy_publication.js` pins the same record on the JS side); a double-converting round trip is detected by the
 digest (negative control: without it the digest check would hold for any round trip). The same record also pins the full-qubits text and
@@ -24,7 +24,7 @@ for path in (REPO / "evaluation", REPO):
 
 from tree_route.verify import digest_of  # noqa: E402
 
-RECORD = REPO / "scripts" / "tests" / "pr243_verification_slim.json"
+RECORD = REPO / "scripts" / "tests" / "large_integer_tree_verification.json"
 EXACT_JSON = REPO / "scripts" / "ci" / "exact_json.js"
 BIG = "1725436586697640946858688965569256363112777243042596638790631055949824"
 SAFE = 2 ** 53
@@ -41,7 +41,7 @@ def leaves(value):
         yield value
 
 
-class Pr243Record(unittest.TestCase):
+class LargeIntegerRecord(unittest.TestCase):
     def setUp(self):
         self.text = RECORD.read_text(encoding="utf-8")
         self.record = json.loads(self.text)
@@ -58,7 +58,7 @@ class Pr243Record(unittest.TestCase):
         self.assertEqual(digest_of(self.record["printed"]["raw"]), self.record["digest"])
 
     def test_a_round_trip_that_turns_big_integers_into_doubles_changes_the_digest(self):
-        """The failure of PR 243 without JavaScript: every integer above 2^53 read as a double (as JSON.parse does) and written back
+        """The failure without JavaScript: every integer above 2^53 read as a double (as JSON.parse does) and written back
         (as JSON.stringify does: 1.725436586697641e+69). The control that gives the digest assertions their teeth."""
         doubled = json.loads(self.text, parse_int=lambda s: int(s) if abs(int(s)) <= SAFE else float(s))
         self.assertTrue([n for n in leaves(doubled["printed"]["raw"]) if isinstance(n, float)])
@@ -75,16 +75,16 @@ class Pr243Record(unittest.TestCase):
                 "const fs = require('fs');\n"
                 f"const {{ parseExact, stringifyExact }} = require({json.dumps(str(EXACT_JSON))});\n"
                 "const text = fs.readFileSync(process.argv[2], 'utf8');\n"
-                "const exact = parseExact(text); exact.login = 'ssenge';\n"
+                "const exact = parseExact(text); exact.login = 'alice';\n"
                 "fs.writeFileSync(process.argv[3], stringifyExact(exact));\n"
-                "const plain = JSON.parse(text); plain.login = 'ssenge';\n"
+                "const plain = JSON.parse(text); plain.login = 'alice';\n"
                 "fs.writeFileSync(process.argv[4], JSON.stringify(plain));\n", encoding="utf-8")
             subprocess.run(["node", str(tmp / "roundtrip.js"), str(RECORD), str(tmp / "exact.json"), str(tmp / "plain.json")],
                            check=True, timeout=60)
             exact_text = (tmp / "exact.json").read_text(encoding="utf-8")
             plain_text = (tmp / "plain.json").read_text(encoding="utf-8")
         exact, plain = json.loads(exact_text), json.loads(plain_text)
-        self.assertEqual(exact["login"], "ssenge")
+        self.assertEqual(exact["login"], "alice")
         self.assertIn(BIG, exact_text)
         self.assertNotIn("e+", exact_text)
         self.assertEqual(exact["printed"]["raw"], self.record["printed"]["raw"])

@@ -68,7 +68,7 @@ async function restart({ github: client, context, core, runId, dryRun = false, i
   const moved = await changedBetween(github, repo, baseSha, mainSha, [...inputs, ...FROZEN_RUN_PATHS]);
   const inputsMoved = moved.filter(p => under(p, inputs)), workflowMoved = moved.filter(p => !under(p, inputs));
   // Only a moved verification input makes the result unpublishable. A change to the workflow file or the actions alone does not alter the identity, so the re-run
-  // is still publishable (the usual recovery after a pure runner fault): warn that it repeats the old limits, and refuse only on an input change (R4 D5).
+  // is still publishable (the usual recovery after a pure runner fault): warn that it repeats the old limits, and refuse only on an input change.
   if (workflowMoved.length && !inputsMoved.length && !allowStale) {
     core.warning?.(`Run ${id}: ${workflowMoved.length} workflow file(s) changed on main since base ${baseSha.slice(0, 8)} (${workflowMoved.slice(0, 8).join(', ')}); the re-run keeps the old workflow and its limits.`);
   }
@@ -76,7 +76,7 @@ async function restart({ github: client, context, core, runId, dryRun = false, i
     const list = inputsMoved.slice(0, 8).join(', ');
     throw new Error(`Run ${id} started from base ${baseSha.slice(0, 8)}; main is ${mainSha.slice(0, 8)} and ${inputsMoved.length} verification input(s) changed since `
       + `(${list}). A re-run reuses the old rules and its result could not be published (stale verification). `
-      + `Ask ${pr.user.login} to close and reopen PR #${pr.number} or push a new commit, or re-run with allow_stale_base.`);
+      + `Ask ${pr.user.login} to push a new commit to PR #${pr.number} (a new commit starts a new check against the current main), or re-run with allow_stale_base.`);
   }
   const note = `Run ${id} (attempt ${run.run_attempt}, ${run.conclusion}) for PR #${pr.number} by ${pr.user.login} at ${run.head_sha.slice(0, 8)}.`;
   if (dryRun) {

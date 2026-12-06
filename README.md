@@ -23,7 +23,7 @@ cd forshor-submissions
 ```
 
 The first setup prepares pinned Lean and prebuilt dependencies, then warms the trusted checker. How long the first setup and the first
-`check` take depends on the machine and on what is already cached: from a few minutes to more than an hour (one cold first `check` took 67 minutes). `check` runs full local verification over your
+`check` take depends on the machine and on what is already cached: from a few minutes to more than an hour for a cold first `check`. `check` runs full local verification over your
 current edits. `submit` checks freshness, creates or updates a PR, and follows that exact submission through hosted Lean verification, resource estimation, and publication. It
 prints the accepted-source and dashboard links. Refresh the website after publication; acceptance does not guarantee a new winner.
 
@@ -47,6 +47,8 @@ the rest of the policy route's rules are in [docs/POLICY_CI.md](docs/POLICY_CI.m
 4. The v2 publisher writes immutable result snapshots and a ledger, then atomically advances the dashboard pointer.
 5. The website reads those shared JSON results; publishing data does not redeploy it. The same PR receives **Estimate resources with Qualtran and publish results** and closes without merging only after successful publication.
 
+A check that does not pass is a rejection (change the policy), a limit (memory or time), a tool stop or a deterministic stop; the last three are not a verdict on your policy, and the PR comment and the CLI say what to do for each (see [docs/CLI.md](docs/CLI.md)).
+
 Trusted main warms separate Lean and Python caches; PR jobs only restore them. Policies are checked against the active model, the **epoch**: a change under `evaluation/engine/` starts a
 new epoch, which is a planned migration, not a routine edit (see [AGENTS.md](AGENTS.md)).
 
@@ -54,9 +56,9 @@ new epoch, which is a planned migration, not a routine edit (see [AGENTS.md](AGE
 
 | | |
 | --- | --- |
-| [docs/CLI.md](docs/CLI.md) | the contributor CLI: commands, local checking, forks, publication and recovery, state |
+| [docs/CLI.md](docs/CLI.md) | the contributor CLI: commands, local checking, forks, publication and recovery, what each failed check means, state |
 | [docs/POLICY_CI.md](docs/POLICY_CI.md) | the policy route's CI: environments and limits, source restrictions, trusted publication, the optional summary |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | queues, job limits, receipts and how to recover a failed publication |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | queues, the job deadline, stops and re-runs, receipts and how to recover a failed publication |
 | [docs/CHECKER.md](docs/CHECKER.md) | how the policy check works and how to run it by hand |
 | [docs/TREE_SUBMISSIONS.md](docs/TREE_SUBMISSIONS.md) | tree submissions (a band chosen per call): the checks, the price, and how they are published and ranked |
 | [PROVENANCE.md](PROVENANCE.md) | the base this repository started from and where the pins that decide a result live |
@@ -77,4 +79,4 @@ docs/                    the documents above
 .github/workflows/       the hosted verification, publication and cache jobs
 ```
 
-The earlier table-generator format is not part of the challenge. Its code, accepted catalog and archive are still here as records. License: Apache 2.0 (see `LICENSE`).
+The table-generator format is not part of the challenge. Its code, accepted catalog and archive are still here as records. License: Apache 2.0 (see `LICENSE`).

@@ -23,14 +23,14 @@ from typing import Any, Dict, Optional
 
 #: The kernel text of the full-qubits module decides what is counted. Today's text has the kernel evaluate `peakNeedF` at every call `fullPeakF`
 #: makes, for both exponent widths (`nomemo`). A text that lists the DISTINCT calls and has the kernel evaluate each once (`lean_modules.check_roots`,
-#: the root table of audit item I-01) is `roots`: the same walk over the distinct calls. `estimate` follows the text `lean_modules` generates.
+#: the root table) is `roots`: the same walk over the distinct calls. `estimate` follows the text `lean_modules` generates.
 MODELS = {"nomemo": "lean-fullpeak-nomemo/v1", "roots": "lean-fullpeak-roots/v1"}
-#: The work of a tree known to have passed, submission #243 (17 nodes; its `full-qubits` proof took 753 s on the hosted runner, nomemo text), in each model.
-REFERENCE = {"source": "submission #243", "rows": {"nomemo": 432_874, "roots": 160_923}, "visits": {"nomemo": 16_217, "roots": 5_990}}
+#: The work of a tree known to have passed (the 17-node fixture `passed_17_nodes`; its `full-qubits` proof took 753 s on the hosted runner, nomemo text), in each model.
+REFERENCE = {"source": "the largest tree known to have passed, with 17 nodes", "rows": {"nomemo": 432_874, "roots": 160_923}, "visits": {"nomemo": 16_217, "roots": 5_990}}
 #: Counting stops here (the counts are then lower bounds, `capped`): the walk costs microseconds per visit, the kernel milliseconds.
 COUNT_CAP_VISITS = 3_000_000
 #: A hard refusal (a `Stop` at stage `preflight`, check `timeout`) when the estimate reaches this many rows. OFF until the seconds per row have
-#: been measured on several trees (the audit's proposal, about 2.8 million rows, is unverified).
+#: been measured on several trees.
 REFUSE_ROWS: Optional[int] = None
 
 
@@ -106,7 +106,7 @@ def sentence(work: Dict[str, Any]) -> str:
     more = "at least " if work.get("capped") else ""
     reference = REFERENCE["rows"][next(k for k, v in MODELS.items() if v == work["model"])]
     text = (f"Estimated work of the full-qubits proof: {more}{work['rows']:,} table-row evaluations, {more}{work['ratio']:g}x that of "
-            f"{REFERENCE['source']} ({reference:,}), a tree that passed")
+            f"{REFERENCE['source']} ({reference:,})")
     top = work.get("dominant")
     if top:
         text += f"; band {top['band']} (k={top['k']}) accounts for {round(100 * top['share'])}% of it"

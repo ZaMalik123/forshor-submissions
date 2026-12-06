@@ -135,10 +135,10 @@ for (const outcome of ['failure', 'cancelled']) test(`${outcome} cannot close or
   assert.equal(f.checks[0].conclusion, outcome);
   assert.equal(f.pr.state, 'open');
   // A publisher failure or cancellation after Lean passed tells the author it is not their policy's fault (and never claims acceptance).
-  // DELIBERATE CHANGE (LOG cluster 8, D-16/A-40): a cancellation used to be silent, which left the author following a check that ended with no explanation.
+  // A cancellation is told as well, so the author is not left following a check that ended with no explanation.
   assert.equal(f.comments.length, 1);
-  assert.match(f.comments[0].body, /### Verification could not complete/); assert.match(f.comments[0].body, /@contributor, /);
-  assert.match(f.comments[0].body, /not a verdict on your policy/); assert.doesNotMatch(f.comments[0].body, /accepted|Submission accepted and published/);
+  assert.match(f.comments[0].body, /### Publication could not complete/); assert.match(f.comments[0].body, /@contributor, /);
+  assert.match(f.comments[0].body, /not a verdict on your policy/); assert.doesNotMatch(f.comments[0].body, /Submission accepted/);
   if (outcome === 'cancelled') assert.match(f.comments[0].body, /cancelled or reached its time limit/);
 }));
 
@@ -182,18 +182,18 @@ test('a hostile duplicate refusal puts nothing of its text in a comment and fall
     f.write('publication-result.json', refusal(bad));
     await f.begin(); await f.finish('failure');
     assert.doesNotMatch(f.comments[0]?.body ?? '', /already submitted|already published|http:\/\/e|@victim/, JSON.stringify(bad));
-    assert.match(f.comments[0].body, /Verification could not complete/);
+    assert.match(f.comments[0].body, /Publication could not complete/);
   }
 }));
 
 test('a failed publication with no refusal or stale marker behaves as before', () => fixture(async f => {
   fs.rmSync('publication-result.json');
   await f.begin(); await f.finish('failure');
-  assert.match(f.comments[0].body, /Verification could not complete/);
+  assert.match(f.comments[0].body, /Publication could not complete/);
   f.comments.length = 0;
   f.write('publication-result.json', { failed: true, error: 'RuntimeError: Publisher rejected the request: HTTP 400' });
   await f.begin(); await f.finish('failure');
-  assert.match(f.comments[0].body, /Verification could not complete/);
+  assert.match(f.comments[0].body, /Publication could not complete/);
 }));
 
 // ---- a publisher refusal shows its reason; a stale verification says a re-run will not help
@@ -223,7 +223,7 @@ test('a hostile refusal reason cannot ping anyone or break the fence; an unusabl
   for (const bad of [{ ...REFUSED, reason: '' }, { ...REFUSED, reason: 42 }, { ...REFUSED, reason: undefined }, { refused: 'yes', stage: 'format', reason: 'x' }, 'text', null]) {
     f.comments.length = 0; f.write('publication-result.json', bad);
     await f.begin(); await f.finish('failure');
-    assert.match(f.comments[0].body, /Verification could not complete/, JSON.stringify(bad));
+    assert.match(f.comments[0].body, /Publication could not complete/, JSON.stringify(bad));
   }
 }));
 
@@ -234,14 +234,14 @@ test('a duplicate refusal is still the duplicate notice, never the refusal notic
   assert.doesNotMatch(f.comments[0].body, /Publication refused/);
 }));
 
-test('a verification made under older rules says a re-run will not help and how to re-verify, in one comment', () => fixture(async f => {
+test('a verification made under older rules tells the author to push an update to re-verify, in one comment', () => fixture(async f => {
   fs.rmSync('publication-result.json'); f.write('publication-stale.json', { schema: 'forshor.publication-stale/v1' });
   await f.begin(); await f.finish('failure'); await f.begin(); await f.finish('failure');
   assert.equal(f.comments.length, 1);
   const body = f.comments[0].body;
   assert.match(body, /^<!-- forshor-notify:a{40}:incomplete -->\n### Verification out of date/);
   assert.match(body, /@contributor, /); assert.match(body, /not a verdict on your policy/);
-  assert.match(body, /re-run will not help/i); assert.match(body, /close and reopen/i); assert.match(body, /push a new commit/i);
+  assert.match(body, /push a new commit/i); assert.doesNotMatch(body, /re-run/i);
   assert.doesNotMatch(body, /You do not need to change anything|by a maintainer/);
   assert.equal(f.checks[0].conclusion, 'failure'); assert.equal(f.checks[0].output.title, 'Verification out of date');
   assert.equal(f.pr.state, 'open'); assert.deepEqual(f.errors, []);
@@ -392,7 +392,7 @@ for (const forged of [false, true]) test(`v2 policy receipt ${forged ? 'rejects 
   }
 }));
 
-// ---- Silence: runs where nobody is told (LOG cluster 8) ----
+// ---- Runs that end before a result: the author is still told ----
 // The publisher job stopped before `begin` made its check: no state file, so `finalize` alone says nothing. `report` is what the workflow now calls.
 const early = fn => fixture(async f => {
   fs.rmSync('publication-check.json', { force: true });
@@ -412,10 +412,10 @@ for (const [outcome, stage, where, text] of [['failure', { tests: 'failure' }, /
   test(`a publisher that stopped before its check existed (${outcome}) still tells the author, once, and creates no check`, () => early(async f => {
     await f.report(outcome, stage); await f.report(outcome, stage);
     assert.equal(f.comments.length, 1);
-    assert.match(f.comments[0].body, /### Verification could not complete/); assert.match(f.comments[0].body, /@contributor, /);
+    assert.match(f.comments[0].body, /### Publication could not complete/); assert.match(f.comments[0].body, /@contributor, /);
     assert.match(f.comments[0].body, where); assert.match(f.comments[0].body, text);
     assert.match(f.comments[0].body, /nothing was published/); assert.match(f.comments[0].body, /not a verdict on your policy/);
-    assert.doesNotMatch(f.comments[0].body, /accepted/i);
+    assert.doesNotMatch(f.comments[0].body, /Submission accepted/i);
     assert.equal(f.checks.length, 0); assert.equal(f.calls.filter(c => c[0] === 'update-pr').length, 0);
     assert.equal(f.pr.state, 'open');
   }));

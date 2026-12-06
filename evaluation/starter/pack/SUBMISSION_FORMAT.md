@@ -46,7 +46,7 @@ Declaring widths directly (for instance, any width at or above the exact one) is
 ## 2. The submission file `Policy.lean` (and the full order-finding board)
 
 A submission is this one Lean file, `Policy.lean`, holding the policy: for PhaseProduct a ForShor `ShorPolicySubmission` (bands with 2 ≤ k ≤ 8), for PhaseTripleProduct a ForShor `PTPPolicy` in `namespace PTPPolicySubmission` (bands with 2 ≤ k ≤ 8; the format is `templates/ptp.Policy.lean`, ForShor's `PTPPolicyTemplate.lean`, and `starter.py template` writes it from a PTP site policy). Either kind may have at most 256 bands. The namespace the file declares says which board it is for. Both are built by ForShor (`lake build PolicySubmission forshor_policy_submission`, or `lake build PTPPolicySubmission forshor_ptp_policy_submission`) after ForShor's lexical gate; the PhaseTripleProduct files are in ForShor `main` from `349849e` (PR #83), not in the pinned `21e129a`, which is otherwise unchanged by them.
-The full order-finding board prices every PP policy (section 1). ForShor's Lean library is `ForShor`. For a manual verifier build, use the submissions repository's operational pin in `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout. If you write the file by hand, these rules apply:
+The full order-finding board prices the PP policies that are already on the PhaseProduct board (section 1). ForShor's Lean library is `ForShor`. For a manual verifier build, use the submissions repository's operational pin in `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout. If you write the file by hand, these rules apply:
 
 * **One file: `TableGeneration/Submission/Policy.lean`, the only file a pull request must change** (the optional `TableGeneration/Submission/summary.tex`, section 6, is the only other file it may carry), at most 1,000,000 bytes. For ForShor's build it is
   copied to `ForShor/ShorVerification/Submission/PolicyTemplate.lean` (ForShor's name for the file); nothing else in the ForShor tree changes.
@@ -57,7 +57,7 @@ The full order-finding board prices every PP policy (section 1). ForShor's Lean 
   the `ShorLoweringSetup` record with C1 to C4 proved (`decide +kernel`). Then
   `def policy : ShorPolicySubmission where bands := [(threshold, setup), ...]`, widest first, with
   `sorted := by decide`. PhaseProduct only.
-* Banned anywhere, comments included: `#eval` and the other `#` commands, `run_cmd`/`run_meta`/`run_elab`,
+* Banned in code and in strings (the gate blanks comments before it reads this list; the count of `@[` openers reads comments too): `#eval` and the other `#` commands, `run_cmd`/`run_meta`/`run_elab`,
   `native_decide`, `decide +native`, `sorry`, `admit`, `axiom`, `constant`, `opaque`, `unsafe`, `implemented_by`,
   `extern`, `csimp`, `initialize`, macros, `syntax` and `notation`, `set_option`, `import Lean` and `import Mathlib`,
   and `IO.`/`System.`. On top of this, ForShor's lexical gate (`scripts/check_template_lexical.sh`) applies.
@@ -537,12 +537,12 @@ def slicedAdd : Bool := true
 ```
 
 It asks for every shifted add of every table (`addScaled dst src neg sh`) to be priced as one adder of width `w2 - sh`
-instead of the legacy price (the adder at the child width, with the shift as a separate CNOT charge on the single-product boards). It is
+instead of the unsliced price (the adder at the child width, with the shift as a separate CNOT charge on the single-product boards). It is
 **inert** to Lean and to ForShor: Lean elaborates the declaration and ForShor reads no declaration of that name, so it changes no
 circuit, no printed document and no proof, and `lake exe forshor_policy_submission` prints no key for it. The submission checks
 and hosted intake read it from your `Policy.lean`, in this one form, and bind the file's sha256 to the price; the published panels
 say so, and the archive records the adder style as its own axis. **`starter.py template` writes this line into a new PhaseProduct file;
-delete it to price shifted adds the legacy way.** A file without the line is priced exactly as before the option existed.
+delete it to price shifted adds the unsliced way.** A file without the line is priced with the shifted adds at the child width.
 
 The form is exact: one public `def` at column 0 directly inside `namespace PolicySubmission`, typed `Bool`, valued `true`, on its own
 line, nothing continuing it, no attribute or modifier line before it, declared once and mentioned nowhere else. Any other mention of
@@ -564,9 +564,9 @@ price. It is a PhaseProduct, band-policy option, and is refused by name beside e
 | the line twice | `R:sliced-twice` |
 | any form other than the one above | `R:sliced-form` |
 
-You may hold both a legacy row and a sliced row of one policy and readout: the second price is not a repeat of the first. A table policy
+You may hold both an unsliced row and a sliced row of one policy and readout: the second price is not a repeat of the first. A table policy
 JSON cannot carry the option (`slicedAdd` and `sliced_add` are refused as design keys, like every other).
-This pack's `starter.py price` prices the legacy adders; the sliced price is the one hosted intake publishes.
+This pack's `starter.py price` prices the unsliced adders; the sliced price is the one hosted intake publishes.
 
 #### Local only; does not publish
 
@@ -616,19 +616,20 @@ table policy JSON cannot select circuit design options (<the keys>); use the sup
 The same check runs in `starter.py` and at hosted intake, so a JSON design key fails identically in both. Putting
 `"readout": "coherent"` in the JSON does **not** express the default — the default is what you get by writing nothing.
 
-### A refusal, an incomplete attempt and a pass are three different outcomes
+### A rejection, a stop and a pass are different outcomes
 
-A refusal and a resource stop look similar in a log and mean opposite things:
+A rejection and a stop look similar in a log and mean opposite things:
 
-| Outcome | What it is | What to do |
-|---|---|---|
-| **Refused** | the submission was examined and does not qualify; the record carries `refused`, a `stage` and a `reason` | fix the named rule |
-| **Incomplete** | a **timeout or resource stop** — the check never finished. Its text ends *"This is not a verdict on the policy."* | **retry.** It is not a verdict and it is **never** a refusal and **never** a pass |
-| **Pass** | the checks completed and the policy qualifies | nothing |
+| Outcome | What it is | What you see | What to do |
+|---|---|---|---|
+| **Rejected** | the submission was examined and does not qualify: Lean reports an error in your file, or a rule that checks your own content fails; the record carries `refused`, a `stage` and a `reason` | **Rejected: proof check failed** or **Rejected: submission not accepted**, with the reason | fix the named rule |
+| **Limit** | a memory or time limit was reached; the check never finished | **Stopped: memory limit reached.** or **Stopped: time limit reached.**, "This is not a verdict on your policy." | **retry** (on the pull request a maintainer re-runs it, or you push a new commit). It is never a rejection and never a pass |
+| **Tool stop** | a tool or the runner failed (a toolchain or setup fault, a Lean process that died, an internal error) | **Verification could not complete (not a verdict on your policy)** | **retry**; if it repeats, report it |
+| **Deterministic stop** | the verifier cannot finish on this submission and running it again gives the same stop (for example Lean reaches its recursion or heartbeat limit) | **Verification stopped (deterministic)** | do **not** retry it unchanged: change the policy if the detail says what, otherwise report it |
+| **Pass** | the checks completed and the policy qualifies | | nothing |
 
-An incomplete attempt says nothing at all about your policy: do not change the policy because of one, and do not report
-one as either a rejection or an acceptance. Memory and time stops on the hosted path are reported as
-**Stopped: memory limit reached** and **Stopped: time limit reached** for the same reason.
+A stop says nothing at all about your policy's correctness: do not report one as either a rejection or an acceptance. The words are the same on the pull request, in `./forshor check` and in the run summary.
+Text your policy makes Lean print cannot turn a rejection into a stop or a stop into a rejection: a stop is recognised only from the verifier's own first sentence and the check's name.
 
 **A note on the exact wording.** The refusal messages quoted in this section are the ones this pack was built against.
 Each says what was refused and why; a refusal of the Lean source also names the line.
@@ -680,8 +681,8 @@ not proved in Lean.
 
 ## 5. Resources
 
-The Lean checks are heavy and the pack contains none of the Lean build trees. Measured on earlier policies (ForShor `21e129a`, one machine): most pass
-the policy check in seconds to a few minutes. The policy check's interpreted report stage is the slow part (a PhaseProduct policy whose first band has k = 8 took about 2.4 hours in it, and a PhaseTripleProduct one with a k = 8 first band did not finish it in 12 hours); the hosted check skips that stage (`--fast`, see `harness/LEAN_CHECKS.md`), and the kernel certificate then proves the ladder: such a policy takes about two minutes in the policy check. Keep a first attempt small (k up to 6, few bands). The organisers' own limits for a submission
+The Lean checks are heavy and the pack contains none of the Lean build trees. Most policies pass
+the policy check in seconds to a few minutes. The policy check's interpreted report stage is the slow part (a PhaseProduct policy whose first band has k = 8 takes about 2.4 hours in it, and a PhaseTripleProduct one with a k = 8 first band does not finish it in 12 hours); the hosted check skips that stage (`--fast`, see `harness/LEAN_CHECKS.md`), and the kernel certificate then proves the ladder: such a policy takes about two minutes in the policy check. Keep a first attempt small (k up to 6, few bands). The organisers' own limits for a submission
 are in the repository's instructions, not here.
 
 ## 6. Sending it
@@ -710,7 +711,7 @@ GitHub (`gh auth login`) first:
    hourly and daily limits.
 5. When it passes, **Publish Verified Results** prices the policy (section 3; for the semiclassical readout and a QFT design,
    the measured circuit, with the design on the full order-finding board at δ = 0.01), publishes its rows and panels to the
-   boards, archives the policy, comments on the pull request and closes it without merging. `./forshor submit` then prints
+   board of its challenge, archives the policy, comments on the pull request and closes it without merging. `./forshor submit` then prints
    the row's name and boards. Whatever you send, quote the `starter.py price` output you got for the same policy as JSON (and, for a full-run policy, the `forshor-doc` output), and name the pack's build date
 (`MANIFEST.json`). The boards' numbers are the ones that count.
 
@@ -772,6 +773,6 @@ printed document's `lowerer` record. A driver on a tree without the comparator c
 
 `./forshor check` runs the tree route's checks on such a file (source, kernel, the printed document and its kernel
 binding, an independent Python check, the board rules, the policy check of the bands, the price and the qubit proof).
-An accepted tree is published and ranked like a policy, on both boards, by Q × T. On the PhaseProduct board its Q is the
+An accepted tree is published and ranked like a policy, on the PhaseProduct board, by Q × T. An order-finding submission takes a tree that is already on that board. On the PhaseProduct board its Q is the
 kernel-checked live peak (unless the tree declares `.catalyticB2`, whose row ranks the primitive's own Q); on the full
 board its Q is kernel-checked only when the tree declares no circuit-design option, and is evaluated otherwise.

@@ -197,9 +197,8 @@ async function persistFiles(github, context, files, message, rebuild = null) {
 
   // Two submissions finishing together both persist to the same branch, and
   // `updateRef` without force refuses the second with 422. Re-read the head and
-  // rebuild on top of it rather than losing that submission's archive: the
-  // concurrency group that used to serialise this dropped queued runs outright,
-  // which lost the archive, the PR comment and the close.
+  // rebuild on top of it rather than losing that submission's archive, its PR
+  // comment and its close.
   for (let attempt = 1; attempt <= PERSIST_ATTEMPTS; attempt += 1) {
     const headSha = await ensureResultsBranch(github, context);
     const head = await github.rest.git.getCommit({

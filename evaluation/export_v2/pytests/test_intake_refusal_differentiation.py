@@ -1,12 +1,11 @@
 """intake_v2: a refusal must name WHICH cause refused, and a resource stop must not look like one.
 
-Owner priority 2026-11-24: "being able to handle and correctly differentiate incorrect policies
-from correct policies is the priority". Three things that priority needs, asserted here:
+Three things this needs, asserted here:
 
-  * a RESOURCE STOP is `Incomplete`, never `Refused` and never a pass (census C18, finding F2);
+  * a RESOURCE STOP is `Incomplete`, never `Refused` and never a pass;
   * a PARTICIPANT ERROR (rewrite the file) is told apart from an UNSUPPORTED-BUT-VALID request
-    (use the dedicated route), because they need different participant actions (census C15);
-  * a message reachable from two sites says which site it came from (census C10, C11, C12, C4, C14).
+    (use the dedicated route), because they need different participant actions;
+  * a message reachable from two sites says which site it came from.
 
 Every test names the production change that would make it fail. Matching is by anchored,
 class-level patterns on the CAUSE clause, never a substring of drifting wording. The anchor
@@ -62,7 +61,7 @@ def test_the_selector_anchor_sentence_is_still_the_prefix_of_every_cause(refuse,
 
 
 @pytest.mark.parametrize("refuse,selector,value", [
-    # Reworded 2026-11-24: the semiclassical readout in its accepted form now gets its own cause (this check was run
+    # The semiclassical readout in its accepted form now gets its own cause (this check was run
     # without the readout; next test), so a value that IS non-default and not accepted stands in for it here.
     (intake_v2.refuse_unqualified_design, "submittedDesign", "{ readout := .teleported }"),
     (intake_v2.refuse_unqualified_primitive, "submittedPrimitive", ".quotientExact"),
@@ -71,7 +70,7 @@ def test_a_non_default_selection_is_sent_to_the_dedicated_route_and_names_the_va
     # Production change that would fail this: dropping intake_v2._selector_cause from
     # refuse_unqualified_design / refuse_unqualified_primitive. A non-default selection is a VALID
     # request on the wrong route; the participant must be sent to the qualification harness, not
-    # told to rewrite a declaration that is already well formed. Census C15.
+    # told to rewrite a declaration that is already well formed.
     type_name = "SubmissionDesign" if selector == "submittedDesign" else "PrimitiveSynthesis"
     reason = refusal(refuse, f"{NAMESPACE}def {selector} : Shor.{type_name} := {value}\nend PolicySubmission\n").reason
     assert classes(reason) == {"UNSUPPORTED"}, reason
@@ -121,7 +120,7 @@ def test_a_bare_mention_is_told_to_delete_it(refuse, selector):
 ])
 def test_the_three_selector_cause_classes_never_share_a_message(refuse, selector, type_name):
     # Production change that would fail this: any rewording that makes two of the three classes
-    # produce the same string again. This asserts the absence of the collision itself (census C15).
+    # produce the same string again. This asserts the absence of the collision itself.
     default = ".rossSelinger" if selector == "submittedPrimitive" else "{ readout := .coherent }"
     other = ".quotientExact" if selector == "submittedPrimitive" else "{ readout := .semiclassical }"
     reasons = [refusal(refuse, f"{NAMESPACE}{body}\nend PolicySubmission\n").reason for body in (
@@ -152,7 +151,7 @@ def test_the_canonical_explicit_default_is_still_accepted(refuse, selector, defa
 def test_the_namespace_refusal_says_whether_it_saw_both_or_neither(source, seen):
     # Production change that would fail this: dropping the "declares both/neither" clause from
     # intake_v2.lean_kind. Zero namespaces is a missing declaration, two is a duplicated one -- the
-    # participant edits a different line for each. Census C14.
+    # participant edits a different line for each.
     reason = refusal(intake_v2.lean_kind, source).reason
     assert reason.startswith("the Lean file must declare exactly one of `namespace PolicySubmission`"), reason
     assert reason.rstrip(".").endswith(seen), reason
@@ -165,13 +164,24 @@ def test_exactly_one_namespace_is_still_accepted():
     assert intake_v2.lean_kind("namespace PTPPolicySubmission\n") == "ptp"
 
 
+def test_a_comment_line_that_begins_with_a_namespace_does_not_declare_it():
+    # Production change that would fail this: reading the board from the raw text instead of the comment-stripped text the source
+    # gate reads. These are gate-clean PhaseProduct / PhaseTripleProduct files that were refused as "declares both" because a block
+    # comment's line began with the other namespace.
+    assert intake_v2.lean_kind("/-\nnamespace PTPPolicySubmission\n-/\nnamespace PolicySubmission\n") == "pp"
+    assert intake_v2.lean_kind("/-\nnamespace PolicySubmission\n-/\nnamespace PTPPolicySubmission\n") == "ptp"
+    assert intake_v2.lean_kind("-- namespace PTPPolicySubmission\nnamespace PolicySubmission\n") == "pp"
+    assert intake_v2.lean_kind("/- x -/ namespace PTPPolicySubmission\n") == "ptp"      # a declaration after a comment on its line is one
+    assert refusal(intake_v2.lean_kind, "/-\nnamespace PolicySubmission\n-/\n").reason.rstrip(".").endswith("neither")
+
+
 # --- C11: `readout qualification only supports PhaseProduct` came from two sites ----------------
 
 def test_the_readout_qualification_board_refusal_says_which_entry_refused(tmp_path):
     # Production change that would fail this: reverting either parenthetical on the two
     # "readout qualification only supports PhaseProduct" refusals (intake_v2.py's ForShor-build
     # entry and its intake entry). They were byte-identical, so an operator reading a refused run
-    # could not tell whether the board was wrong at the build or at intake. Census C11.
+    # could not tell whether the board was wrong at the build or at intake.
     # The anchor stays the PREFIX; test_readout_overlay.py matches on it.
     ANCHOR = "readout qualification only supports PhaseProduct"
     at_intake = refusal(lambda: intake_v2.policy_from_lean(None, "namespace PTPPolicySubmission\n", tmp_path,
@@ -185,7 +195,7 @@ def test_the_readout_qualification_board_refusal_says_which_entry_refused(tmp_pa
 
 
 def test_the_readout_check_without_a_lean_file_says_what_it_needs(tmp_path):
-    # Reworded 2026-11-24: "readout qualification is local only" was false once the semiclassical readout published.
+    # "readout qualification is local only" is false: the semiclassical readout publishes.
     # Production change that would fail this: reverting to that wording, or dropping what the check needs.
     with pytest.raises(intake_v2.Refused, match="the semiclassical readout is checked from Policy.lean, and only a run "
                                                 "that publishes takes a publisher URL"):

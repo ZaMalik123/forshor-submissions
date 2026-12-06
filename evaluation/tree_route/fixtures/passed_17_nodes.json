@@ -1,7 +1,7 @@
 {
  "schema": "forshor.tree-route-fixture/v1",
- "name": "ssenge_243",
- "provenance": "the printed raw submission of PR 243 (zapatacomputing/forshor-submissions run 47274036364, status success, board pp), the largest tree known to have passed: its full-qubits proof took 753.2 s on the hosted runner",
+ "name": "passed_17_nodes",
+ "provenance": "the printed raw submission of a hosted verification that succeeded on board pp, the largest tree known to have passed: its full-qubits proof took 753.2 s on the hosted runner",
  "raw": {
   "bands": [
    {

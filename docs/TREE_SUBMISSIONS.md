@@ -14,47 +14,55 @@ ForShor's `Submission/TreePolicyTemplate.lean`) and a writer from plain data
 (`evaluation/starter/pack/harness/tree_to_template.py`, the same as `evaluation/tree_route/starter.py`).
 
 **Tree submissions are published and ranked like band policies.** A PhaseProduct-board check whose bands the policy
-check accepted is publishable; `intake_v2.py --publish-from` publishes it on both boards (`evaluation/tree_route/publish.py`),
+check accepted is publishable; `intake_v2.py --publish-from` publishes it on the PhaseProduct board (`evaluation/tree_route/publish.py`); an order-finding submission takes a tree that is already on that board,
 and its rows rank by T, Q and Q × T in the same tables as every other row. See "Publication" below.
 
 ## What runs
 
 `scripts/policy_verifier.py` hands a file that opens `namespace TreePolicySubmission` to `evaluation/tree_route/verify.py`
-instead of the policy intake. Its stages, in order (the first failure ends the run):
+instead of the policy intake. Its stages, in order (the first failure ends the run). A stage is a **rejection** only when
+its check positively shows the submission invalid: Lean reports an error located in a file that carries the submission, or a rule
+the verifier owns fails on the submission's own content. Every other way a stage can fail is a **stop** (see "What a stop means"):
 
-| Stage | What | A failure is |
+| Stage | What | When it fails |
 |---|---|---|
-| `source` | `scripts/ci/policy_source.py`: the token rules of every policy file, then the tree shape (`validate_tree`): only the three template imports (and the full-run or comparator framework beside the selector that needs it), one `namespace TreePolicySubmission` opened after them and closed at the end, one `def policy : ShorTreeSubmission`, no `policy.…` declaration, no `_root_`/`private`/`local`/`scoped`/`mutual`, no attributes; design selectors under the rules a policy's are held to | refused |
-| `kernel` | in a disposable copy of the ForShor checkout, the file becomes `Submission/TreePolicyTemplate.lean`; `lake build TreePolicySubmission forshor_tree_policy_submission` builds ForShor's repo-owned `TreePolicyCheck.lean` on top: C1–C4 per band, the thresholds, `wellFormed`, `#assert_axioms`, and the correctness and order-finding certificates at the submission | refused |
-| `document` | `lake exe forshor_tree_policy_submission 2048`: the submission as data (`raw`), its node count and depth, its Lean-model price | unverified |
-| `audit` | a generated `TreePolicyAudit.lean` (`evaluation/tree_route/lean_modules.py`): the kernel proves the printed data equals the submitted object | unverified |
-| `mirror` | `evaluation/tree_route/mirror.py` re-derives C1–C4, sortedness and well-formedness from the print in Python; it must agree with Lean | tool failure (deterministic) |
-| `board` | `evaluation/tree_route/board.py`: exact widths, the one-qubit negation, at most 256 bands, and every band through the boards' shared point gate (`export_v2/point_rule.py` `admit_tables`, called by `board.point_gate`), which records its `pointRule`: `dyadic-sto` (0, ∞, ± powers of two and their reciprocals) or `general-kernel` (any other point ForShor's kernel check admits, with STO's table contract less its point clause) | refused |
-| `widths` | a generated `TreePolicyWidths.lean` proves by `decide +kernel` the width of every call of the tree | unverified |
-| `mirror` (bands) | with `--sto-tree`, the policy check's harness on the bands (`verify.bands_evidence`): the evidence (`verification.stoMirror`) every submission row carries | refused |
-| `price` | `evaluation/export_v2/tree_overlay.py`, on the frozen engine's primitives (below) | tool failure (deterministic) |
-| `qubits` | PhaseProduct board: a generated `TreePolicyQubits.lean` proves the priced Q = 2n + e by `decide +kernel` from ForShor's `Shor.Tree.signedPhaseProductQubitsF` | unverified |
-| `full-qubits` | a generated `TreePolicyFullQubits.lean` proves the live peak of the plain balanced order-finding circuit through the tree (`QubitCount.TreeReferenceBalancedPeakIs`); it names the full board's Q only when the panel prices that circuit (see "Publication") | unverified |
-| `axioms` | every audited declaration of the generated modules uses only `propext`, `Classical.choice`, `Quot.sound` | refused |
+| `source` | `scripts/ci/policy_source.py`: the token rules of every policy file, then the tree shape (`validate_tree`): only the three template imports (and the full-run or comparator framework beside the selector that needs it), one `namespace TreePolicySubmission` opened after them and closed at the end, one `def policy : ShorTreeSubmission`, no `policy.…` declaration, no `_root_`/`private`/`local`/`scoped`/`mutual`, no attributes; design selectors under the rules a policy's are held to | rejection |
+| `kernel` | in a disposable copy of the ForShor checkout, the file becomes `Submission/TreePolicyTemplate.lean`; `lake build TreePolicySubmission forshor_tree_policy_submission` builds ForShor's repo-owned `TreePolicyCheck.lean` on top: C1–C4 per band, the thresholds, `wellFormed`, `#assert_axioms`, and the correctness and order-finding certificates at the submission | rejection for a Lean error in the submitted file or the check built on it; a stop otherwise |
+| `document` | `lake exe forshor_tree_policy_submission 2048`: the submission as data (`raw`), its node count and depth, its Lean-model price | stop (deterministic; a tool stop if the process was killed by a signal) |
+| `audit` | a generated `TreePolicyAudit.lean` (`evaluation/tree_route/lean_modules.py`): the kernel proves the printed data equals the submitted object | stop (deterministic): the module is the platform's own |
+| `mirror` | `evaluation/tree_route/mirror.py` re-derives C1–C4, sortedness and well-formedness from the print in Python; it must agree with Lean | stop (deterministic) |
+| `board` | `evaluation/tree_route/board.py`: exact widths, the one-qubit negation, at most 256 bands, and every band through the boards' shared point gate (`export_v2/point_rule.py` `admit_tables`, called by `board.point_gate`), which records its `pointRule`: `dyadic-sto` (0, ∞, ± powers of two and their reciprocals) or `general-kernel` (any other point ForShor's kernel check admits, with the policy check's table contract less its point clause) | rejection (an unknown board is a deterministic stop) |
+| `widths` | a generated `TreePolicyWidths.lean` proves by `decide +kernel` the width of every call of the tree | rejection when the kernel does not confirm the widths; a stop otherwise |
+| `mirror` (bands) | with `--sto-tree`, the policy check's harness on the bands (`verify.bands_evidence`): the evidence (`verification.stoMirror`) every submission row carries | rejection when the harness rejects the bands; a stop of the harness is worded as on the band route |
+| `price` | `evaluation/export_v2/tree_overlay.py`, on the frozen engine's primitives (below) | stop (deterministic) |
+| `qubits` | PhaseProduct board: a generated `TreePolicyQubits.lean` proves the priced Q = 2n + e by `decide +kernel` from ForShor's `Shor.Tree.signedPhaseProductQubitsF` | rejection when the kernel does not confirm the count; a stop otherwise |
+| `full-qubits` | a generated `TreePolicyFullQubits.lean` proves the live peak of the plain balanced order-finding circuit through the tree (`QubitCount.TreeReferenceBalancedPeakIs`); it names the full board's Q only when the panel prices that circuit (see "Publication") | rejection when the kernel does not confirm the count; a stop otherwise |
+| `axioms` | every audited declaration of the generated modules uses only `propext`, `Classical.choice`, `Quot.sound` | rejection (a missing axiom report is a deterministic stop) |
 
 The ForShor checkout must carry the tree route: ForShor's `lean_lib TreePolicySubmission` and
 `lean_exe forshor_tree_policy_submission`, so the operational pin in `evaluation/policy-trees.json` must be a ForShor
-commit that has them. A checkout without them ends the route at `setup` with a tool failure, which says nothing about the
-submission.
+commit that has them. A checkout that does not match the pin, is dirty, or lacks them ends the route at `setup` with a
+deterministic stop ("the platform's setup is inconsistent"), which says nothing about the submission.
 
-**What a stop means.** A stop that is not a verdict is reported as "could not complete", never as a rejected submission, and the
-participant is told whether a re-run can help. One table decides it: `evaluation/tree_route/verify.py` (`Stop.check`, `Stop.deterministic`)
-names the check, `scripts/ci/notify_submitters.js` (`classify`) and the CLI (`hosted_failure`) word it, and both are tested row by row
-(`scripts/test_notify_submitters.js`, `scripts/test_contributor_cli.py`).
+**What a stop means.** A stop is never worded as a rejection, and the participant is told what to do. The class comes from the process outcome the
+verifier observed (the guard's own record, the exit status of the command) and from Lean's error messages located in the stage's own files, never from a phrase
+anywhere in Lean's output or in the file: Lean prints what a submission tells it to, so a message that merely quotes limit wording is not a limit.
+A Lean message is read only from the first line of an error located in the stage's own files, and a wording that is not recognised is a tool stop, never a rejection.
+`evaluation/tree_route/classify.py` decides the class of a Lean command, `evaluation/tree_route/verify.py` (`Stop`) names the check, and `scripts/policy_verifier.py`
+(`tree_stop_check`, `FAULT_SENTENCES`) writes the verifier's sentence at the start of the check's detail; `scripts/ci/notify_submitters.js` (`classify`) and the CLI
+(`stop_message`) read that sentence and the check's name only, and both are tested row by row (`scripts/test_notify_submitters.js`, `scripts/test_contributor_cli.py`).
 
-| Stop | Check name | Notifier class | Wording |
+| Stop | Check name | Class | What the participant sees |
 |---|---|---|---|
-| time limit, memory limit (guard tag `timeout` / `memory`, or the limit text at any stage) | `timeout`, `memory`, or the stage | incomplete (`timed_out`, `memory`) | "Stopped: time/memory limit reached. This is not a verdict on your policy." |
-| `maxRecDepth` in a Lean stage, `toolchain`/`setup` failures, any other exception (a transient fault), band-route tool failure | the stage or `verification` | incomplete (`tool`) | "Verification could not complete (not a verdict on your policy)": nothing to change in the policy |
-| mirror disagrees with the kernel-checked print, no Lean-model price at the board width, price claims fewer qubits than the operands, peak extras differ between the exponent widths, `RecursionError` | `verification` (tool failure, `[deterministic: ...]` note) | incomplete (`deterministic`) | "Verification stopped (deterministic)": re-running unchanged gives the same stop, do not retry; see the detail, report to the maintainers |
-| audit binding, a missing axiom obligation (`unverified` at their stage, not relabelled) | the stage | incomplete (`deterministic`) | same wording: these may need a change by the author, so they never say "nothing to change" |
-| a kernel that did not confirm the widths, the qubit count or the full board's qubit count, unless Lean stopped on its recursion, heartbeat or stack limit (that is a `maxRecDepth`-class stop above) | the stage | rejected (`refused`) | "Proof check failed" |
-| refused stops (`source`, `kernel` proof errors, `board`/points, `axioms`, `mirror` (bands)) | the stage | rejected | "Proof check failed" / "Submission not accepted" |
+| a time limit: the guard's timeout, or the stage budget used up | `timeout` | limit | "Stopped: time limit reached. This is not a verdict on your policy." |
+| a memory limit: the guard's memory cap (when one is set), the system's out-of-memory killer (exit status 137 or -9, or the line Lake logs for a killed child when Lean reports no error), Lean's own memory-limit message in the stage's file, the verifier's own Python running out of memory | `memory` | limit | "Stopped: memory limit reached. This is not a verdict on your policy." |
+| Lean's recursion-depth, heartbeat or stack limit; the `document`, `audit` and `mirror` stages failing on the checker's own data; an exception raised again by the same call on the same submission; a pin mismatch or a dirty checkout; no Lean-model price at the board width; a price that claims fewer qubits than the operands; peak extras that differ between the exponent widths; a missing axiom report | `verification` (the stage is in the text) | deterministic | "Verification stopped (deterministic)": running the same submission again gives the same stop, so do not retry unchanged; change the policy if the detail says what, otherwise report it |
+| a process that died or was interrupted (a signal, an empty exit), a full disk, a failed fetch, a missing object file, an unknown Lean wording, Lean errors only in files the platform owns, a result file that is missing or unreadable, an exception from the machine (`OSError`, `ImportError`) | `verification` | tool | "Verification could not complete (not a verdict on your policy)": nothing in the policy needs to change; a re-run may help, and if it repeats, report it |
+| a Lean error located in the submitted file or in the checks built on it; the source, board and point rules; a mirror that does not accept the bands; forbidden axioms | the stage | rejection | "Rejected: proof check failed" (`kernel`, `widths`, `qubits`, `full-qubits`, `axioms`, `mirror`) or "Rejected: submission not accepted" (`source`, `points`, `board`, `summary`) |
+
+The band and PhaseTripleProduct route reads Lean's limit messages with the same rule (first line of a positioned error in the stage's own file, anchored at the start of the message)
+but classes them differently: Lean's recursion-depth and memory messages are a memory limit stop there, and its heartbeat and kernel-time messages are a time limit stop, because that route applies
+its own limits per stage. Here the same Lean messages are deterministic stops. See [CHECKER.md](CHECKER.md).
 
 A deterministic stop is framed as "do not retry" so that an author does not spend admission slots (the hourly and daily caps) on
 identical re-runs.
@@ -114,8 +122,8 @@ The HRS-PP-hybrid's and the approximate-QFT driver's theorems are stated for any
 (`ofTree`) as a band policy's (`ofPolicy`), so a tree that selects either is verified and published on the same rules as a
 policy. ForShor's printed document carries, in the hybrid block, the `lowerer` record naming the lowerer instance and the
 theorems the census, the core, the circuit and (with a driver) the driver rest on; `export_v2/hybrid_census.bind_lowerer`
-binds it as printed and the panel cites it (`fullRun.hybrid.evidence.lowerer`). A selector can still be refused by name
-(`R:tree-lowerer-proofs`) by listing it in `pp_provider.TREE_SELECTORS_AWAITING_PROOFS`, which is empty.
+binds it as printed and the panel cites it (`fullRun.hybrid.evidence.lowerer`). A selector can be refused by name
+by listing it in `pp_provider.TREE_SELECTORS_AWAITING_PROOFS`, which is empty.
 
 - **Rows** are rows like any other (the site's strict row schema), ranked by Q × T with every other row of the board.
 - **Panels** carry the tree (`panel.tree`), which the site draws instead of the band ladder. Their `levels` are the tree
@@ -127,7 +135,7 @@ binds it as printed and the panel cites it (`fullRun.hybrid.evidence.lowerer`). 
   `QubitCount.TreeReferenceBalancedPeakIs`, both 2048-bit exponent widths), and the check always generates that module. The
   ranked Q is labelled kernel-checked, and the panel carries the module's sha256 as `tree.fullQubitsProof`, only when the
   panel prices that circuit. A tree that prices a design (a readout, a QFT design, catalytic steps, the hybrid, the driver,
-  catalyticB2, a synthesis method) prices another circuit: its Q is labelled evaluated, as a band policy's is, and the panel
+  catalyticB2, a synthesis method, a leaf other than the default) prices another circuit: its Q is labelled evaluated, as a band policy's is, and the panel
   names no proof. The site refuses a tree panel that names the proof beside a design, or that prices the plain circuit
   without it.
 - **Archive.** The entry records `"route": "tree"` and the same readout, design, synthesis, full-board primitive,

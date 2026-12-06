@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Run an upstream Lean checker script with every STAGE in its own process group (PLAN_v2 Stage 13, task d).
+"""Run an upstream Lean checker script with every STAGE in its own process group.
 
     python harness/pgroup_stage.py <checker.py> [checker args...]
 
-The bug this fixes (Stage 12): the checkers (ShorTableOptimization's `scripts/check_banded_policy.py`, the PTP suite's
+The bug this fixes: the checkers (ShorTableOptimization's `scripts/check_banded_policy.py`, the PTP suite's
 `scripts/check_ptp_policy.py`) run each stage with `subprocess.run(cmd, timeout=...)`. On a timeout that kills only the
-direct child (`lake`); its `lean` child keeps running as an orphan (PTP7-e1d7b1c6690f: a hung report stage left a
-`lean --run` at 99 % CPU for 43 minutes until the coordinator killed it).
+direct child (`lake`); its `lean` child keeps running as an orphan (a hung report stage left a
+`lean --run` at 99 % CPU for 43 minutes).
 
 The fix, without editing the upstream scripts: this wrapper imports the checker as a module and gives it a `subprocess`
 whose `run` starts every call that has a `timeout` (the stages) in a NEW session/process group. On a timeout, and also

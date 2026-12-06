@@ -385,16 +385,16 @@ def test_intake_admits_a_non_dyadic_policy_only_on_forshors_kernel(tmp_path, mon
     # disagreement between the kernel and the Python cross-check into anything but `Incomplete("unverified")`.
     import subprocess as sp
     import intake_v2
-    state = {"head": PIN, "dirty": "", "rc": 0}
+    state = {"head": PIN, "dirty": "", "rc": 0, "log": ""}
     calls = []
 
-    def check_output(cmd, cwd=None, text=None):
+    def check_output(cmd, cwd=None, text=None, **kw):
         return state["head"] + "\n" if cmd[1] == "rev-parse" else state["dirty"]
 
     def run(cmd, *, cwd=None, timeout=None, pass_fds=(), stdout_path=None, merge_stderr=False, **kw):
         # the lake command goes through `tree_route.guard.run` (its record, not a CompletedProcess)
         calls.append(list(cmd))
-        Path(stdout_path).write_text("")                      # the real guard opens the log, as `open(log, "w")` did
+        Path(stdout_path).write_text(state["log"])            # the real guard opens the log, as `open(log, "w")` did
         return {"returncode": state["rc"], "outcome": None, "reason": None, "signal": None, "stdout": "", "stderr": ""}
 
     monkeypatch.setattr(intake_v2.subprocess, "check_output", check_output)
@@ -419,15 +419,19 @@ def test_intake_admits_a_non_dyadic_policy_only_on_forshors_kernel(tmp_path, mon
         attempt("missing", without)
     assert caught.value.stage == "points" and "no board_check" in caught.value.reason
     state["head"] = "4" * 40
-    with pytest.raises(intake_v2.Refused) as caught:
+    with pytest.raises(intake_v2.Incomplete) as caught:        # a checkout that is not the pinned verifier is the platform's fault, never a refusal
         attempt("other-pin")
-    assert caught.value.stage == "points" and "pinned verifier" in caught.value.reason
+    assert caught.value.stage == "setup" and caught.value.deterministic and "pinned verifier" in str(caught.value)
     state["head"] = PIN
     state["rc"] = 1
-    with pytest.raises(intake_v2.Incomplete) as caught:
+    with pytest.raises(intake_v2.Incomplete) as caught:         # lake failed without naming an error in the module: the build did not complete
+        attempt("ladder-died")
+    assert caught.value.stage == "tool"
+    state["log"] = "error: ./ForShor/ShorVerification/Submission/PolicyBoardLadder.lean:3:1: the ladder does not hold\n"
+    with pytest.raises(intake_v2.Incomplete) as caught:         # Lean names an error in the ladder module: the kernel did not confirm it
         attempt("ladder-refused")
-    assert caught.value.stage == "unverified"
-    state["rc"] = 0
+    assert caught.value.stage == "unverified" and caught.value.deterministic
+    state["rc"], state["log"] = 0, ""
     other = {**printed, "board_check": board_check_of([ladder[0], {"width": 351, "k": 5}, *ladder[2:]])}
     with pytest.raises(intake_v2.Incomplete) as caught:
         attempt("disagree", other)

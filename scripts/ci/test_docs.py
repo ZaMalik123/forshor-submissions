@@ -1,5 +1,6 @@
-"""The README, AGENTS.md and the docs describe this repository as it is: links resolve, named paths exist, nothing from the earlier route's README or the
-maintainers' workstations leaks into the participant-facing files, and the rules that keep the live epoch intact are written down."""
+"""The README, AGENTS.md and the docs describe this repository as it is: links resolve, named paths exist, nothing from the table-generator route's README or a
+maintainer's workstation appears in the participant-facing files, the rules that keep the live epoch intact are written down, the verification identity inventory
+equals `verification_identity.INPUTS`, and no document carries a private note (a dated log, an audit or finding id, a decision label)."""
 import re
 import subprocess
 import unittest
@@ -14,8 +15,7 @@ PATH_ROOTS = ("TableGeneration", "scripts", "evaluation", "docs", "leaderboard",
 
 #: The private working-records tree. No path under either prefix exists in this repository, so any
 #: mention of one is a citation of a private coordinate rather than a reference to anything here.
-#: The rules above read DOCUMENTS only, which is why this class of citation survived in code and in
-#: test docstrings; the sweep below reads every tracked text file instead.
+#: The sweep below reads every tracked text file, not only the documents.
 PRIVATE_PATHS = re.compile(r"ForShor_Integration/|readiness/pre-push/")
 #: The private site repository's own name. The README rule above forbids it in the participant files;
 #: this forbids it in code too.
@@ -60,8 +60,7 @@ class Docs(unittest.TestCase):
     def test_no_tracked_file_cites_a_private_coordinate(self):
         """Every tracked text file, not just the documents.
 
-        The document rules above are why five earlier scrubs left private citations in code and in test
-        docstrings: they read README.md, AGENTS.md, PROVENANCE.md and docs/*.md and nothing else.
+        The document rules above read README.md, AGENTS.md, PROVENANCE.md and docs/*.md and nothing else; this one reads code and tests too.
 
         NON-VACUITY FIRST. A sweep that reports nothing may be a sweep that cannot match, so both
         patterns are driven against a string known to contain them before any file is read, and the
@@ -88,6 +87,30 @@ class Docs(unittest.TestCase):
                 self.assertIsNone(hit, f"{rel} names the private site repository: {hit and hit.group(0)!r}")
         self.assertGreater(read_count, 200, "the sweep read almost nothing, so it proves almost nothing")
 
+    def test_no_document_carries_a_private_note(self):
+        """A document states the rule as it is now, for a participant or a contributor: no dated log entry, no audit or finding id, no decision label, no history."""
+        private = re.compile(r"\b20\d\d-\d\d-\d\d\b|\bOption [A-Z]\b|by decision|Resource_Lab|\b[A-Z]-\d\d\b|\bused to\b|\bwe (?:changed|used)\b|APPLY_PLAN|the maintainer decided")
+        self.assertRegex("Option R, 2026-12-05, D-07, by decision", private)
+        documents = list(DOCS) + [ROOT / n for n in (
+            "evaluation/INTAKE_FOR_CI.md", "evaluation/export_v2/README.md", "evaluation/starter/README.md", "evaluation/starter/pack/README.md",
+            "evaluation/starter/pack/SUBMISSION_FORMAT.md", "evaluation/starter/pack/SKILL.md", "evaluation/starter/pack/AGENT_RULES.md", "evaluation/starter/pack/harness/LEAN_CHECKS.md",
+            "evaluation/starter/pack/examples/README.md", "evaluation/estimator/tcost/README.md")]
+        for doc in documents:
+            if doc.name == "PROVENANCE.md":
+                continue                      # a frozen record of where this repository started
+            hit = private.search(read(doc))
+            self.assertIsNone(hit, f"{doc.relative_to(ROOT)} carries a private note: {hit and hit.group(0)!r}")
+
+    def test_the_documents_use_the_participant_wording_of_the_four_classes(self):
+        for doc in (ROOT / "docs/CLI.md", ROOT / "docs/TREE_SUBMISSIONS.md"):
+            text = read(doc)
+            for needle in ("Rejected: proof check failed", "Verification stopped (deterministic)", "Verification could not complete"):
+                self.assertIn(needle, text, f"{doc.name} does not say {needle!r}")
+        for doc in DOCS:
+            text = read(doc)
+            for title in ("**Proof check failed**", "**Submission not accepted**", '"Proof check failed"', '"Submission not accepted"'):
+                self.assertNotIn(title, text, f"{doc.name} uses a comment title without the `Rejected:` prefix: {title}")
+
     def test_readme_is_short_and_has_what_a_participant_needs(self):
         text = read(ROOT / "README.md")
         self.assertLessEqual(len(text.splitlines()), 150)
@@ -102,6 +125,40 @@ class Docs(unittest.TestCase):
         for needle in ("evaluation/engine", "new epoch", "canon.epoch_of(epoch.model_of())", "evaluation/export_v2/evidence-archive", "submission-results",
                        "TableGeneration/", "evaluation/policy-trees.json", "scripts/leaderboard.py", "docs/POLICY_CI.md", "Policy.lean", "summary.tex"):
             self.assertIn(needle, text)
+
+    def test_agents_lists_exactly_the_verification_identity_inputs(self):
+        """Rule 5 of AGENTS.md names the paths `verification_identity.INPUTS` fingerprints: the same set, so that a contributor learns from the document
+        which changes make an already verified head be verified again."""
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import verification_identity
+        text = read(ROOT / "AGENTS.md")
+        start = text.index("5. **The verification identity**")
+        block = text[start:text.index("\n\n", start)]
+        listed = block[block.index("fingerprints"):block.index("Changing any of them")]
+        named = {token.rstrip("/") for token in re.findall(r"`([A-Za-z0-9_./-]+)`", listed)}
+        self.assertEqual(named, {path.rstrip("/") for path in verification_identity.INPUTS})
+
+    def test_agent_rules_name_every_refusal_id_and_every_limit_of_the_code(self):
+        """`pack/AGENT_RULES.md` lists each `R:` id that the source gate, the intake and the export can emit, and no other id; its limits table equals the constants of the code."""
+        import sys
+        sys.path.insert(0, str(ROOT / "evaluation" / "starter"))
+        import agent_rules_check
+        text = read(ROOT / agent_rules_check.DOC)
+        self.assertEqual(agent_rules_check.problems(text, ROOT), [])
+        # The check itself: it must notice a missing id, a made-up id and a changed limit.
+        code = sorted(agent_rules_check.emitted_ids(ROOT))
+        self.assertGreater(len(code), 100)
+        self.assertTrue(agent_rules_check.problems(text.replace(f"`R:{code[0]}`", "`R:none`"), ROOT))
+        self.assertTrue(agent_rules_check.problems(text + "\n`R:made-up-id`\n", ROOT))
+        self.assertTrue(agent_rules_check.problems(text.replace("| 1,000,000 bytes |", "| 999,999 bytes |"), ROOT))
+        self.assertTrue(agent_rules_check.problems(text.replace("at 1,000,000 bytes or less", "at 900,000 bytes or less"), ROOT))
+        self.assertTrue(agent_rules_check.problems(text.replace("| `Verification out of date` |", "| `Verification is old` |"), ROOT))
+        self.assertTrue(agent_rules_check.problems(text.replace("not proved in Lean for this policy.`", "proved in Lean for this policy.`"), ROOT))
+        for title in ("Submission accepted and published", "Superseded submission", "Publication reporting needs recovery", "Not run: verification did not pass"):
+            self.assertTrue(agent_rules_check.problems(text.replace(f"| `{title}` |", "| `Other title` |"), ROOT), title)
+        self.assertTrue(agent_rules_check.problems(text.replace("approve the GitHub Actions run.", "approve the run."), ROOT))
+        self.assertTrue(agent_rules_check.problems(text.replace("The local message of `./forshor check` starts with `ForShor: <python> <path>/policy_source.py failed.`", "The local message of `./forshor check` starts with `Rejected:`"), ROOT))
 
     def test_operations_has_the_queue_and_recovery_text_that_left_the_readme(self):
         text = read(ROOT / "docs/OPERATIONS.md")

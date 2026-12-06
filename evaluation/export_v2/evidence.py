@@ -236,7 +236,7 @@ class EvidenceStore:
 
 def run_mirror(policy_json: Dict[str, Any], board: str, tree: Path, out_dir: Path, *, cap_gb: float = 12.0,
                timeout: int = 7200, python: str = sys.executable, stage_timeout: Optional[int] = None,
-               fast: bool = False) -> Dict[str, Any]:
+               fast: bool = False, deadline_epoch: Optional[float] = None) -> Dict[str, Any]:
     """Run the tree's own harness on a policy and wrap the result as an envelope. The harness needs a BUILT Lean tree at the
     epoch's pins, and takes minutes. Large PhaseTripleProduct certificates can exceed 10 GB on Linux. The shared 12 GB
     replay cap applies to local checks, hosted verification and any replay during publication. The
@@ -249,7 +249,10 @@ def run_mirror(policy_json: Dict[str, Any], board: str, tree: Path, out_dir: Pat
     The point rule (`point_rule`) picks the path: a PhaseProduct policy with a non-dyadic point is not the STO mirror's
     (its contract has `validPoint?`); it is kernel-checked in the submission's ForShor build, so here it gets the general
     path's refusal at `points` (`general_envelope` without a kernel record), and the intake builds its envelope from the
-    kernel's proof instead. Every other policy runs the tree's harness exactly as before."""
+    kernel's proof instead. Every other policy runs the tree's harness exactly as before.
+
+    ``deadline_epoch`` (epoch seconds) is handed to the harness as ``POLICY_JOB_DEADLINE``: none of its Lean commands then runs past it
+    (the harness cuts each from it, see `scripts/memcap.py:Deadline`)."""
     tree, out_dir = Path(tree).resolve(), Path(out_dir).resolve()
     if not tree.is_dir():
         raise NotADirectoryError(tree)
@@ -258,7 +261,7 @@ def run_mirror(policy_json: Dict[str, Any], board: str, tree: Path, out_dir: Pat
         return general_envelope(policy_json, tree, out_dir)
     # PTP generates source in the supplied tree; PP must not copy that tree mid-write.
     with exclusive_attempt(tree) as tree_fd, exclusive_attempt(out_dir / ".mirror.lock") as out_fd:
-        return _run_mirror(policy_json, board, tree, out_dir, cap_gb, timeout, python, stage_timeout, fast, (tree_fd, out_fd))
+        return _run_mirror(policy_json, board, tree, out_dir, cap_gb, timeout, python, stage_timeout, fast, (tree_fd, out_fd), deadline_epoch)
 
 
 def _general_rule(policy_json: Dict[str, Any]) -> bool:
@@ -315,7 +318,7 @@ def general_envelope(policy_json: Dict[str, Any], tree: Path, out_dir: Path,
         return envelope
 
 
-def _run_mirror(policy_json, board, tree, out_dir, cap_gb, timeout, python, stage_timeout, fast, lock_fds):
+def _run_mirror(policy_json, board, tree, out_dir, cap_gb, timeout, python, stage_timeout, fast, lock_fds, deadline_epoch=None):
     digest = policy_digest(policy_json)
     policy_file = out_dir / f"{digest[:16]}.policy.json"
     record_file = out_dir / f"{digest[:16]}.record.json"
@@ -338,7 +341,8 @@ def _run_mirror(policy_json, board, tree, out_dir, cap_gb, timeout, python, stag
                                  "--cap-gb", str(cap_gb), "--out", str(record_file)] + (["--timeout", str(stage_timeout)] if stage_timeout else [])
                                 + (["--fast"] if fast else []),
                                 cwd=tree, stdout=log, stderr=subprocess.STDOUT,
-                                 start_new_session=True, pass_fds=lock_fds)
+                                env=dict(os.environ, **({"POLICY_JOB_DEADLINE": f"{deadline_epoch:.3f}"} if deadline_epoch is not None else {})),
+                                start_new_session=True, pass_fds=lock_fds)
         timed_out = None
         try:
             proc.wait(timeout=timeout)

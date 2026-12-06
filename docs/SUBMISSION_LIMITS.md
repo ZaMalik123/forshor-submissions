@@ -15,7 +15,7 @@ it is cancelled, with one exception: an attempt whose verification job ended
 without passing the quota step (the admission arrived after the job gave up, or
 the step failed or was cancelled) never started Lean and is not counted (see
 "Admission failures"). A quota refusal does not consume another admission. Updating a
-PR starts a new attempt; rerunning verification is also a new attempt. Duplicate
+PR starts a new attempt; rerunning verification is also a new attempt, so a deterministic stop is not re-run unchanged. Duplicate
 notifications for the same run/attempt reuse their decision.
 
 Maintainer-only manual dispatch of the verifier remains an explicit operational
@@ -39,7 +39,7 @@ trusted main control, not a copy of the control from the submission branch.
 
 The global admission lock makes each decision see the preceding reservation.
 The next decision checks whether previously admitted verifications are still
-active. The existing four global queues, 90-minute verification deadline,
+active. The four global queues, the 90-minute verification job limit,
 cancellation of superseded PR commits, and separate trusted publication remain.
 There are no added Google credentials, databases, mutable quota branches, keys,
 or write tokens in either the verification or admission job.
@@ -49,9 +49,10 @@ unavailable decision stop work before expensive setup. History over 1,000
 admission records per account/day is refused for operator review. A single
 verification waits up to about 25 minutes for admission (polling every 5 s for two
 minutes, then every 15 s). The admission run is started by a separate GitHub event
-that was delivered 170 s, 215 s, 656 s and, for one run, 11 minutes late on
-2026-12-04; the wait must outlast that tail. The wait counts against the 90-minute
-job cap, and the Lean budget step already subtracts it. Rerunning the metadata
+that can be delivered minutes late (several runs were 3 to 11 minutes late); the wait must outlast that tail. The wait
+counts against the 90-minute job limit, and the Lean budget step subtracts it: the Lean stages stop at the job
+deadline (see [POLICY_CI.md](POLICY_CI.md), "The job deadline"), so a long admission wait shortens the Lean budget and
+never lets the job overrun. Rerunning the metadata
 workflow cannot erase an earlier approval.
 
 ## Admission failures

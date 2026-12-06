@@ -31,7 +31,7 @@ python evaluation/starter/test_pack_local_pricing.py <dir>/forshor-challenge-sta
 Without `--seed` the snapshot rows are the starting policies priced by the pack's own engine. Pass `--seed` only with a seed that lists just the starting policies (the exporter's output with `--kmy-only`); a seed that still lists
 the planner's policies would put their scores in `examples/board_snapshot.json`.
 
-The pack changes whenever `evaluation/engine` does (its pinned outputs and `MANIFEST.json` go with it), so rebuild it after any engine change and after each re-seed.
+The pack changes whenever `evaluation/engine` does (its pinned outputs and `MANIFEST.json` go with it), whenever a file it copies byte for byte changes (the files and extracted definitions listed in `vendor/vendor.json`: `scripts/ci/policy_source.py`, definitions of `evaluation/intake_v2.py` and `scripts/verifier.py`, and the `export_v2` modules), and whenever a document in `pack/` changes, so rebuild it after any of these and after each re-seed. Do not edit the copies inside a built pack by hand: change the source and rebuild. `test_pack_local_pricing.py` fails when a copy differs from its source.
 Nothing under `evaluation/engine/` is touched by the pack. The site serves the result: copy `forshor-challenge-starter.zip` and `forshor-skill.md` (as `SKILL.md`) into the site's own starter directory, update its `starter-pack.json`
 (the zip's sha256 and size, the skill's sha256, the file count, `built` and `exporterCommit`, all from the build's `MANIFEST.json` and the two files) and the installer's
 pinned zip checksum to match.

@@ -38,9 +38,18 @@ jobs:
       checks: read
 
     steps:
-      # The job's 90-minute cap starts here, not when Lean starts: the "Compute the Lean budget" step below spends only what is left.
+      # One deadline for the whole job. The job's time limit (`timeout-minutes` above) starts here, not when Lean starts, and every cap on Lean or lake work
+      # is taken from what is left of it: no stage may outlive the deadline, so the reporting steps at the end always run before the platform cancels the job.
+      #   JOB_STARTED_AT      seconds since the epoch when the job's first step ran
+      #   JOB_DEADLINE_EPOCH  seconds since the epoch by which every Lean/lake process must have stopped: JOB_STARTED_AT + the job limit - the reporting reserve
+      # LIMIT is `timeout-minutes` in seconds; RESERVE covers the runner's setup before this step plus the diagnostics, the artifact upload and the summary.
       - name: Record the job start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+        run: |
+          LIMIT=5400
+          RESERVE=420
+          started=$(date +%s)
+          echo "JOB_STARTED_AT=$started" >> "$GITHUB_ENV"
+          echo "JOB_DEADLINE_EPOCH=$(( started + LIMIT - RESERVE ))" >> "$GITHUB_ENV"
       - name: Checkout trusted admission controls
         if: github.event_name == 'pull_request'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -53,6 +62,7 @@ jobs:
             scripts/ci/submission_admission.js
             scripts/ci/github_retry.js
       - name: Check submission quota before setup
+        timeout-minutes: 30
         if: github.event_name == 'pull_request'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
@@ -158,7 +168,7 @@ jobs:
         run: python3 scripts/ci/policy_source.py ../submission/TableGeneration/Submission/Policy.lean --artifacts ../submission/artifacts
 
       # The publisher compares this marker with main's verification identity (publication.js `archive`): it is the check that main's rules did not change
-      # while the submission was verified. The receipt lookup that used to run here never found a receipt (policy submissions write none), so it is gone.
+      # while the submission was verified. Policy submissions write no receipt, so nothing is looked up.
       # `verifier` is the pull request's BASE commit, and a pull request keeps the base it was opened at: one opened before the new flag existed carries the
       # old script, which only knows --reuse (marker plus lookup). Fall back to it there; drop the fallback, and GH_TOKEN, once no open pull request predates it.
       - name: Record the verification identity
@@ -171,17 +181,20 @@ jobs:
             || python3 scripts/ci/verification_identity.py --head "$SUBMISSION_HEAD" --reuse ../submission/artifacts > /dev/null
 
       - name: Install Lean
+        timeout-minutes: 15
         # From the trusted `verifier` checkout, never the fork's tree.
         working-directory: verifier
         run: ./scripts/ci/install_lean.sh
 
       - name: Restore policy resource engine
+        timeout-minutes: 20
         if: steps.format.outputs.kind == 'policy'
         uses: ./verifier/.github/actions/policy-engine-environment
         with:
           source: verifier
 
       - name: Prepare policy Lean checkers
+        timeout-minutes: 75
         if: steps.format.outputs.kind == 'policy'
         uses: ./verifier/.github/actions/policy-lean-environment
         with:
@@ -265,6 +278,7 @@ jobs:
       # `TableGeneration/Submission/Policy{,/**}`, so the `lakefile.lean` and
       # `lean-toolchain` that `lake env` reads here are the base branch's.
       - name: Build the trusted parser imports on a cold runner
+        timeout-minutes: 30
         if: steps.format.outputs.kind == 'table'
         # Preflight has established these protected modules equal the trusted
         # base. No submitted Policy/helper is compiled here. A new private repo
@@ -273,35 +287,42 @@ jobs:
         run: lake build TableGeneration.Policy TableGeneration.Baseline TableGeneration.Metrics TableGeneration.Spec
 
       - name: Check the submission syntax gate
+        timeout-minutes: 10
         if: steps.format.outputs.kind == 'table'
         working-directory: submission
         run: python3 ../verifier/scripts/test_submission_syntax_gate.py
 
-      # The Lean budget is what is left of the 90-minute job cap, not a constant: a cold environment build (or a long admission wait)
-      # that ate the time would otherwise let GitHub cancel the job with no artifact. 5400 s cap, 420 s kept for the Python
-      # stages after Lean, the diagnostics and the artifact upload, at most 2400 s, at least 120 s. The tree route uses the value as
-      # ONE budget for all its Lean stages; the band route applies it per stage.
+      # The Lean budget is what is left until JOB_DEADLINE_EPOCH (see "Record the job start"), not a constant: a cold environment build or a long admission
+      # wait that ate the time shrinks it, and the deadline already holds back the reporting reserve. At most 2400 s, and 600 s of that for the mirror. With
+      # under 120 s left Lean is not started: `expired` makes the next step stop as a time limit. The tree route uses `stage` as ONE budget for all its
+      # Lean stages and the band route applies it per stage; both also stop at JOB_DEADLINE_EPOCH.
       - name: Compute the Lean budget
         id: budget
         run: |
+          : "${JOB_DEADLINE_EPOCH:?the job deadline is recorded by the first step}"
           now=$(date +%s)
-          started="${JOB_STARTED_AT:-$now}"
-          left=$(( 5400 - (now - started) - 420 ))
+          left=$(( JOB_DEADLINE_EPOCH - now ))
           stage=2400
           if [ "$left" -lt "$stage" ]; then stage=$left; fi
-          if [ "$stage" -lt 120 ]; then stage=120; fi
+          expired=false
+          if [ "$stage" -lt 120 ]; then stage=0; expired=true; fi
           mirror=600
           if [ "$stage" -lt "$mirror" ]; then mirror=$stage; fi
           echo "stage=$stage" >> "$GITHUB_OUTPUT"
           echo "mirror=$mirror" >> "$GITHUB_OUTPUT"
-          echo "Lean budget ${stage} s (${left} s left in the job after the reserve)"
+          echo "expired=$expired" >> "$GITHUB_OUTPUT"
+          echo "Lean budget ${stage} s (${left} s until the job deadline)"
 
+      # The verifier stops itself at JOB_DEADLINE_EPOCH. This step is the backstop: it hands the verifier no more than the time until the deadline plus a
+      # 180 s grace, then kills its whole process group, so the diagnostics, the upload and the summary below still run inside the job limit. A run stopped
+      # here, or one that never started because no time was left, gets the same "time limit reached" result any other time stop writes.
       - name: Run verifier
         working-directory: submission
         env:
           LEAN_NUM_THREADS: '1'
           POLICY_STAGE_TIMEOUT: ${{ steps.budget.outputs.stage || '2400' }}
           POLICY_MIRROR_TIMEOUT: ${{ steps.budget.outputs.mirror || '600' }}
+          BUDGET_EXPIRED: ${{ steps.budget.outputs.expired }}
           TABLE_GEN_LOGIN: ${{ github.event.pull_request.user.login || 'local-check' }}
           TABLE_GEN_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           TABLE_GEN_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
@@ -310,7 +331,46 @@ jobs:
           TABLE_GEN_TARGETS: ${{ steps.scoring.outputs.targets }}
           TABLE_GEN_SCORE_WEIGHTS: ${{ steps.scoring.outputs.weights }}
         run: |
-          python3 ../verifier/scripts/verifier.py --out-dir artifacts
+          stop_on_time() {
+            echo "::error::Stopped: time limit reached. This is not a verdict on your policy."
+            python3 -B - artifacts <<'PYCODE'
+          import json
+          import sys
+          from pathlib import Path
+          out = Path(sys.argv[1])
+          out.mkdir(parents=True, exist_ok=True)
+          path = out / 'table-generation-submission-result.json'
+          try:
+              result = json.loads(path.read_text())
+          except (OSError, ValueError):
+              result = {}
+          if not isinstance(result, dict):
+              result = {}
+          if result.get('phase') == 'full' and result.get('status') == 'failure':
+              sys.exit(0)
+          note = "the verification could not complete (not a verdict on the policy): time limit reached: the job ran out of time before the checks finished."
+          result.update({'schema_version': 1, 'challenge': 'forshor-policy', 'kind': result.get('kind', 'policy'), 'phase': 'full', 'status': 'failure',
+                         'checks': [{'name': 'timeout', 'status': 'failure', 'details': note}], 'policy': None, 'verification': None})
+          path.write_text(json.dumps(result, indent=2) + '\n')
+          (out / 'table-generation-summary.md').write_text('# Policy submission verification\n\nStatus: **FAILURE**\n\n'
+                                                           '**Stopped: time limit reached.** This is not a verdict on your policy.\n')
+          PYCODE
+          }
+          if [ "$BUDGET_EXPIRED" = true ]; then
+            stop_on_time
+            exit 1
+          fi
+          hard=$(( JOB_DEADLINE_EPOCH - $(date +%s) + 180 ))
+          status=0
+          if command -v timeout > /dev/null; then
+            timeout --kill-after=20 "$hard" python3 ../verifier/scripts/verifier.py --out-dir artifacts || status=$?
+          else
+            python3 ../verifier/scripts/verifier.py --out-dir artifacts || status=$?
+          fi
+          if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+            stop_on_time
+          fi
+          exit "$status"
 
       - name: Collect compact policy diagnostics
         if: always() && steps.format.outputs.kind == 'policy'
@@ -355,7 +415,7 @@ jobs:
         run: |
           if [ -f submission/artifacts/table-generation-summary.md ]; then
             cat submission/artifacts/table-generation-summary.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ -f submission/artifacts/reused-verification.json ]; then
-            echo 'An identical accepted commit and verification configuration were reused. Lean was not rerun.' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ job.status }}" != success ]; then
+            echo '::error::Verification could not complete (not a verdict on your policy): the run ended without a result the checker can read.'
+            echo 'Verification could not complete (not a verdict on your policy): the run ended without a result the checker can read. Re-running may help; if it repeats, report it.' >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -358,7 +358,7 @@ class Digest(unittest.TestCase):
 
 
 class QualifyFullRun(unittest.TestCase):
-    """What the previously-unverified branch actually does, over all 546 sources."""
+    """What the `qualify_full_run` branch decides over the whole corpus."""
 
     @classmethod
     def setUpClass(cls):

@@ -1,4 +1,4 @@
-"""One submission end to end (PLAN_v2 Stage 16): a full policy (tables + thresholds) through ShorTableOptimization's
+"""One submission end to end: a full policy (tables + thresholds) through ShorTableOptimization's
 verification and ForShor's build, with the two required to agree.
 
   1. STO: the policy mirror (PP) or the PTP suite (PTP) at exact widths (`sto_policy_verify` / `ptp_policy_verify`):
@@ -35,7 +35,7 @@ from policy_to_template import TemplateError, requested_negation_from_file  # no
 from site_engine import intake  # noqa: E402
 from tcost import tables as tt  # noqa: E402
 
-DROPIN = ROOT / ".cache" / "forshor_dropin_full"   # Stage 18: exact widths + balanced split (--balanced --probe-scan)
+DROPIN = ROOT / ".cache" / "forshor_dropin_full"   # exact widths + balanced split (--balanced --probe-scan)
 PP, PTP = "PhaseProduct", "PhaseTripleProduct"
 
 

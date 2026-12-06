@@ -10,6 +10,8 @@ n = 2048, δ = 0.01, three boards. Once installed, run `starter.py` commands off
 (`starter.py`, `engine/`, `templates/`, `examples/`, `harness/`, `SUBMISSION_FORMAT.md`). In contrast, `./forshor check` and
 `./forshor submit` run from the submissions checkout and use GitHub sign-in. `check` fetches the trusted base and checks locally; it does not submit anything.
 
+`AGENT_RULES.md` lists every rule and limit of the harness, with a checklist to run before you submit.
+
 A submission is a **full policy**: Toom-Cook tables plus the width thresholds that choose among them. A bare table,
 or tables without thresholds, is not a submission. Read `SUBMISSION_FORMAT.md` before writing anything. Its rules are
 strict, and a single violation is a rejection.
@@ -42,9 +44,9 @@ Every board is ranked by the score **Q × T** (qubits times T count, lower is be
 |---|---|---|
 | PhaseProduct (PP) | a banded PP policy in `Policy.lean` | T of one phase product at the exact widths the board derives; Q the peak of one product |
 | PhaseTripleProduct (PTP) | a banded PTP policy in `Policy.lean` | T of one triple product at exact widths (digital triple-product leaf); Q the peak of one triple product |
-| Full order finding | a PP policy: the board prices any k; **submitted as the Lean file `Policy.lean`** (bands k ≤ 8), which ForShor builds (the `ForShor` tag) | single-run T of Shor's order-finding circuit on the IR ForShor prints under `--balanced`; Q its peak (12,890 base registers plus the policy's extra) |
+| Full order finding | a PP policy that is already on the PhaseProduct board: the board prices any k; **submitted as the Lean file `Policy.lean`** (bands k ≤ 8), which ForShor builds (the `ForShor` tag) | single-run T of Shor's order-finding circuit on the IR ForShor prints under `--balanced`; Q its peak (12,890 base registers plus the policy's extra) |
 
-A PP policy enters both the PP board and the full run. They often prefer different policies: price both.
+A policy first enters the PP board. An order-finding submission takes a policy that is already on that board. The two boards often prefer different policies: price both.
 
 The full run is priced on ForShor's IR:
 - exact register widths;
@@ -136,7 +138,7 @@ The submission file, `TableGeneration/Submission/Policy.lean` (PP; bands take 1 
 python starter.py template my_pp_policy.json --out Policy.lean --forshor /path/to/ForShor
 ```
 
-A PhaseProduct file written by `starter.py template` ends with the bit-sliced adder declaration `def slicedAdd : Bool := true` (a new submission's default: every shifted add is priced as one adder of width `w2 - sh`; the line is inert to Lean and ForShor and is read by the submission checks and hosted intake). Delete the line to price shifted adds the legacy way. It is a PhaseProduct, band-policy option, refused by name (`R:sliced-*`) in a PhaseTripleProduct or tree file and beside the HRS-PP-hybrid comparator, an approximate-QFT driver, a synthesis primitive or method, a catalytic phase-product step or a PhaseProduct leaf (`R:sliced-leaf`: delete the `slicedAdd` line to declare a leaf); `SUBMISSION_FORMAT.md` section 2, "The bit-sliced adder". A PhaseTripleProduct file has no such line.
+A PhaseProduct file written by `starter.py template` ends with the bit-sliced adder declaration `def slicedAdd : Bool := true` (a new submission's default: every shifted add is priced as one adder of width `w2 - sh`; the line is inert to Lean and ForShor and is read by the submission checks and hosted intake). Delete the line to price shifted adds the unsliced way. It is a PhaseProduct, band-policy option, refused by name (`R:sliced-*`) in a PhaseTripleProduct or tree file and beside the HRS-PP-hybrid comparator, an approximate-QFT driver, a synthesis primitive or method, a catalytic phase-product step or a PhaseProduct leaf (`R:sliced-leaf`: delete the `slicedAdd` line to declare a leaf); `SUBMISSION_FORMAT.md` section 2, "The bit-sliced adder". A PhaseTripleProduct file has no such line.
 
 ForShor's Lean library is `ForShor`; `--forshor` checks the library name in your checkout. For a manual verifier build, use the operational pin in the submissions repository's `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout.
 
@@ -173,9 +175,9 @@ The build trees are not in the pack; `harness/LEAN_CHECKS.md` says where they co
   --source Policy.lean` prices that measured document.
 
 Resource rules:
-- Run one or two Lean processes at a time, under a memory cap (each tree's `scripts/memcap.py`); wait while `pgrep -x lean | wc -l` is 2 or more.
-- Some checks are long: a PP policy with a k = 8 first band took about 2.4 hours in the policy check's report stage. Start small (k up to 6, few bands), give a long run a stage limit, and set `TMPDIR` to a directory you control.
-- A `rejected` record about a missing object file, a constructor-field error or a missing file in a temporary directory is an infrastructure failure, not a verdict: fix it and run again.
+- Run one or two Lean processes at a time, under a memory cap (each tree's `scripts/memcap.py`). The checkers wait for a free slot while two `lean` processes run, for at most `FORSHOR_LEAN_SLOT_WAIT` seconds in total (default 300, at most 3600, `0` turns the wait off, a value that is not a number is 300). No `lean` or `lake` process outlives the checker that started it.
+- Some checks are long: a PP policy with a k = 8 first band takes about 2.4 hours in the policy check's report stage. Start small (k up to 6, few bands), give a long run a stage limit, and set `TMPDIR` to a directory you control.
+- A record that is `incomplete`, or `rejected` at the stage `memory` or `timeout`, is not a verdict: a missing object file, a process that died or a missing file in a temporary directory is a tool failure. Fix the setup and run again.
 - Running a check executes Lean on your machine. For a policy you did not write, use a disposable VM or container.
 
 ## Submitting
@@ -192,8 +194,9 @@ covered in full below, in "Design Options"; the exact declarations, the recognis
 Run `./forshor check` before `./forshor submit`. Pricing and template generation are not proof checks. When checking fails, read the
 failed stage and reason, then `artifacts/forshor/verification/table-generation-summary.md` for details. On GitHub, open the
 **Verify submission with Lean** check and its run summary or PR comment; `./forshor status` also follows the hosted check.
-If a policy or file rule failed, fix that rule and rerun the check. A time or memory stop is not a verdict on the policy;
-see the run details before changing it. A publication failure after a green verification is a separate issue.
+If a policy or file rule failed (**Rejected: proof check failed** or **Rejected: submission not accepted**), fix that rule and rerun the check. **Stopped: memory limit reached.**, **Stopped: time limit reached.** and
+**Verification could not complete (not a verdict on your policy)** are not verdicts: do not change the policy because of one, and run the check again (on the pull request, push a new commit, or a maintainer re-runs it). **Verification stopped (deterministic)** means
+running the same policy again gives the same stop: do not retry it unchanged; change the policy if the detail says what to change, otherwise report it. A publication failure after a green verification is a separate issue.
 
 What you can always give the user: the policy file, the `starter.py price` output (and, for a full-run policy, the `forshor-doc` output), the pack's build date (`MANIFEST.json`) and a
 short public Markdown note: the objective, the starting point (a starting policy, a leaderboard policy or a template), what you changed, the exact commands, the prices with exact ladders (including
@@ -219,7 +222,7 @@ the design rules and the refusals. The short form:
 | the streamed comparator with synthesis methods on the **coherent** readout, or beside the **approximate-QFT driver** (the two combinations under "Synthesis methods beside the streamed comparator") | **submittable for a score**: ranked on an **expected** T, at δ = 1e-2 |
 | the HRS streamed comparator (`def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid`), with its optional cutoffs (`submittedHybridApproxCT`), its scaled-QFT route (`submittedScaledCatalyticRoute`) and the `comparator` QFT family | **submittable for a score** in the shipped forms only: verified and priced by hosted intake; its full order-finding row is published and ranked at δ = 1e-2 only (its PhaseProduct rows at all four deltas) |
 | `def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2` built on the readout route (`--balanced --readout submitted`), alone, beside a full-run design or beside the streamed comparator | **submittable for a score** on the full order-finding board, in that one shipped form: verified and priced by hosted intake; its T is a fixed worst case, not an expectation; not beside a catalytic phase-product step |
-| a **tree submission** (`namespace TreePolicySubmission`, `def policy : ShorTreeSubmission`): a table chosen per call of the recursion rather than per width | **submittable for a score** on the PhaseProduct and full order-finding boards; it takes every design option above, exactly as a policy does (the list is under "Tree submissions") |
+| a **tree submission** (`namespace TreePolicySubmission`, `def policy : ShorTreeSubmission`): a table chosen per call of the recursion rather than per width | **submittable for a score** on the PhaseProduct board (an order-finding submission takes a tree that is already on that board); it takes every design option above, exactly as a policy does (the list is under "Tree submissions") |
 | the standalone synthesis primitive `.adaptiveB3`, and `.catalyticB2` off the readout route (the PhaseProduct and PhaseTripleProduct boards) | **local only; does not publish**: attested and priced locally; not accepted by hosted intake; no score |
 | anything else, including any precision other than δ = 1e-2 | refused, naming what it found |
 
@@ -402,9 +405,10 @@ is refused whatever its value, by `starter.py` and by hosted intake alike:
 `table policy JSON cannot select circuit design options (<keys>); use the supported Lean policy interface`.
 Putting `"readout": "coherent"` in the JSON does not express the default — the default is what you get by writing nothing.
 
-**A stop is not a verdict.** A timeout or a memory stop is *incomplete*, never a refusal and never a pass: its text ends
-"This is not a verdict on the policy." Retry it; do not change the policy because of one, and do not report it as a
-rejection or an acceptance.
+**A stop is not a verdict.** A timeout, a memory stop or a tool failure is *incomplete*, never a refusal and never a pass: its text says
+"This is not a verdict on your policy." Retry it; do not change the policy because of one, and do not report it as a
+rejection or an acceptance. A **deterministic** stop (**Verification stopped (deterministic)**) is also not a verdict, but running the same policy again gives
+the same stop, so do not retry it unchanged. A rejection starts with **Rejected:** and carries the reason.
 
 The refusal messages quoted here and in `SUBMISSION_FORMAT.md` are the ones this pack was built against. Each says
 what was refused and why; a refusal of the Lean source also names the line.
@@ -482,7 +486,7 @@ Use the trust wording below exactly.
 
 **Any T count:** "T counted in Python (Qualtran), not proved in Lean."
 
-**Any Q:** "Q is the live-qubit peak, a formula over the policy's widths, not proved in Lean for this policy." (ForShor has checked it in Lean for the boards' own policies; never say that of yours.) The exceptions are a tree's PhaseProduct-board Q when the tree does not declare catalyticB2, and its full-board Q when the tree has no circuit-design option (below); `./forshor check` proves those for that tree. The extra ancilla of fallback or mixed fallback is never part of a proved count.
+**Any Q:** "Q is the live-qubit peak, a formula over the policy's widths, not proved in Lean for this policy." (ForShor has checked it in Lean for the boards' own policies; never say that of yours.) The exceptions are a tree's PhaseProduct-board Q when the tree declares neither catalyticB2 nor the `.uniform` leaf (the same primitive), and its full-board Q when the tree has no circuit-design option and no PhaseProduct leaf other than the default (below); `./forshor check` proves those for that tree. The extra ancilla of fallback or mixed fallback is never part of a proved count.
 
 **PP or PTP that passed the policy check or the PhaseTripleProduct harness:** "Policy Lean-verified at exact widths" for PP, and "Policy Lean-verified at exact widths (PhaseTripleProduct harness, ForShor's Shor.PTP)" for PTP.
 At exact widths, Lean's kernel proved:
@@ -505,7 +509,7 @@ The census, taken from ForShor's IR, is matched to the compiled circuit at sampl
 
 **A synthesis method:** "An expected T, priced, not proved in Lean." For mixed fallback add: "It assumes a fresh, independent random draw at every rotation on every shot."
 
-**A tree that passed `./forshor check`:** "Tree Lean-verified: the lowered circuit is the signed phase product at every width. Its PhaseProduct-board live-qubit peak at n = 2048 is proved, and so is the live-qubit peak of the plain balanced order-finding circuit through the tree." The first is the PhaseProduct board's `TreePolicyQubits` (it is the ranked Q, and labelled proved, unless the tree declares catalyticB2, whose row ranks the primitive's own Q); the second is the kernel-proved `TreeReferenceBalancedPeakIs` statement, checked by the `TreePolicyFullQubits` module generated for your submission. The full board's Q is labelled proved only when the tree prices that plain circuit: a tree that also declares a readout, a QFT design, catalytic steps, the streamed comparator, the approximate-QFT driver, catalyticB2 or a synthesis method prices another circuit, and its full-board Q is published as evaluated, never as proved. Say so for such a tree. For a tree with the streamed comparator or the driver beside it, the census, error and peak theorems are stated over the tree's own lowerer and the published panel names them; a driver on a tree without the streamed comparator carries no theorem record, as on a policy. The T count is priced, not proved, and the measured ancilla of fallback or mixed fallback is never part of a proved count.
+**A tree that passed `./forshor check`:** "Tree Lean-verified: the lowered circuit is the signed phase product at every width. Its PhaseProduct-board live-qubit peak at n = 2048 is proved, and so is the live-qubit peak of the plain balanced order-finding circuit through the tree." The first is the PhaseProduct board's `TreePolicyQubits` (it is the ranked Q, and labelled proved, unless the tree declares catalyticB2 or the `.uniform` leaf, or a leaf that changes the qubit count, whose row ranks the leaf's or primitive's own Q); the second is the kernel-proved `TreeReferenceBalancedPeakIs` statement, checked by the `TreePolicyFullQubits` module generated for your submission. The full board's Q is labelled proved only when the tree prices that plain circuit: a tree that also declares a readout, a QFT design, catalytic steps, the streamed comparator, the approximate-QFT driver, catalyticB2, a PhaseProduct leaf other than the default or a synthesis method prices another circuit, and its full-board Q is published as evaluated, never as proved. Say so for such a tree. For a tree with the streamed comparator or the driver beside it, the census, error and peak theorems are stated over the tree's own lowerer and the published panel names them; a driver on a tree without the streamed comparator carries no theorem record, as on a policy. The T count is priced, not proved, and the measured ancilla of fallback or mixed fallback is never part of a proved count.
 
 **No level proves the T count.**
 
@@ -560,8 +564,8 @@ you name with `--out` or `--json`.
 | `Policy.lean imports must be the approved template modules, in the file's header: …` | an import outside the template's three, or `ForShor.ShorVerification.Framework.FullRunDesign` in a file that declares no design (or only the `.reference` default) | keep the template's imports; add the `FullRunDesign` import only with a `submittedFullRunDesign` declaration |
 | `full-run synthesis requires saved semiclassical readout and --balanced --readout submitted` | a manual ForShor build of a file with a QFT design, exported without the readout, or a file that declares the design without the semiclassical readout | declare the readout, and export with `lake exe forshor_policy_submission --balanced --readout submitted` (`./forshor check` does this for you) |
 | `full-run and standalone synthesis opt-ins are not jointly qualified` | a full-run design together with `.adaptiveB3` | remove `submittedPrimitive`, or use `.catalyticB2` |
-| a Lean run is killed for memory or time | over the memory cap, or the stage limit you set | run one or two checks at a time; some are hours long (see Lean Checks). If it persists, report the policy and the record rather than raising the cap. |
-| `rejected`: a missing object file, `Insufficient number of fields`, or a missing file under a temporary directory | an infrastructure failure (an unbuilt PhaseTripleProduct module, a stale harness script, a cleaned temporary directory) | fix the setup and run again; it is not a verdict on the policy |
+| a Lean run is killed for memory or time (`memory` or `timeout` stage, or Lean's recursion, memory or heartbeat message) | over the memory cap, or the stage limit you set | run one or two checks at a time; some are hours long (see Lean Checks). If it persists, report the policy and the record rather than raising the cap. |
+| `incomplete`: a missing object file, or a missing file under a temporary directory | a tool failure (an unbuilt PhaseTripleProduct module, a cleaned temporary directory) | fix the setup and run again; it is not a verdict on the policy |
 
 ## Never
 
@@ -586,7 +590,7 @@ you name with `--out` or `--json`.
   coherent readout); or any precision other than δ = 1e-2. Quote a design's price only from
   `starter.py forshor-doc` on the measured document ForShor printed for that file (or, for the streamed comparator and
   trees, from `./forshor check` and the boards), never from the table JSON.
-- Never report a timeout or memory stop as a refusal or as a pass. It is incomplete, it is not a verdict, and it may be retried.
+- Never report a timeout, a memory stop or a tool failure as a refusal or as a pass. It is incomplete, it is not a verdict, and it may be retried; a deterministic stop is not retried unchanged.
 - Never present a local number as final. The site prices the policy again, and its numbers count.
 
 ## Reuse And Provenance

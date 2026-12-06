@@ -209,8 +209,8 @@ async function finalize({ github: client, context, core, outcome,
       return;
     }
     if (source.run.conclusion !== 'success') {
-      await finishCheck(github, context, state, 'skipped', 'Not run: Lean did not pass',
-        `Lean concluded **${source.run.conclusion}**. Fix the table and push to this PR. Published results are unchanged.`);
+      await finishCheck(github, context, state, 'skipped', 'Not run: verification did not pass',
+        `Verification concluded **${source.run.conclusion}**, so there is nothing to estimate or publish. The verification comment on this PR says why. Published results are unchanged.`);
       return;
     }
     if (outcome === 'failure' && readDuplicate()) {
@@ -227,7 +227,7 @@ async function finalize({ github: client, context, core, outcome,
     }
     if (outcome === 'failure' && readStale()) {
       await finishCheck(github, context, state, 'failure', 'Verification out of date',
-        'The platform changed while this submission was verified. A re-run reuses the old starting point; close and reopen the PR, or push a new commit, to verify against current main.');
+        'The verification rules changed on main while this submission was verified (not a verdict on your policy). A re-run of this verification reuses the old starting point and cannot clear it; push a new commit to this PR (a new commit starts a new check against the current main).');
       await tellPublicationIncomplete({ github, context, core, state, author: current.user?.login, cause: 'stale' });
       return;
     }
@@ -241,7 +241,7 @@ async function finalize({ github: client, context, core, outcome,
     if (outcome !== 'success') {
       await finishCheck(github, context, state, outcome === 'cancelled' ? 'cancelled' : 'failure',
         'Resource estimation or publication did not finish',
-        `The PR remains open. [Inspect and rerun the publisher](${state.detailsUrl}); accepted Lean verification is reused.`);
+        `Publication could not complete (not a verdict on your policy). The PR remains open and published results are unchanged. A maintainer can [inspect and re-run the publisher](${state.detailsUrl}); the accepted verification is reused, so Lean does not run again.`);
       // A cancelled job (the 40-minute job limit, a lost runner, a maintainer's cancel) is told to the author as well: the verification comment sent them here.
       await tellPublicationIncomplete({ github, context, core, state, author: current.user?.login, reason: outcome === 'cancelled' ? incompleteReason(outcome) : undefined });
       return;
@@ -279,7 +279,7 @@ async function finalize({ github: client, context, core, outcome,
     }
     try {
       await finishCheck(github, context, state, 'failure', 'Publication reporting needs recovery',
-        `Could not confirm publication and finish PR reporting. [Inspect and rerun the publisher](${state.detailsUrl}).`);
+        `Publication could not complete (not a verdict on your policy): the result could not be confirmed and PR reporting did not finish. A maintainer can [inspect and re-run the publisher](${state.detailsUrl}); the accepted verification is reused.`);
     } catch (finish) {
       core.warning?.(`Could not finish the check: ${finish.message}`);
     }
@@ -304,7 +304,8 @@ const firstStopped = stages => ['tests', 'inspect', 'archive'].find(name => ['fa
  * watching it, and a successful job with no state means the pull request moved on (nothing to tell).
  * Best effort: it never throws, and it never touches a check.
  */
-async function reportBeforeBegin({ github, context, core, outcome, stages }) {
+async function reportBeforeBegin({ github: client, context, core, outcome, stages }) {
+  const github = retrying(client, core);   // one 5xx must not leave the author with no notice
   const event = context.payload?.workflow_run;
   if (!['failure', 'cancelled'].includes(outcome) || context.eventName !== 'workflow_run' || !event
       || event.conclusion !== 'success' || event.event !== 'pull_request') return false;

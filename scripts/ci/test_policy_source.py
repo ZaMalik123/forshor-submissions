@@ -137,8 +137,8 @@ class ExplicitDefaults(unittest.TestCase):
     """Ross-Selinger, the reference full run and coherent readout are the defaults, and an
     explicit default token is identical to omission. Only those tokens: the grammar is not widened."""
 
-    #: Reworded with the design route: the old anchor told a participant that a full run needed a separate
-    #: qualification route, which is false for an accepted design and is not a participant's term. Production change that would fail this: reverting the anchor, or dropping the cause after it.
+    #: The anchor states the rule in a participant's terms; it must not say a full run needs a separate qualification route, which is false for an accepted
+    #: design. Production change that would fail this: changing the anchor, or dropping the cause after it.
     FULL_REFUSAL = 'submittedFullRunDesign is not accepted as written'
     IMPORT_REFUSAL = 'imports must be the approved template modules'
 
@@ -153,7 +153,7 @@ class ExplicitDefaults(unittest.TestCase):
         # Fails if the import is allowed unconditionally (an import with no declaration stays refused, as before).
         with self.assertRaisesRegex(ValueError, self.IMPORT_REFUSAL):
             validate(source(imports=FULL_IMPORT))
-        with self.assertRaisesRegex(ValueError, self.FULL_REFUSAL):   # a non-default declaration is refused first, by the old message
+        with self.assertRaisesRegex(ValueError, self.FULL_REFUSAL):   # a non-default declaration is refused first, by the full-run message
             validate(source(FULL.replace('.reference', '.quotientExact'), imports=FULL_IMPORT))
 
     def test_non_default_and_unknown_full_run_tokens_are_refused_with_the_same_message(self):
@@ -229,12 +229,11 @@ class ExplicitDefaults(unittest.TestCase):
 class RefusalDifferentiation(unittest.TestCase):
     """A source refusal must name WHICH cause refused it.
 
-    Owner priority 2026-11-24: differentiating incorrect policies from correct ones is the
-    priority. One message over several causes cannot tell a PARTICIPANT ERROR (rewrite the file)
+    One message over several causes cannot tell a PARTICIPANT ERROR (rewrite the file)
     from an UNSUPPORTED-BUT-VALID request (use the dedicated local-only route), and those need
-    different participant actions. The four causes that used to collide are census collisions
-    C5, C6, C7 and C8, enumerated as the class-level patterns below, one per cause, and each
-    test drives the one it names.
+    different participant actions. Four causes must stay distinct: the full-run cause classes,
+    the import causes, hash commands and escaped identifiers, and the header. They are the
+    class-level patterns below, one per cause, and each test drives the one it names.
 
     Matching is on anchored, class-level patterns naming the CAUSE, never on incidental wording.
     Nothing here changes what is accepted or refused: every source below was refused before too.
@@ -267,7 +266,7 @@ class RefusalDifferentiation(unittest.TestCase):
     def classes(self, reason):
         return {name for name in ('UNSUPPORTED', 'WRONG_FORM', 'MENTION') if getattr(self, name).search(reason)}
 
-    # --- C5: one message for 3 cause classes and 20+ forms -----------------------------------
+    # --- full run: three cause classes and 20+ forms, one message each ---------------------------
 
     def test_a_non_default_profile_is_sent_to_the_dedicated_harness_and_names_the_value(self):
         # Production change that would fail this: collapsing check_no_full_run_selector's cause
@@ -343,14 +342,14 @@ class RefusalDifferentiation(unittest.TestCase):
 
     def test_the_three_full_run_cause_classes_never_share_a_message(self):
         # Production change that would fail this: any rewording that makes two classes produce the
-        # same string again. This asserts the absence of the collision itself (census C5).
+        # same string again. This asserts the absence of the collision itself.
         reasons = [self.reason(text) for text in (
             source(FULL.replace('.reference', '.quotientExact'), imports=FULL_IMPORT),
             source('private ' + FULL, imports=FULL_IMPORT),
             source('def alias := submittedFullRunDesign'))]
         self.assertEqual(len(set(reasons)), 3, reasons)
 
-    # --- C7: one message for 4 import causes ---------------------------------------------------
+    # --- imports: four causes, one message each --------------------------------------------------
 
     def test_each_import_cause_is_named_separately(self):
         # Production change that would fail this: collapsing validate's import branch back into one
@@ -379,7 +378,7 @@ class RefusalDifferentiation(unittest.TestCase):
         # Without it a participant with several imports cannot tell which one is unapproved.
         self.assertIn('ForShor.OtherModule', self.reason(source(imports='import ForShor.OtherModule\n')))
 
-    # --- C6 / C8: hash commands, escaped identifiers, header ------------------------------------
+    # --- hash commands, escaped identifiers, header -----------------------------------------------
 
     def test_hash_commands_and_escaped_identifiers_are_told_apart(self):
         # Production change that would fail this: putting the `#` check and the guillemet check back
@@ -401,14 +400,13 @@ class RefusalDifferentiation(unittest.TestCase):
         self.assertIn('unsupported import/header', reason)
         self.assertEqual(self.AT_LINE.search(reason)[1], '2')
 
-    # --- F5: the message promised a rule the gate does not enforce -----------------------------
+    # --- the message must not promise a rule the gate does not enforce -------------------------
 
     def test_several_approved_modules_on_one_import_line_are_still_accepted(self):
         # Production change that would fail this: ENFORCING "one import command per line" by adding a
-        # len(modules) test to validate. Census finding F5: the gate has only ever tested membership,
-        # so this source is accepted today, and refusing it would change the ACCEPTED SET -- out of
-        # scope for a differentiation lane. The message was corrected instead; this test is what makes
-        # the correction the honest half of that choice.
+        # len(modules) test to validate. The gate only tests membership, so this source is accepted,
+        # and refusing it would change the ACCEPTED SET. The message states what is checked; this
+        # test keeps the two in agreement.
         validate('import ForShor.ShorVerification.Framework.Policy '
                  'ForShor.ShorVerification.Submission.Decide\n'
                  'namespace PolicySubmission\ndef points := #[1, 2, 3]\nend PolicySubmission\n')
@@ -417,7 +415,6 @@ class RefusalDifferentiation(unittest.TestCase):
         # Production change that would fail this: restoring "one import command per line" to
         # IMPORT_REFUSAL without also enforcing it. A participant reading that clause would rewrite a
         # file that was never refused for that reason, and would not learn which module was wrong.
-        # Census finding F5.
         from policy_source import IMPORT_REFUSAL
         self.assertNotIn('one import command per line', IMPORT_REFUSAL)
         self.assertTrue(IMPORT_REFUSAL.startswith('Policy.lean imports must be the approved template modules'))
@@ -450,7 +447,7 @@ class DeclaredReadout(unittest.TestCase):
         return str(caught.exception)
 
     def test_the_coherent_default_beside_the_semiclassical_readout_is_refused_by_validate(self):
-        # the double-declaration audit, closed for `submittedDesign` : fails if `validate` admits the coherent
+        # Fails if `validate` admits the coherent
         # default and the semiclassical readout declared together, in either order. `declared_readout` (which the
         # verifier calls before it builds) refused this already, and its message is unchanged.
         for decls, second in (((DESIGN, MEASURED), 4), ((MEASURED, DESIGN), 4)):
@@ -579,7 +576,7 @@ class AdmittedDesign(unittest.TestCase):
         self.assertIs(policy_source.declared_full_run(source(MEASURED)), False)
 
     def test_the_reference_default_beside_a_design_is_refused_by_name(self):
-        # the double-declaration audit, closed for the full run : fails if `check_full_run_selector` admits
+        # Fails if `check_full_run_selector` admits
         # `.reference` and a design declared together (the default pass blanks one before the other is read). Both
         # orders; the gate's own entry points and the intake's delegation all refuse.
         import policy_source
@@ -875,7 +872,7 @@ class ComparatorSelector(unittest.TestCase):
                                  + (' |> id' if '|> id' in body else '') + f'`, and {self.SHIPPED_ONLY}')
 
     def test_a_selector_declared_as_its_default_and_a_non_default_value_is_refused_by_name(self):
-        # the double-declaration audit. Fails if `check_comparator_selector` stops refusing a selector that both the explicit-default pass
+        # Fails if `check_comparator_selector` stops refusing a selector that both the explicit-default pass
         # and the hybrid's shipped-form pass consume -- the comparator, the approximate CT and the route, either order.
         CT_DEFAULT = 'def submittedHybridApproxCT : Shor.HybridApproxCT := {}'
         CT = 'def submittedHybridApproxCT : Shor.HybridApproxCT := { wide := some 85 }'

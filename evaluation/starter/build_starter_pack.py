@@ -6,7 +6,7 @@
 The pack is a participant's local copy of what prices a policy on the results boards. It starts from the Kahanamoku-Meyer and Yao (2024) tables
 and nothing else: NO archive table, DP-library table, seeded planner policy or STO reference policy is in it.
 
-  * pack/ (hand-written, kept as they are): README.md, SUBMISSION_FORMAT.md, SKILL.md, requirements.txt, starter.py,
+  * pack/ (hand-written, kept as they are): README.md, SUBMISSION_FORMAT.md, SKILL.md, AGENT_RULES.md, requirements.txt, starter.py,
     harness/{LEAN_CHECKS.md,policy_to_template.py}, templates/{Policy.lean,LICENSE.forshor}, examples/{README.md,examples.json,summary.tex,forshor_*.policy.json}
     (examples/summary.tex is the template of the optional TableGeneration/Submission/summary.tex: standard LaTeX, never compiled by anything in the pack);
   * engine/: `evaluation/engine` minus tests/, cache/, bytecode AND minus every archive table (`data/` keeps only `kmy_tables/`; the library's
@@ -20,7 +20,7 @@ and nothing else: NO archive table, DP-library table, seeded planner policy or S
     explanatory header in ptp_template_header.txt);
   * examples/forshor_dropin.policy.json and forshor_upstream_scan.policy.json are pack inputs (in pack/examples), not copied from the engine:
     ForShor `21e129a`'s own printed documents for its shipped template, `lake exe forshor_policy_submission --balanced` and the default width scan
-    (printed 2026-11-08; both price to the same T as the documents the engine carries, and add the `negation` and `negate_charge` fields);
+    (both price to the same T as the documents the engine carries, and add the `negation` and `negate_charge` fields);
   * examples/board_snapshot.json: the rows of the boards at delta = 0.01 (name, T, Q, Q x T per board), so `starter.py price` can say where a policy would
     rank. By default the rows are the starting policies priced by the pack's own engine. `--seed` (the exporter's epoch input, forshor.epoch-input/v2) takes them from a
     results seed instead: pass only a seed that lists just the starting policies (the exporter with `--kmy-only`), or the snapshot would show the scores of the policies the challenge removed;
@@ -136,7 +136,7 @@ WORDING = Path(__file__).resolve().parent / "engine_wording.json"
 
 def reword_engine(pack: Path) -> int:
     """Apply `engine_wording.json` to the pack's engine copy: the published pack names no repository or project and calls the Lean policy check "policy check", while
-    `evaluation/engine` (epoch-locked, so not edited) still carries the older wording. Each passage must be present; a missing one stops the build, because it means the
+    `evaluation/engine` (epoch-locked, so not edited) carries different wording. Each passage must be present; a missing one stops the build, because it means the
     engine's text moved and the wording file must be updated, not that the wording can be skipped. Returns the number of passages applied."""
     passages = json.loads(WORDING.read_text(encoding="utf-8"))["rewordings"]
     missing = []

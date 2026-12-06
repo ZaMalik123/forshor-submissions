@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
-"""The optional `negation` key of the policy JSON (swap-002), and the no-key regression.
+"""The optional `negation` key of the policy JSON, and the no-key regression.
 
 Stdlib only, no Lean. Run: python3 -I scripts/test_policy_json_negation.py
 
-* GOLDEN: SHA-256 of the Lean text the two generators produced for every `policies/*.json` BEFORE the key
-  existed (PhaseProduct: recorded with the generators of 364400d; PhaseTripleProduct in this fork: recorded with this fork's generator
-  before the key, `origin/main` 3a4ba21, because it is re-pointed at ForShor's `Shor.PTP`; scripts/tests/policy_json_lean_golden.json). A policy
-  with no `negation`, or `"oneQubit"`, must still generate exactly those bytes.
+* GOLDEN: SHA-256 of the Lean text the two generators produce for every `policies/*.json` when the policy has no `negation` key
+  (scripts/tests/policy_json_lean_golden.json). A policy with no `negation`, or `"oneQubit"`, must generate exactly those bytes.
 * `"scratch"` adds `negation := .scratch` as a field of `def policy` (BandedPolicy / PTPPolicy, data part) and
-  nothing else; any other value is a PolicyError. The Lean it emits is checked by building a generated module
-  (see shards/B2.md).
+  nothing else; any other value is a PolicyError. The Lean it emits is checked by building a generated module.
 """
 import copy
 import glob

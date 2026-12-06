@@ -1,7 +1,6 @@
 """The publication gate on qualified readout and compiled full-run selections: what it now accepts, and what it still refuses.
 
-Owner decision 2026-11-24: the blanket refusal in `publish_verification` ("qualified readout receipts are local only")
-was a conservative default while readout qualification was pending. Qualification exists, so a document THIS RUN's
+`publish_verification` does not refuse qualified readout receipts outright: a document THIS RUN's
 trusted verifier produced is priced on the measured path. The refusals that make the lift safe are pinned below, each
 with the behaviour that must go red if it is removed.
 
@@ -390,7 +389,7 @@ def test_without_the_converter_a_full_run_key_keeps_its_standing_refusal(measure
     # --- the converter-present branch, which is this tree: refused by name, on the topology.
     with pytest.raises(intake_v2.Refused) as present:
         publish({**deepcopy(v), "printed": printed}, tmp_path, qualified_in_run=True)
-    # Reworded 2026-11-24 in participant terms (no internal module names). Production change that would fail this:
+    # Production change that would fail this:
     # reverting the wording, or naming anything but the topology that was asked for.
     assert present.value.reason == (
         "full-run selection 'quotient-exact' selects the multiplier topology 'quotient_stream', which is not the "
