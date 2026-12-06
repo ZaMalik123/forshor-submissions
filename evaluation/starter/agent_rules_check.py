@@ -14,8 +14,8 @@ DOC = "evaluation/starter/pack/AGENT_RULES.md"
 
 #: A refusal id. A trailing `*`, `{` or `-` means a pattern or a family name in prose, not an id.
 ID = re.compile(r"R:([a-z][a-z0-9-]*[a-z0-9])(?![a-z0-9*{-])")
-#: The code that can emit a refusal id: the source gate, the intake, and every module of the export (not its tests).
-CODE_FILES = ("scripts/ci/policy_source.py", "evaluation/intake_v2.py")
+#: The code that can emit a refusal id: the source gate, the verifier, the intake, the archive, and every module of the export (not its tests).
+CODE_FILES = ("scripts/ci/policy_source.py", "evaluation/intake_v2.py", "evaluation/archive_policy.py", "scripts/policy_verifier.py")
 CODE_DIR = "evaluation/export_v2/"
 
 

@@ -128,6 +128,35 @@ GitHub, including archived/reused verification. This operational guard is
 always applied around the mathematical proof cache; it does not change the
 Lean theorems, estimator/model pins, epoch, or the archived proof identity.
 
+## Order-finding submissions and their PhaseProduct entry
+
+A new order-finding submission (a file with an order-finding design: the semiclassical readout, the HRS-PP-hybrid
+comparator, a full-run design, an approximate-QFT driver or a synthesis method) takes an entry that is already on the
+PhaseProduct board as its input, and names it: `def phaseProductEntry : String := "<40-hex submission id>"`
+(`policy_source.check_pp_entry_selector`: one form, once, in the board namespace). It is checked at four places:
+
+1. **Source gate** (`scripts/ci/policy_source.py`): the declaration's form (`R:pp-input-form`, `-twice`, `-ptp`).
+2. **Verifier, before Lean** (`scripts/policy_verifier.py`, check `pp-input`): a design the source declares lexically
+   (`declared_order_finding_design`) without the entry is refused at once (`R:pp-input-missing`).
+3. **Verify job** (step "Fetch the named PhaseProduct entry", `scripts/ci/pp_entry.py fetch`, from `controls`): the
+   entry's archived `entry.json`, `verification.json` and `policy.json` are copied from `submission-results` into
+   `$RUNNER_TEMP/pp-entry`, and the verifier passes `--pp-entry` to the intake or the tree route
+   (`evaluation/export_v2/pp_input.py`). The entry must be on the PhaseProduct board and hold this policy (same digest, mode
+   and route; `R:pp-input-unknown`, `-board`, `-policy`). Its mirror evidence is then used instead of running the mirror
+   (it is bound to the policy's digest and JSON, never to the Lean file, and is re-checked against this run's model); a tree
+   also reuses the `qubits`, `widths` and `full-qubits` proofs and the palette evidence when the module texts and the ForShor
+   commit are the same. The receipt records `ppEntry: {"id", "reused"}`. The step never fails the job: without the bundle
+   the checks run as they always did. ForShor's build of the submitted file, the design's binding and evaluation, and the
+   axiom audit always run.
+4. **Publish job** (`evaluation/archive_policy.py`, authoritative): the result's order-finding axes are read from the
+   compiled document (`order_finding_axes`). A design needs a published, unretired PhaseProduct entry of the same policy,
+   priced alike on the PhaseProduct row (`R:pp-input-kind`; the full-board primitive is refused beside a design,
+   `R:pp-input-full-primitive`); what the receipt says it reused must equal the entry's archived evidence. The design is
+   archived with `phaseProductEntry` and published on the full board only (`primitiveFrom` = the entry). The results
+   publisher refuses a design on `{pp, full}` and checks the entry again.
+
+A file with no order-finding design is a PhaseProduct submission and publishes `{pp, full}` exactly as before.
+
 ## Workflow hardening
 
 Every third-party action in `.github/workflows/` and `.github/actions/` is pinned by full commit SHA; `scripts/ci/test_workflow_pins.py` fails on any other `uses:` (local `./` actions excepted) and lists the few tags still awaiting a resolved SHA. `scripts/ci/test_workflow_security.py` holds the boundaries above in place: no `pull_request_target`, no credentials or write scope in a workflow a pull request starts, the verifier checked out at the base commit, every checkout without a persisted token, and the publisher and notifier running `main` code with the downloaded artifact as data.

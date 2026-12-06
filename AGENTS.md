@@ -6,7 +6,7 @@ whose circuit the v2 resource engine then prices. This file is for agents (and p
 ## A submission
 
 - Only `TableGeneration/Submission/Policy.lean` and the optional `TableGeneration/Submission/summary.tex` (a LaTeX summary for people to read, never compiled) may change in a submission PR.
-- The policy file declares `namespace PolicySubmission` (PhaseProduct, which enters the PhaseProduct board; an order-finding submission takes a policy that is already on that board) or `namespace PTPPolicySubmission`
+- The policy file declares `namespace PolicySubmission` (PhaseProduct, which enters the PhaseProduct board with its plain order-finding row; an order-finding submission, one that declares an order-finding design, takes an entry that is already on that board and names it as `def phaseProductEntry : String := "<id>"`, R:pp-input-*) or `namespace PTPPolicySubmission`
   (PhaseTripleProduct). The starter pack on the challenge page prices a policy and generates a file in the right form; `./forshor check` verifies it locally and `./forshor submit` submits it.
 - Validity is the bar: the proofs must compile and the checks must pass. A policy does not have to beat anything to be accepted; the leaderboard ranks what is accepted.
 - The table-generator format (`GeneratorPolicy`) is not part of the challenge. Its code, catalog and archive remain as records; do not extend them.
