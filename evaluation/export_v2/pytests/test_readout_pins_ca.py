@@ -26,6 +26,7 @@ from export_v2.canon import canonical_json  # noqa: E402
 DATA = Path(__file__).parent / "data"
 OLD = ("3a2b878c7e6194e182e10ad9bc06dec90e027a06", "892db5df3fba435e93509499862f804dc95d65faaa21aace116775f735f70903")
 CA = ("ca934108f733b51cd5c5098cb131074c346cf6ca", "ea5949aadea3fde89a0904f412396a14f1192ebc3d3da1e145588a590564ec38")
+THREE = ("3ed5646037137fe27be2c25c07d350c784424fb1", "f3092cf75699273d750a4f930787a158a1d097ccf38db754f7e6f048c399b604")
 PRE_CMA_COMPOSED = "readout-qft-compose-v3"
 
 
@@ -37,9 +38,9 @@ def load_archived(head12):
     return v, engine.load().tables.Policy.from_json(intake_v2.normalise(v["policy"]))
 
 
-def test_the_recorded_pairs_are_the_first_and_the_ca93410_pair():
-    # Fails if a pair is added or dropped without this literal.
-    assert set(readout_pins.RECORDED_READOUT_PAIRS) == {OLD, CA}
+def test_the_recorded_pairs_are_the_first_the_ca93410_and_the_3ed5646_pair():
+    # Fails if a pair is added or dropped without this literal (the 3ed5646 pair is covered in test_readout_pins_3e.py).
+    assert set(readout_pins.RECORDED_READOUT_PAIRS) == {OLD, CA, THREE}
     assert readout_pins.current_pair() not in readout_pins.RECORDED_READOUT_PAIRS
 
 #: head -> (pull number used offline, canonical sha256 of `request["priced"]` as the publisher at forshor-submissions
