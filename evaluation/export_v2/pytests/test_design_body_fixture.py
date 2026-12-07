@@ -165,18 +165,32 @@ def test_a_document_whose_selection_its_source_does_not_declare_is_refused():
 
 
 def test_the_archive_records_the_design_as_an_index_key(tmp_path):
-    """The real writer, on a real checkout: the design is an index key, and never a number."""
+    """The real writer, on a real checkout: the design is an index key, and never a number. The design takes the
+    PhaseProduct-board entry of its policy (`phaseProductEntry`), so it enters the full board alone."""
     (tmp_path / archive_policy.INDEX_PATH).parent.mkdir(parents=True)
     policy_json = intake_v2.policy_from_document(engine.load(), RECORD["document"]).to_json()
-    source = RECORD["source"]
-    v = {"digest": canon.policy_digest(policy_json), "mode": policy_json["mode"], "board": "pp", "policy": policy_json,
-         "createdAt": "2026-11-24T00:00:00Z", "leanSource": source,
-         "leanSha256": hashlib.sha256(source.encode()).hexdigest(), "printed": RECORD["document"]}
+    entry_id = "b" * 40
+
+    def verification(source):
+        return {"digest": canon.policy_digest(policy_json), "mode": policy_json["mode"], "board": "pp", "policy": policy_json,
+                "createdAt": "2026-11-24T00:00:00Z", "leanSource": source,
+                "leanSha256": hashlib.sha256(source.encode()).hexdigest(), "printed": RECORD["document"]}
+    plain = "namespace PolicySubmission\n-- the PhaseProduct entry\nend PolicySubmission\n"
+    assert archive_policy.write_policy(tmp_path, verification(plain), login="other", pull=6, head_sha=entry_id, run_id="1",
+                                       source=plain)
+    source = RECORD["source"].replace("\nnamespace PolicySubmission\n",
+                                      f'\nnamespace PolicySubmission\n\ndef phaseProductEntry : String := "{entry_id}"\n', 1)
+    assert policy_source.declared_pp_entry(source) == entry_id
     design = full_run_design.design_of(full_run_design.selection_of(RECORD["document"]))
-    assert archive_policy.write_policy(tmp_path, v, login="tester", pull=7, head_sha="a" * 40, run_id="1",
-                                       source=source, readout="semiclassical", design=design)
-    entry = archive_policy.read_index(tmp_path)["policies"][0]
-    assert entry["design"] == DESIGN and entry["readout"] == "semiclassical" and entry["boards"] == ["pp", "full"]
+    with pytest.raises(archive_policy.PPInputRefused, match="R:pp-input-missing"):
+        archive_policy.write_policy(tmp_path, verification(source), login="tester", pull=7, head_sha="a" * 40, run_id="1",
+                                    source=source, readout="semiclassical", design=design)
+    assert archive_policy.write_policy(tmp_path, verification(source), login="tester", pull=7, head_sha="a" * 40, run_id="1",
+                                       source=source, readout="semiclassical", design=design,
+                                       pp_entry=policy_source.declared_pp_entry(source))
+    entry = next(p for p in archive_policy.read_index(tmp_path)["policies"] if p["policy_id"] == "a" * 40)
+    assert entry["design"] == DESIGN and entry["readout"] == "semiclassical" and entry["boards"] == ["full"]
+    assert entry[archive_policy.PP_ENTRY_KEY] == entry_id
     assert not [k for k in archive_policy.BARE_PRICE_KEYS if k in entry]
 
 

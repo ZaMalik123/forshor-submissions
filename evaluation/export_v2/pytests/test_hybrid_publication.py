@@ -225,10 +225,10 @@ def _verification(source_text="def x := 1\n"):
             "leanSource": source_text, "leanSha256": ap.sha256(source_text)}
 
 
-def _write(tmp_path, head, **kind):
+def _write(tmp_path, head, login=LOGIN, **kind):
     variant = {}
     (tmp_path / "leaderboard").mkdir(parents=True, exist_ok=True)
-    ap.write_policy(tmp_path, _verification(), login=LOGIN, pull=1, head_sha=head, run_id="1", source="def x := 1\n",
+    ap.write_policy(tmp_path, _verification(), login=login, pull=1, head_sha=head, run_id="1", source="def x := 1\n",
                     variant=variant, **kind)
     entry = next(p for p in ap.read_index(tmp_path)["policies"] if p["policy_id"] == head)
     return entry, variant
@@ -239,11 +239,16 @@ COHERENT_SEL = {**SEL, "readout": "coherent"}
 
 def test_the_archive_records_the_comparator_axis(tmp_path):
     # Fails if `write_policy` does not record `comparator` for a hybrid, or `KIND_DEFAULT`/`entry_kind` lack the axis.
-    entry, variant = _write(tmp_path, "1" * 40, readout="semiclassical", comparator=SEL)
+    # The hybrid is an order-finding design: it takes a PhaseProduct-board entry (`phaseProductEntry`) and enters the
+    # full board alone.
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-missing"):
+        _write(tmp_path, "1" * 40, readout="semiclassical", comparator=SEL)
+    _write(tmp_path, "0" * 40, login="other")
+    entry, variant = _write(tmp_path, "1" * 40, readout="semiclassical", comparator=SEL, pp_entry="0" * 40)
     assert entry["comparator"] == SEL and list(entry["comparator"]) == list(ap.COMPARATOR_SELECTION_KEYS)
-    assert entry["readout"] == "semiclassical" and entry["boards"] == ["pp", "full"]
+    assert entry["readout"] == "semiclassical" and entry["boards"] == ["full"] and entry[ap.PP_ENTRY_KEY] == "0" * 40
     assert ap.entry_kind(entry)["comparator"] == SEL
-    assert variant == {"boards": ["pp", "full"], "primitiveFrom": None}
+    assert variant == {"boards": ["full"], "primitiveFrom": "0" * 40}
     plain, _ = _write(tmp_path / "other", "2" * 40)
     assert "comparator" not in plain and "readout" not in plain and ap.entry_kind(plain)["comparator"] is None
 
@@ -252,13 +257,14 @@ def test_a_hybrid_of_your_own_published_policy_is_a_full_board_variant_only_in_t
     # Fails if `AXIS_BOARD` has no comparator axis (the hybrid would be a repeat, or claim the pp board too). The publisher keeps one
     # design per readout on the full board, so the hybrid of a coherent policy is a variant only as a measured one; a coherent hybrid
     # next to the coherent original is refused by the full-board readout rule, and a repeat of the variant by the planner's comparison.
+    # The hybrid names the PhaseProduct entry it takes (`phaseProductEntry`), here your own.
     _write(tmp_path, "1" * 40)
     with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
-        _write(tmp_path, "2" * 40, comparator=COHERENT_SEL)
-    entry, variant = _write(tmp_path, "2" * 40, readout="semiclassical", comparator=SEL)
+        _write(tmp_path, "2" * 40, comparator=COHERENT_SEL, pp_entry="1" * 40)
+    entry, variant = _write(tmp_path, "2" * 40, readout="semiclassical", comparator=SEL, pp_entry="1" * 40)
     assert entry["boards"] == ["full"] and variant == {"boards": ["full"], "primitiveFrom": "1" * 40}
     with pytest.raises(ap.DuplicatePolicy, match="already submitted"):
-        _write(tmp_path, "3" * 40, readout="semiclassical", comparator=SEL)
+        _write(tmp_path, "3" * 40, readout="semiclassical", comparator=SEL, pp_entry="1" * 40)
 
 
 @pytest.mark.parametrize("kind, message", [

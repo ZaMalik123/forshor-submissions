@@ -225,12 +225,13 @@ def test_the_publishers_variant_identity_holds_in_the_archive(tmp_path):
     with pytest.raises(ap.DuplicatePolicy, match="readout variant planner"):
         _write(tmp_path, "4" * 40, leaf=CMA)                                       # 25e-5 is 250e-6
     with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):       # same leaf, same readout, another design
-        _write(tmp_path, "4" * 40, leaf=FALLBACK, design={"data": {"backend": "ross_selinger", "target": "exact"}})
-    other, variant = _write(tmp_path, "4" * 40, leaf=FALLBACK, readout="semiclassical")
+        _write(tmp_path, "4" * 40, leaf=FALLBACK, design={"data": {"backend": "ross_selinger", "target": "exact"}}, pp_entry="2" * 40)
+    # an order-finding design names the PhaseProduct entry it takes (`phaseProductEntry`): here the leaf entry
+    other, variant = _write(tmp_path, "4" * 40, leaf=FALLBACK, readout="semiclassical", pp_entry="2" * 40)
     assert other["boards"] == ["full"] and variant["primitiveFrom"] == "2" * 40   # the leaf entry's own primitive
 
 
-def test_catalytic_b2_re_prices_both_boards_and_is_planned_as_the_publisher_keys_it(tmp_path):
+def test_catalytic_b2_re_prices_both_boards_and_is_planned_as_the_publisher_keys_it(tmp_path, monkeypatch):
     """The full-board primitive re-prices the PhaseProduct row at every delta as well as the full run: beside a plain
     entry of the same readout it is the full board's repeat, beside one of the other readout it would add a second
     PhaseProduct row; both are refused here, nothing archived. A legacy entry that recorded it on the full board alone
@@ -247,7 +248,9 @@ def test_catalytic_b2_re_prices_both_boards_and_is_planned_as_the_publisher_keys
     entry, variant = _write(fresh, "5" * 40, full_primitive="catalyticB2")
     assert entry["boards"] == ["pp", "full"] and variant["primitiveFrom"] is None
     legacy = tmp_path / "legacy"
-    _write(legacy, "1" * 40, readout="semiclassical")
+    with monkeypatch.context() as before:       # as the archive wrote it before an order-finding design named its PhaseProduct entry
+        before.setattr(ap, "order_finding_axes", lambda kind: [])
+        _write(legacy, "1" * 40, readout="semiclassical")
     index = ap.read_index(legacy)
     index["policies"].append({**index["policies"][0], "policy_id": "6" * 40, "readout": "coherent", "boards": ["full"],
                               "fullPrimitive": "catalyticB2", "fullPrimitiveTKind": "deterministic"})
@@ -266,7 +269,7 @@ def test_a_result_refused_after_planning_writes_nothing(tmp_path):
         seen.append(variant)
         raise ValueError("the variant does not price")
     with pytest.raises(ValueError, match="does not price"):
-        _write(tmp_path, "2" * 40, readout="semiclassical", check=refuse)
+        _write(tmp_path, "2" * 40, readout="semiclassical", check=refuse, pp_entry="1" * 40)
     assert seen == [{"boards": ["full"], "primitiveFrom": "1" * 40}]
     assert [p["policy_id"] for p in ap.read_index(tmp_path)["policies"]] == ["1" * 40]
     assert not (tmp_path / ap.DIR / ("2" * 40)).exists()
