@@ -33,6 +33,12 @@ INPUTS = ["TableGeneration", "TableGeneration.lean", "scripts/verifier.py",
 # verification (restart_submission.js) still compares the run's base with main on INPUTS: a failed run was never
 # verified, so there is nothing to carry, and a maintainer can allow a stale base there.
 CARRIED = {
+    # An order-finding design takes a PhaseProduct-board entry (`phaseProductEntry`). The rule is enforced at publish by
+    # evaluation/archive_policy.py, which is not an input, so a head verified under the earlier inputs is still held to
+    # it when it publishes (a design without an entry is refused there by name). Every other change to the inputs
+    # only adds refusals or applies only when `phaseProductEntry` is declared.
+    "bce7e3cc798aad663c870c1d6b8dce450b61135fc3d22de03234903b444f4dc5":
+        ("795009f05b1bbe3d6d09b46c523bcf8e60e4ac6109ff0d62fc2e80120629ffb1",),
 }
 
 
