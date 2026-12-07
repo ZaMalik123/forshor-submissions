@@ -20,11 +20,12 @@ API = f"https://api.github.com/repos/{pp_entry.REPOSITORY}"
 SOURCE = f'namespace PolicySubmission\ndef phaseProductEntry : String := "{ID}"\ndef policy := 1\nend PolicySubmission\n'
 
 
-def archive(entries, files):
+def archive(entries, files, ref=COMMIT):
+    """The API pages of an archive whose branch tip is COMMIT; the files are served at `ref`."""
     pages = {f"{API}/commits/{pp_entry.BRANCH}": {"sha": COMMIT},
-             f"{API}/contents/{pp_entry.INDEX_PATH}?ref={pp_entry.BRANCH}": {"schema": "forshor.policy-archive/v1", "policies": entries}}
+             f"{API}/contents/{pp_entry.INDEX_PATH}?ref={ref}": {"schema": "forshor.policy-archive/v1", "policies": entries}}
     for (head, name), doc in files.items():
-        pages[f"{API}/contents/{pp_entry.ENTRY_DIR}/{head}/{name}.json?ref={pp_entry.BRANCH}"] = doc
+        pages[f"{API}/contents/{pp_entry.ENTRY_DIR}/{head}/{name}.json?ref={ref}"] = doc
     asked = []
 
     def fetch(url, raw):
@@ -56,6 +57,18 @@ class PPEntry(unittest.TestCase):
         from export_v2 import pp_input
         self.assertEqual(pp_entry.LOOKUP_SCHEMA, pp_input.LOOKUP_SCHEMA, "the writer and the reader name one schema")
         self.assertEqual(pp_input.load(self.out, ID)["entry"], entry)
+
+    def test_every_file_is_read_at_the_commit_read_first_not_at_the_branch(self):
+        # Fails if the index and the entry's files are read at the branch name: an archive push between two reads would
+        # give a bundle whose files come from two commits, under a lookup that names only one.
+        entry = {"policy_id": ID, "digest": "d" * 16, "mode": "pair", "board": "pp"}
+        files = {(ID, "verification"): {"envelope": {"x": 1}}, (ID, "policy"): {"digest": "d" * 16}}
+        fetch, asked = archive([entry], files)
+        self.assertTrue(pp_entry.fetch_entry(SOURCE, self.out, fetch)["found"])
+        self.assertTrue(all(url.endswith(f"?ref={COMMIT}") for url, _ in asked if "/contents/" in url), asked)
+        self.assertEqual([url for url, _ in asked][0], f"{API}/commits/{pp_entry.BRANCH}", "the commit is read first")
+        fetch, _ = archive([entry], files, ref=pp_entry.BRANCH)
+        self.assertIsNone(pp_entry.fetch_entry(SOURCE, Path(self.t.name) / "at-branch", fetch))
 
     def test_an_id_the_archive_does_not_have_is_recorded_as_not_found(self):
         fetch, _ = archive([{"policy_id": "9" * 40}], {})

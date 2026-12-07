@@ -62,23 +62,24 @@ def fetch_entry(source: str, out: Path, fetch: Fetch, repository: str = REPOSITO
         return None
     api = f"https://api.github.com/repos/{repository}"
 
-    def read(path: str) -> bytes:
-        return fetch(f"{api}/contents/{path}?ref={ref}", True)
+    def read(path: str, commit: str) -> bytes:
+        return fetch(f"{api}/contents/{path}?ref={commit}", True)
 
     try:
         commit = json.loads(fetch(f"{api}/commits/{ref}", False).decode()).get("sha")
-        index = json.loads(read(INDEX_PATH).decode())
+        if not (isinstance(commit, str) and HEAD.fullmatch(commit)):
+            print("pp_entry: the archive branch has no commit id; the verifier runs without the entry", file=sys.stderr)
+            return None
+        # Every file at the commit read first, not at the branch, which an archive push may move between two reads.
+        index = json.loads(read(INDEX_PATH, commit).decode())
         entry = next((p for p in index.get("policies", []) if p.get("policy_id") == declared), None)
         files = {}
         if entry is not None:
             for name in ("verification", "policy"):
-                files[name] = json.loads(read(f"{ENTRY_DIR}/{declared}/{name}.json").decode())
+                files[name] = json.loads(read(f"{ENTRY_DIR}/{declared}/{name}.json", commit).decode())
     except (urllib.error.URLError, OSError, ValueError, AttributeError) as error:
         print(f"pp_entry: could not read the archive ({type(error).__name__}: {error}); the verifier runs without the entry",
               file=sys.stderr)
-        return None
-    if not (isinstance(commit, str) and HEAD.fullmatch(commit)):
-        print("pp_entry: the archive branch has no commit id; the verifier runs without the entry", file=sys.stderr)
         return None
     out.mkdir(parents=True, exist_ok=True)
     lookup = {"schema": LOOKUP_SCHEMA, "id": declared, "found": entry is not None, "archiveCommit": commit}
