@@ -146,28 +146,44 @@ def submitted_full_board_primitive(repo: Path) -> bool:
     return declared_full_board_primitive((Path(repo) / SUBMISSION).read_text(encoding="utf-8")) is not None
 
 
-#: The refusal, before any Lean, of an order-finding design that names no PhaseProduct-board entry (the publish job's
-#: `archive_policy` refuses the same, R:pp-input-missing, from the compiled document).
-PP_INPUT_MISSING = ("this file declares an order-finding design (a semiclassical readout, the HRS-PP-hybrid comparator or a "
-                    "full-run design), and an order-finding submission takes a policy that is already on the PhaseProduct board: "
-                    "submit the PhaseProduct policy first, then declare `def phaseProductEntry : String := \"<its pull request's "
-                    "head commit>\"` beside the design (R:pp-input-missing)")
+#: The refusals, before any Lean, of the rule that an order-finding design takes a PhaseProduct-board entry as its input
+#: (the publish job's `archive_policy` refuses the same, R:pp-input-*, from the compiled document).
+PP_INPUT_MISSING = ("this file declares an order-finding design (a semiclassical readout, the HRS-PP-hybrid comparator, a "
+                    "full-run design, an approximate-QFT driver or a synthesis method), and an order-finding submission takes a "
+                    "policy that is already on the PhaseProduct board: submit the PhaseProduct policy first, then declare "
+                    "`def phaseProductEntry : String := \"<its pull request's head commit>\"` beside the design (R:pp-input-missing)")
+PP_INPUT_UNUSED = ("this file declares `phaseProductEntry` but no order-finding design (a semiclassical readout, the "
+                   "HRS-PP-hybrid comparator, a full-run design, an approximate-QFT driver or a synthesis method); the "
+                   "PhaseProduct entry's own order-finding row already exists, so remove the declaration or add the design "
+                   "(R:pp-input-unused)")
+PP_INPUT_FULL_PRIMITIVE = ("this file declares the full-board primitive (`submittedPrimitive := .catalyticB2`, or the "
+                           "`.uniform` leaf) beside an order-finding design: the primitive re-prices the PhaseProduct row and is "
+                           "published with that row, so a design with catalyticB2 is not published, on either board. Remove the "
+                           "primitive or the design (R:pp-input-full-primitive)")
 
 
 def pp_input_problem(repo: Path) -> Optional[str]:
     """Why the submission in `repo` cannot be verified as it stands under the rule that an order-finding design takes a
-    PhaseProduct-board entry as its input, or None. Lexical only (`policy_source.declared_order_finding_design` and
-    `declared_pp_entry`), so it fires before any build; `ValueError` for a declaration the source gate refuses."""
+    PhaseProduct-board entry as its input, or None. Lexical only (`policy_source.declared_order_finding_design`,
+    `declared_pp_entry`, `declared_full_board_primitive` and `declared_leaf`), so it fires before any build; `ValueError`
+    for a `phaseProductEntry` declaration the source gate refuses."""
     sys.path.insert(0, str(HERE.parent))
-    from scripts.ci.policy_source import declared_order_finding_design, declared_pp_entry
+    from scripts.ci.policy_source import (declared_full_board_primitive, declared_leaf, declared_order_finding_design,
+                                          declared_pp_entry)
     text = (Path(repo) / SUBMISSION).read_text(encoding="utf-8")
-    if declared_pp_entry(text) is not None:                  # `ValueError` here: the declaration is refused as written
-        return None
+    entry = declared_pp_entry(text)                          # `ValueError` here: the declaration is refused as written
     try:
         design = declared_order_finding_design(text)
-    except ValueError:                                       # a design declaration the gate refuses: refused below, as always
+        b2 = declared_full_board_primitive(text) == "catalyticB2" or (declared_leaf(text) or {}).get("form") == "uniform"
+    except ValueError:                                       # a declaration the gate refuses: refused below, as always
         return None
-    return PP_INPUT_MISSING if design else None
+    if design and b2:
+        return PP_INPUT_FULL_PRIMITIVE
+    if design and entry is None:
+        return PP_INPUT_MISSING
+    if entry is not None and not design:
+        return PP_INPUT_UNUSED
+    return None
 
 
 def pp_entry_args(env: Dict[str, str]) -> List[str]:

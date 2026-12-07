@@ -1174,12 +1174,13 @@ def declared_pp_entry(source):
 
 def declared_order_finding_design(source):
     """Whether `source` declares a design that re-prices the full order-finding board only, read lexically before any
-    build: the semiclassical readout, the HRS-PP-hybrid comparator or a full-run design beside the coherent readout
-    (each of which also carries any synthesis method or approximate-QFT driver it is declared with). Such a submission
-    takes a PhaseProduct-board entry as its input (`phaseProductEntry`). The publish job decides the same question again
-    from the compiled document (`archive_policy.order_finding_axes`); this is the early refusal. `ValueError` for a
-    declaration one of the recognisers refuses."""
-    return declared_readout(source) == 'semiclassical' or declared_comparator(source) or declared_coherent_design(source)
+    build: the semiclassical readout, the HRS-PP-hybrid comparator, a full-run design beside the coherent readout (which
+    carries any synthesis method) or an approximate-QFT driver other than the all-exact one. Such a submission takes a
+    PhaseProduct-board entry as its input (`phaseProductEntry`). The publish job decides the same question again from the
+    compiled document (`archive_policy.order_finding_axes`); this is the early refusal. `ValueError` for a declaration one
+    of the recognisers refuses."""
+    return (declared_readout(source) == 'semiclassical' or declared_comparator(source) or declared_coherent_design(source)
+            or declared_aqft(source))
 
 
 def declared_comparator(source):

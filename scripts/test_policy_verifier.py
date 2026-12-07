@@ -576,7 +576,8 @@ class ReadoutQualification(unittest.TestCase):
         for value in (".rotations .fallback", ".rotations .direct", ".uniform", ".cma ⟨25, 5, by decide, by decide, by decide⟩",
                       ".cma ⟨25, 5, by decide, by decide, by decide⟩ (some 24) .mixedFallback"):
             leaf = f"def submittedPhaseLeaf : Shor.PhaseLeaf := {value}\n"
-            for text in (with_design(PP, leaf), with_design(PP, ENTRY + MEASURED + leaf)):
+            # the uniform leaf is catalyticB2, which a design is not published beside (R:pp-input-full-primitive)
+            for text in (with_design(PP, leaf),) + (() if value == ".uniform" else (with_design(PP, ENTRY + MEASURED + leaf),)):
                 self.setUp()
                 code, result, argv = self.run_pv(text)
                 self.assertEqual((code, result["status"]), (0, "success"), value)
@@ -619,21 +620,45 @@ class ReadoutQualification(unittest.TestCase):
         # catalyticB2 is priced only on the readout route's build, and adaptiveB3 is refused there by name. Production
         # change that would fail this: selecting the flag only for the semiclassical readout, a comparator or a coherent
         # design, so that a coherent catalyticB2 policy is refused at intake while the same tables on a tree publish.
+        # catalyticB2 beside an order-finding design is refused before the build (R:pp-input-full-primitive), so the
+        # measured readout is asked for beside adaptiveB3 only.
         omitted = self.run_pv(PP)[2]
-        for line in (B2, B3):
-            for text in (with_design(PP, line), with_design(PP, DESIGN + line), with_design(PP, ENTRY + MEASURED + line)):
+        for line, texts in ((B2, (with_design(PP, B2), with_design(PP, DESIGN + B2))),
+                            (B3, (with_design(PP, B3), with_design(PP, DESIGN + B3), with_design(PP, ENTRY + MEASURED + B3)))):
+            for text in texts:
                 self.setUp()
                 code, result, argv = self.run_pv(text)
                 self.assertEqual((code, result["status"]), (0, "success"))
                 self.assertEqual(argv, omitted + ["--qualify-readout"], text)
                 self.assertTrue(pv.submitted_full_board_primitive(self.repo))
 
+    def test_catalytic_b2_beside_an_order_finding_design_refuses_before_anything_is_built(self):
+        # Fails if a design with catalyticB2 is built only for the publish job to refuse it: it is not published on either
+        # board, with an entry named or not, and the refusal says so before the one for a missing entry.
+        uniform = "def submittedPhaseLeaf : Shor.PhaseLeaf := .uniform\n"
+        for text in (with_design(PP, MEASURED + B2), with_design(PP, ENTRY + MEASURED + B2), with_design(PP, ENTRY + MEASURED + uniform)):
+            self.setUp()
+            code, result, argv = self.run_pv(text)
+            self.assertEqual((code, result["status"], result["checks"][-1]["name"]), (1, "failure", "pp-input"), text)
+            self.assertIn("R:pp-input-full-primitive", result["checks"][-1]["details"])
+            self.assertIsNone(argv, "no build was started")
+
+    def test_a_phase_product_entry_without_an_order_finding_design_refuses_before_anything_is_built(self):
+        for text in (with_design(PP, ENTRY), with_design(PP, ENTRY + DESIGN), with_design(PP, ENTRY + B2)):
+            self.setUp()
+            code, result, argv = self.run_pv(text)
+            self.assertEqual((code, result["status"], result["checks"][-1]["name"]), (1, "failure", "pp-input"), text)
+            self.assertTrue(result["checks"][-1]["details"].startswith(pv.VERDICT_PREFIX))
+            self.assertIn("R:pp-input-unused", result["checks"][-1]["details"])
+            self.assertIsNone(argv, "no build was started")
+
     def test_an_order_finding_design_without_a_phase_product_entry_refuses_before_anything_is_built(self):
         # Fails if the rule that an order-finding design takes a PhaseProduct-board entry is left to the publish job
         # alone: the participant would wait for a whole Lean build to learn it. A PhaseProduct-row option (a leaf, the
         # full-board primitive) needs no entry.
         hybrid = "def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid\n"
-        for text in (with_design(PP, MEASURED), with_design(PP, hybrid), with_design(PP, MEASURED + hybrid)):
+        driver = "def submittedAqftDriver : Shor.AqftDriver := { work := .classic 5 }\n"
+        for text in (with_design(PP, MEASURED), with_design(PP, hybrid), with_design(PP, MEASURED + hybrid), with_design(PP, driver)):
             self.setUp()
             code, result, argv = self.run_pv(text)
             self.assertEqual((code, result["status"]), (1, "failure"))
