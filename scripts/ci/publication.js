@@ -16,6 +16,12 @@ function verificationIdentity(head) {
   return JSON.parse(execFileSync('python3', ['scripts/ci/verification_identity.py', '--head', head], { encoding: 'utf8' }));
 }
 
+// The identities a verification of `head` may carry: main's own first, then `head` under each fingerprint main carries
+// over (verification_identity.py CARRIED). A marker or receipt under any other identity is refused as before.
+function acceptedIdentities(head) {
+  return JSON.parse(execFileSync('python3', ['scripts/ci/verification_identity.py', '--head', head, '--accepted'], { encoding: 'utf8' }));
+}
+
 function evaluationKey(identity) {
   const hash = createHash('sha256').update(`forshor-evaluation/v1\n${identity.key}\n`);
   for (const path of ['evaluation/estimate.py', 'evaluation/requirements.lock']) hash.update(fs.readFileSync(path));
@@ -57,6 +63,17 @@ async function acceptedReceipt(github, context, identity) {
     && Number(policy.source.pr_number) === receipt.pullRequest ? receipt : null;
 }
 
+// The first trusted verification archived under an accepted identity, in order, with the identity it was found under.
+async function trustedVerification(github, context, identities) {
+  for (const identity of identities) {
+    const receipt = await acceptedReceipt(github, context, identity);
+    if (receipt) return { identity, receipt };
+    const recovered = await policyPublication.accepted({ github, context, identity, readJson });
+    if (recovered) return { identity, recovered };
+  }
+  return {};
+}
+
 // Maintenance recovery selects only a run/attempt. GitHub supplies all acceptance data; callers cannot provide a head, PR, or result.
 async function sourceEvent({ github, context }) {
   if (context.eventName !== 'workflow_dispatch') return context.payload.workflow_run;
@@ -73,7 +90,7 @@ async function sourceEvent({ github, context }) {
   return run;
 }
 
-async function inspect({ github: client, context, core }) {
+async function inspect({ github: client, context, core, identitiesOf = acceptedIdentities }) {
   const github = retrying(client, core);
   const event = await sourceEvent({ github, context });
   if (!event || event.event !== 'pull_request' || event.path !== '.github/workflows/table-generation-submission.yml'
@@ -105,9 +122,8 @@ async function inspect({ github: client, context, core }) {
     core.setOutput('process', 'false');
     return;
   }
-  const identity = verificationIdentity(pr.headSha);
-  const receipt = await acceptedReceipt(github, context, identity)
-    || (await policyPublication.accepted({ github, context, identity, readJson }))?.receipt;
+  const found = await trustedVerification(github, context, identitiesOf(pr.headSha));
+  const receipt = found.receipt || found.recovered?.receipt;
   let artifact = `table-generation-submission-${run.id}-${event.run_attempt}`;
   if (receipt) {
     // Modern workflows skip download entirely once the trusted archive owns
@@ -130,12 +146,11 @@ function assertReceipt(receipt, identity) {
     throw new Error('Invalid trusted verification receipt');
 }
 
-async function archive({ github: client, context, core }) {
+async function archive({ github: client, context, core, identitiesOf = acceptedIdentities }) {
   const github = retrying(client, core);
   const { run, pr } = JSON.parse(fs.readFileSync('publication-source.json', 'utf8'));
-  const identity = verificationIdentity(pr.headSha);
-  let receipt = await acceptedReceipt(github, context, identity);
-  const recovered = receipt ? null : await policyPublication.accepted({ github, context, identity, readJson });
+  const identities = identitiesOf(pr.headSha);
+  let { identity, receipt, recovered } = await trustedVerification(github, context, identities);
   if (recovered) {
     await policyPublication.prepare({ github, context, core, run, pr, identity, recovered });
     return;
@@ -144,7 +159,9 @@ async function archive({ github: client, context, core }) {
   if (!receipt) {
     if (fs.existsSync('artifacts/reused-verification.json')) throw new Error('No trusted verification to reuse');
     const marker = JSON.parse(fs.readFileSync('artifacts/verification-identity.json', 'utf8'));
-    if (Object.entries(identity).some(([key, value]) => marker[key] !== value)) {
+    // The identity this verification ran under: it keys the receipt and the evaluation, so a later lookup finds them through CARRIED.
+    identity = identities.find(accepted => Object.entries(accepted).every(([key, value]) => marker[key] === value));
+    if (!identity) {
       // The PR notice (pr_publication.js) reads this to say that a re-run of the verification reuses the old base and cannot clear it.
       fs.writeFileSync('publication-stale.json', JSON.stringify({ schema: 'forshor.publication-stale/v1' }));
       throw new Error('Verification configuration changed on main since this verification started; a new commit starts a new check against current main');
@@ -175,4 +192,4 @@ async function archive({ github: client, context, core }) {
     .addRaw('\n\nThe publication step can be retried independently of Lean verification.\n').write();
 }
 
-module.exports = { inspect, archive, verificationIdentity, evaluationKey, assertReceipt, sourceEvent, readJson };
+module.exports = { inspect, archive, verificationIdentity, acceptedIdentities, evaluationKey, assertReceipt, sourceEvent, readJson };
