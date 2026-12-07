@@ -91,6 +91,14 @@ class OrderFindingDesign(unittest.TestCase):
                                  bool(ap.order_finding_axes({**ap.KIND_DEFAULT, axis: value})))
         self.assertFalse(ps.declared_order_finding_design(src('')))
 
+    def test_a_synthesis_method_never_stands_alone(self):
+        # The gate refuses a synthesis method without the semiclassical readout or the comparator, so a file that reaches
+        # the parity test above with one always declares another design too; the archive counts the axis by itself.
+        source = src('def submittedFullRunDesign : Shor.FullRunDesign :=\n  { synthesis := some .fallback }\n', HEAD + FULL)
+        with self.assertRaises(ValueError):
+            ps.declared_order_finding_design(source)
+        self.assertTrue(ap.order_finding_axes({**ap.KIND_DEFAULT, 'synthesis': {'data': 'fallback'}}))
+
     def test_the_all_exact_driver_is_no_design(self):
         self.assertFalse(ps.declared_order_finding_design(src('def submittedAqftDriver : Shor.AqftDriver := { }\n', HEAD + AQFT)))
 
