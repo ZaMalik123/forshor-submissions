@@ -212,6 +212,10 @@ class VerificationIdentityTests(unittest.TestCase):
             self.assertEqual(accepted(Path('.'), 'a' * 40), [identity(Path('.'), 'a' * 40)])
             self.assertNotIn(main, verification_identity.CARRIED)
 
+    def test_one_change_is_carried_at_a_time(self):
+        self.assertLessEqual(len(verification_identity.CARRIED), 1)
+        self.assertTrue(all(len(earlier) == 1 for earlier in verification_identity.CARRIED.values()))
+
     def test_every_carried_entry_is_well_formed(self):
         for key, earlier in verification_identity.CARRIED.items():
             self.assertRegex(key, r'^[a-f0-9]{64}$')

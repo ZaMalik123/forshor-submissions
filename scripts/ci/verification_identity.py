@@ -29,14 +29,18 @@ INPUTS = ["TableGeneration", "TableGeneration.lean", "scripts/verifier.py",
 # is added only by a change to the inputs shown not to alter any verdict the earlier inputs gave, so a head verified
 # under them keeps its verification (its marker, receipt and ciVerification stamp). It applies only while main's
 # fingerprint is exactly the key: the next change to any input ends it, and that change re-verifies as before.
-# This file is not an input, so writing the table does not move the fingerprint it names. A re-run of a failed
+# This file is not an input, so writing the table does not move the fingerprint it names: the key is the fingerprint of
+# the change's own tree and each value the fingerprint of its merge base, and both are recomputed whenever the change is
+# rebased (one entry at a time, so a stale entry is never re-keyed across a later input change). A re-run of a failed
 # verification (restart_submission.js) still compares the run's base with main on INPUTS: a failed run was never
 # verified, so there is nothing to carry, and a maintainer can allow a stale base there.
 CARRIED = {
     # An order-finding design takes a PhaseProduct-board entry (`phaseProductEntry`). The rule is enforced at publish by
-    # evaluation/archive_policy.py, which is not an input, so a head verified under the earlier inputs is still held to
-    # it when it publishes (a design without an entry is refused there by name). Every other change to the inputs
-    # only adds refusals or applies only when `phaseProductEntry` is declared.
+    # evaluation/archive_policy.py, which is not an input, so a head verified under the earlier inputs and not yet
+    # archived is still held to it when it publishes (a design without an entry is refused there by name). An entry
+    # the earlier inputs already archived but never published is written as it was archived, so the change lands only
+    # once no such order-finding design is left. For a head that declares no `phaseProductEntry`, the verifier's other
+    # changes only add refusals; the receipt-origin check accepts the carried stamps this table names.
     "bce7e3cc798aad663c870c1d6b8dce450b61135fc3d22de03234903b444f4dc5":
         ("795009f05b1bbe3d6d09b46c523bcf8e60e4ac6109ff0d62fc2e80120629ffb1",),
 }
