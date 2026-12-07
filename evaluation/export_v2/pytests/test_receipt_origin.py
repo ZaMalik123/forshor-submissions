@@ -356,6 +356,51 @@ def test_a_re_derived_identity_at_another_head_does_not_match_this_one():
         receipt_origin.checkout_identity("not-a-sha")
 
 
+
+#: `IDENTITY`'s head under an earlier fingerprint that this checkout carries over (`verification_identity.CARRIED`).
+CARRIED_IDENTITY = {"schema": "forshor-verification/v1", "key": "j" * 64, "headSha": HEAD, "fingerprint": "c" * 64}
+
+
+def _carried_origin(body, *, carried=True):
+    artifact = json.dumps(body).encode()
+    return ReceiptOrigin(identity=lambda head: dict(IDENTITY), fetch=lambda *a: artifact,
+                         accepted=(lambda head: [dict(IDENTITY), dict(CARRIED_IDENTITY)]) if carried else None)
+
+
+def test_a_stamp_under_a_carried_fingerprint_is_established_and_one_under_any_other_is_refused():
+    """A head verified under inputs this checkout carries over keeps its stamp; any other fingerprint, a carried
+    fingerprint with another key, or a carried stamp where nothing is carried is refused against this checkout's own."""
+    body = {"schema": "forshor.policy-verification/v1", "digest": "d" * 64}
+    stamp = {"runId": RUN, "runAttempt": 2, "pullRequest": PULL}
+    proof = receipt_origin.establish({**body, receipt_origin.STAMP: {**CARRIED_IDENTITY, **stamp}},
+                                     head_sha=HEAD, run_id=RUN, pull=PULL, origin=_carried_origin(body))
+    assert (proof["fingerprint"], proof["key"]) == (CARRIED_IDENTITY["fingerprint"], CARRIED_IDENTITY["key"])
+    assert receipt_origin.establish({**body, receipt_origin.STAMP: {**IDENTITY, **stamp}}, head_sha=HEAD, run_id=RUN,
+                                    pull=PULL, origin=_carried_origin(body))["fingerprint"] == IDENTITY["fingerprint"]
+    for foreign in ({**CARRIED_IDENTITY, "fingerprint": "e" * 64, "key": "e" * 64},
+                    {**CARRIED_IDENTITY, "key": IDENTITY["key"]}):
+        with pytest.raises(OriginMismatch, match="is not this checkout's"):
+            receipt_origin.establish({**body, receipt_origin.STAMP: {**foreign, **stamp}}, head_sha=HEAD, run_id=RUN,
+                                     pull=PULL, origin=_carried_origin(body))
+    with pytest.raises(OriginMismatch, match=f"key is not this checkout's .*{IDENTITY['key']}"):
+        receipt_origin.establish({**body, receipt_origin.STAMP: {**CARRIED_IDENTITY, **stamp}}, head_sha=HEAD,
+                                 run_id=RUN, pull=PULL, origin=_carried_origin(body, carried=False))
+
+
+def test_the_publisher_takes_the_accepted_identities_from_the_TRUSTED_HALFS_OWN_function(monkeypatch):
+    """REAL PATH, no network: `checkout_accepted` is `verification_identity.accepted` itself, this checkout's identity
+    first, and the production origin uses it. A carried fingerprint adds the head under it, keyed as `identity` keys."""
+    sys.path.insert(0, str(EVAL.parent / "scripts" / "ci"))
+    import verification_identity
+
+    mine = receipt_origin.checkout_accepted(HEAD)
+    assert mine == verification_identity.accepted(EVAL.parent, HEAD)
+    assert mine[0] == receipt_origin.checkout_identity(HEAD)
+    monkeypatch.setitem(verification_identity.CARRIED, mine[0]["fingerprint"], ("c" * 64,))
+    carried = receipt_origin.trusted_origin(EVAL.parent, token=lambda: pytest.fail("no fetch")).accepted(HEAD)
+    assert carried[0] == mine[0] and carried[-1]["fingerprint"] == "c" * 64 and carried[-1]["headSha"] == HEAD
+    assert carried[-1]["key"] == sha256(f"forshor-verification/v1\n{HEAD}\n{'c' * 64}".encode()).hexdigest()
+
 # ---------------------------------------------------------------- the GitHub fetcher, offline
 
 

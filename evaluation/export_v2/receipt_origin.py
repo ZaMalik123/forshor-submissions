@@ -216,13 +216,25 @@ def checkout_identity(head_sha: str, root: Optional[Any] = None) -> Dict[str, An
     a reimplementation that drifted by one path would make every genuine receipt fail to match, and the gate would be
     unfalsifiable rather than strict.
     """
+    repo, trusted = _trusted_half(root)
+    return trusted.identity(repo, head_sha)
+
+
+def checkout_accepted(head_sha: str, root: Optional[Any] = None) -> list:
+    """Every identity a stamp of `head_sha` may carry on THIS checkout, its own first: the trusted half's own
+    `scripts/ci/verification_identity.py:accepted`, which adds `head_sha` under each fingerprint `CARRIED` keeps."""
+    repo, trusted = _trusted_half(root)
+    return trusted.accepted(repo, head_sha)
+
+
+def _trusted_half(root: Optional[Any]):
     import sys
     repo = Path(root) if root is not None else Path(__file__).resolve().parents[2]
     ci = str(repo / "scripts" / "ci")
     if ci not in sys.path:
         sys.path.insert(0, ci)
-    from verification_identity import identity           # the trusted half's own definition
-    return identity(repo, head_sha)
+    import verification_identity                         # the trusted half's own definition
+    return repo, verification_identity
 
 
 class ReceiptOrigin:
@@ -231,11 +243,15 @@ class ReceiptOrigin:
     `identity(head_sha) -> {schema, key, headSha, fingerprint}` re-derives the verification identity from the
     publisher's own checkout (`scripts/ci/verification_identity.py:identity`).
     `fetch(name, run_id, run_attempt) -> bytes` returns the trusted artifact's `verification.json`.
-    Both are injected so the rule can be proved offline against fakes.
+    `accepted(head_sha) -> [identity, ...]` is every identity a stamp may carry, `identity(head_sha)` first
+    (`scripts/ci/verification_identity.py:accepted`); without it only `identity(head_sha)` is.
+    All are injected so the rule can be proved offline against fakes.
     """
 
-    def __init__(self, *, identity: Callable[[str], Dict[str, Any]], fetch: Callable[[str, Any, Any], bytes]):
+    def __init__(self, *, identity: Callable[[str], Dict[str, Any]], fetch: Callable[[str, Any, Any], bytes],
+                 accepted: Optional[Callable[[str], list]] = None):
         self.identity, self.fetch = identity, fetch
+        self.accepted = accepted or (lambda head: [identity(head)])
 
 
 def trusted_origin(root: Optional[Any] = None, *, token: Optional[Callable[[], str]] = None,
@@ -254,7 +270,8 @@ def trusted_origin(root: Optional[Any] = None, *, token: Optional[Callable[[], s
         return github_fetcher(secret, opener=urllib_opener(secret, timeout=timeout), repository=repository,
                               timeout=timeout)(name, run_id, run_attempt)
 
-    return ReceiptOrigin(identity=lambda head: checkout_identity(head, root), fetch=fetch)
+    return ReceiptOrigin(identity=lambda head: checkout_identity(head, root), fetch=fetch,
+                         accepted=lambda head: checkout_accepted(head, root))
 
 
 def establish(receipt: Dict[str, Any], *, head_sha: Optional[str], run_id: Optional[str], pull: int,
@@ -271,7 +288,8 @@ def establish(receipt: Dict[str, Any], *, head_sha: Optional[str], run_id: Optio
     if not isinstance(stamp, dict):
         raise OriginMismatch("the receipt carries no trusted verification receipt (ciVerification): it did not come "
                              "from the trusted publication job")
-    expected = origin.identity(head_sha)                   # re-derived HERE, from the publisher's own checkout
+    accepted = origin.accepted(head_sha)                   # re-derived HERE, from the publisher's own checkout
+    expected = next((i for i in accepted if all(stamp.get(f) == i.get(f) for f in IDENTITY_FIELDS)), accepted[0])
     for field in IDENTITY_FIELDS:
         if stamp.get(field) != expected.get(field):
             raise OriginMismatch(f"the receipt's verification {field} is not this checkout's "
