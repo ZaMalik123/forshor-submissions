@@ -253,18 +253,20 @@ def test_the_archive_records_the_comparator_axis(tmp_path):
     assert "comparator" not in plain and "readout" not in plain and ap.entry_kind(plain)["comparator"] is None
 
 
-def test_a_hybrid_of_your_own_published_policy_is_a_full_board_variant_only_in_the_other_readout(tmp_path):
+def test_a_hybrid_of_your_own_published_policy_is_a_full_board_variant_once_per_readout(tmp_path):
     # Fails if `AXIS_BOARD` has no comparator axis (the hybrid would be a repeat, or claim the pp board too). The publisher keeps one
-    # design per readout on the full board, so the hybrid of a coherent policy is a variant only as a measured one; a coherent hybrid
-    # next to the coherent original is refused by the full-board readout rule, and a repeat of the variant by the planner's comparison.
-    # The hybrid names the PhaseProduct entry it takes (`phaseProductEntry`), here your own.
+    # design per readout on the full board. The hybrid names the PhaseProduct entry it takes (`phaseProductEntry`), here your own, and
+    # with an entry named only your design rows count: the plain original holds no slot, so a coherent and a measured hybrid are both
+    # full-board variants of it, and a second design of either readout is refused.
     _write(tmp_path, "1" * 40)
-    with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
-        _write(tmp_path, "2" * 40, comparator=COHERENT_SEL, pp_entry="1" * 40)
-    entry, variant = _write(tmp_path, "2" * 40, readout="semiclassical", comparator=SEL, pp_entry="1" * 40)
+    entry, variant = _write(tmp_path, "2" * 40, comparator=COHERENT_SEL, pp_entry="1" * 40)
+    assert entry["boards"] == ["full"] and variant == {"boards": ["full"], "primitiveFrom": "1" * 40}
+    entry, variant = _write(tmp_path, "3" * 40, readout="semiclassical", comparator=SEL, pp_entry="1" * 40)
     assert entry["boards"] == ["full"] and variant == {"boards": ["full"], "primitiveFrom": "1" * 40}
     with pytest.raises(ap.DuplicatePolicy, match="already submitted"):
-        _write(tmp_path, "3" * 40, readout="semiclassical", comparator=SEL, pp_entry="1" * 40)
+        _write(tmp_path, "4" * 40, readout="semiclassical", comparator=SEL, pp_entry="1" * 40)
+    with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
+        _write(tmp_path, "4" * 40, comparator={**COHERENT_SEL, "scaled_route": "B-Y"}, pp_entry="1" * 40)
 
 
 @pytest.mark.parametrize("kind, message", [

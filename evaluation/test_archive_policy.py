@@ -504,7 +504,7 @@ def test_another_participants_readout_variant_is_still_only_identified(remote):
                   login="other", readout="semiclassical", pp_entry=HEAD)
     assert got["added"] is True and got["boards"] == ["full"] and got["primitiveFrom"] == HEAD, \
         "another participant's PhaseProduct entry is the input: the design enters the full board alone"
-    assert got["duplicates"] == [], "the entry it takes is its input, not a repeat"
+    assert [d["policyId"] for d in got["duplicates"]] == [HEAD], "the entry it takes is identified as another copy, never refused"
     entry = entry_of(clone, HEAD2)
     assert entry["boards"] == ["full"] and entry["readout"] == "semiclassical" and entry[ap.PP_ENTRY_KEY] == HEAD
 
@@ -1051,6 +1051,8 @@ def test_the_named_entry_must_be_priced_alike_on_the_phase_product_row(tmp_path)
         of_put(checkout, pp_entry=HEAD, adder="sliced")
     with pytest.raises(ap.PPInputRefused, match="R:pp-input-kind"):
         of_put(checkout, pp_entry=HEAD, leaf={"schema": ap.LEAF_SCHEMA, "form": "cma", "max_error": "1e-4"})
+    with pytest.raises(ap.PPInputRefused, match=r"\['primitive'\].*R:pp-input-kind"):
+        of_put(checkout, pp_entry=HEAD, primitive=B3)
     with pytest.raises(ap.PPInputRefused, match="R:pp-input-full-primitive"):
         of_put(checkout, pp_entry=HEAD, full_primitive=B2)
     leafy = plain(tmp_path, "leaf")
@@ -1085,13 +1087,119 @@ def test_what_the_verification_reused_must_be_the_entrys_archived_evidence(tmp_p
     assert [p["policy_id"] for p in ap.read_index(other)["policies"]] == [HEAD]
 
 
-def test_the_owner_of_the_entry_keeps_one_design_per_readout(tmp_path):
-    # The publisher's per-participant rule still holds: the entry's own coherent row holds this participant's coherent
-    # slot, so the owner's next design is a measured one.
+COHERENT_HYBRID = {"comparator": ap.HYBRID_COMPARATOR, "readout": "coherent", "approx_ct": None, "scaled_route": "A", "design": None}
+
+
+@pytest.mark.parametrize("axis", ["design", "synthesis", "aqft", "comparator"])
+def test_the_owner_of_the_entry_may_add_a_coherent_design_on_it_once(tmp_path, axis):
+    # Fails if the owner's plain row of the policy fills their coherent design slot: with an entry named, only design rows
+    # count toward the one design per readout, so the owner keeps the plain row and adds the design on the full board.
+    value = {"design": BANDED, "synthesis": FALLBACK_ALL, "aqft": AQFT_47, "comparator": COHERENT_HYBRID}[axis]
     checkout = plain(tmp_path)
     put(checkout)
-    with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
-        put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, design=BANDED, pp_entry=HEAD)
-    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, readout="semiclassical",
+    planned = {}
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, variant=planned,
+               pp_entry=HEAD, **{axis: value}) is True
+    assert planned == {"boards": ["full"], "primitiveFrom": HEAD}
+    assert entry_of(checkout, HEAD2)[ap.PP_ENTRY_KEY] == HEAD and entry_of(checkout, HEAD2)["readout"] == "coherent"
+    assert "boards" not in entry_of(checkout, HEAD), "the plain row keeps both boards"
+    with pytest.raises(ap.DuplicatePolicy, match="readout variant planner"):
+        put(checkout, verification(SOURCE3, created="2026-11-10T10:00:00Z"), head=HEAD3, source=SOURCE3, pp_entry=HEAD,
+            **{axis: json.loads(json.dumps(value))})
+    assert put(checkout, verification(SOURCE3, created="2026-11-10T10:00:00Z"), head=HEAD3, source=SOURCE3, readout="semiclassical",
+               pp_entry=HEAD) is True, "the measured slot is still free"
+
+
+def test_the_owner_still_keeps_one_design_per_readout_among_their_design_rows(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, design=BANDED,
                pp_entry=HEAD) is True
-    assert entry_of(checkout, HEAD2)["boards"] == ["full"]
+    with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
+        put(checkout, verification(SOURCE3, created="2026-11-10T10:00:00Z"), head=HEAD3, source=SOURCE3, aqft=AQFT_47, pp_entry=HEAD)
+    assert [p["policy_id"] for p in ap.read_index(checkout)["policies"]] == [HEAD, HEAD2]
+
+
+def test_a_plain_coherent_policy_beside_a_legacy_measured_entry_is_its_full_only_variant(tmp_path):
+    # Fails if the publish job starts naming an entry for a plain row: the coherent copy of a policy whose first copy was
+    # a measured design on both boards is archived as it was before the rule, a full-only variant of that entry.
+    checkout = plain(tmp_path)
+    with pre_rule():
+        put(checkout, readout="semiclassical")
+    planned = {}
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, variant=planned) is True
+    assert planned == {"boards": ["full"], "primitiveFrom": HEAD}
+    assert entry_of(checkout, HEAD2)["boards"] == ["full"] and ap.PP_ENTRY_KEY not in entry_of(checkout, HEAD2)
+
+
+def test_a_rerun_checks_the_named_entry_again_and_a_pre_rule_entry_publishes_as_written(tmp_path):
+    # Fails if a re-run of a publication already archived under the rule hands an entry retired since to the publisher.
+    checkout = plain(tmp_path)
+    put(checkout)
+    assert of_put(checkout, pp_entry=HEAD, published_ids={HEAD}, retired_ids=set()) is True
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-retired"):
+        of_put(checkout, pp_entry=HEAD, published_ids={HEAD2}, retired_ids={HEAD}, variant={})
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-unknown"):
+        of_put(checkout, pp_entry=HEAD, published_ids={HEAD2}, retired_ids=set(), variant={})
+    again = {}
+    assert of_put(checkout, pp_entry=HEAD, published_ids={HEAD, HEAD2}, retired_ids=set(), variant=again) is False
+    assert again == {"boards": ["full"], "primitiveFrom": HEAD}
+    old = plain(tmp_path, "pre-rule")
+    put(old)
+    with pre_rule():
+        of_put(old)
+    again = {}
+    assert of_put(old, published_ids={HEAD2}, retired_ids={HEAD}, variant=again) is False, "archived before the rule: names no entry"
+    assert again == {"boards": ["pp", "full"], "primitiveFrom": None}
+
+
+def test_a_retired_entry_is_refused_as_retired_even_when_it_is_no_longer_published(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-retired"):
+        of_put(checkout, pp_entry=HEAD, published_ids={"c" * 40}, retired_ids={HEAD})
+
+
+def test_the_full_board_primitive_beside_a_design_is_refused_with_or_without_an_entry(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    for kw in ({}, {"pp_entry": HEAD}):
+        with pytest.raises(ap.PPInputRefused, match="R:pp-input-full-primitive"):
+            of_put(checkout, full_primitive=B2, **kw)
+    assert [p["policy_id"] for p in ap.read_index(checkout)["policies"]] == [HEAD]
+
+
+def test_other_participants_copies_are_identified_and_never_refused_with_an_entry_named(tmp_path, monkeypatch):
+    # Fails if a design on another participant's entry stops being recorded as a copy of the policy, or is refused by the
+    # duplicate rule for other participants: the entry is its input.
+    checkout = plain(tmp_path)
+    put(checkout)
+    monkeypatch.setitem(ap.DUPLICATE_RULES, "other_participant", "refuse")
+    found = []
+    assert of_put(checkout, pp_entry=HEAD, duplicates=found) is True
+    assert [(d["policyId"], d["sameParticipant"]) for d in found] == [(HEAD, False)]
+
+
+def tree_reuse(commit="f" * 40, axioms=None):
+    """The tree records a verification that reused the PhaseProduct entry's qubit proof carries."""
+    proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyQubits", "theorem": "TreePolicyQubits.qubits", "source": "-- q"}
+    return {"qubitsProof": proof, "envelope": {"record": {"verdict": "accepted", "kernel": {"forshorCommit": commit}}},
+            "axioms": axioms if axioms is not None else {"TreePolicyQubits.peakAt": ["propext"], "TreePolicyQubits.qubits": ["propext"],
+                                                         "TreePolicyAudit.docBinding": ["Quot.sound"]}}
+
+
+def test_reused_tree_proofs_carry_the_entrys_axiom_reports_and_forshor_commit(tmp_path):
+    # Fails if a receipt that says it reused a proof may carry another axiom report for its obligations, or a kernel record
+    # at another ForShor commit than the one the entry's proofs were checked at.
+    child = dict(verification(SOURCE2, created="2026-11-09T10:00:00Z"), ppEntry={"id": HEAD, "reused": ["qubits"]})
+    checkout = plain(tmp_path)
+    put(checkout, dict(verification(), **tree_reuse()))
+    assert of_put(checkout, v=dict(child, **tree_reuse(axioms={**tree_reuse()["axioms"], "TreePolicyAudit.docBinding": []})),
+                  pp_entry=HEAD) is True, "an obligation this run checked itself may differ"
+    for name, bad, why in (("axioms", tree_reuse(axioms={**tree_reuse()["axioms"], "TreePolicyQubits.peakAt": []}), "axiom report"),
+                           ("missing", tree_reuse(axioms={"TreePolicyAudit.docBinding": ["Quot.sound"]}), "axiom report"),
+                           ("commit", tree_reuse(commit="0" * 40), "another ForShor commit")):
+        other = plain(tmp_path, name)
+        put(other, dict(verification(), **tree_reuse()))
+        with pytest.raises(ap.PPInputRefused, match=why):
+            of_put(other, v=dict(child, **bad), pp_entry=HEAD)

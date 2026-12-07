@@ -412,7 +412,9 @@ def test_the_second_price_of_a_semiclassical_policy_is_not_a_repeat_either(tmp_p
     put(checkout, HEAD_C, SRC_C, "10", readout="semiclassical", pp_entry=HEAD_A)
     with pytest.raises(ap.PPInputRefused, match="R:pp-input-missing"):
         put(checkout, HEAD_D, SRC_D, "11", readout="semiclassical", adder="sliced")
-    assert put(checkout, HEAD_D, SRC_D, "11", readout="semiclassical", adder="sliced", pp_entry=HEAD_B) is True
+    planned = {}
+    assert put(checkout, HEAD_D, SRC_D, "11", readout="semiclassical", adder="sliced", pp_entry=HEAD_B, variant=planned) is True
+    assert planned["primitiveFrom"] == HEAD_B and entry(checkout, HEAD_D)[ap.PP_ENTRY_KEY] == HEAD_B
     assert entry(checkout, HEAD_D)["boards"] == ["full"] and entry(checkout, HEAD_D)["adder"] == "sliced"
 
 

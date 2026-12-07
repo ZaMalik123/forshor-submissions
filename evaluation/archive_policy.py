@@ -427,8 +427,12 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
                          full_primitive: Optional[str] = None,
                          aqft: Optional[Dict[str, Any]] = None,
                          leaf: Optional[Dict[str, Any]] = None,
-                         adder: Optional[str] = None) -> Optional[str]:
+                         adder: Optional[str] = None, designs_only: bool = False) -> Optional[str]:
     """How this participant's own earlier archived copies of this policy bear on it. Return a prior primitive ID, if any.
+
+    `designs_only`: the result names a PhaseProduct-board entry (`phaseProductEntry`), and only this participant's
+    order-finding design rows of the policy count; their plain rows (no design) are that entry's own order-finding row,
+    not a design, so they hold no readout slot and the owner of an entry may add a coherent design on it.
 
     Raises `DuplicatePolicy` for a repeat with the same readout. `mode` is the
     board mode to compare on; readout designs exist for PhaseProduct only, but
@@ -516,6 +520,8 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
         # every rule below holds within one declaration.
         if _leaf_class(chosen["leaf"]) != _leaf_class(asked["leaf"]):
             continue
+        if designs_only and not order_finding_axes(chosen):
+            continue
         chosen = {**chosen, "leaf": asked["leaf"]}
         if chosen == asked:
             raise DuplicatePolicy(previous, "the readout variant planner")
@@ -560,29 +566,41 @@ def order_finding_axes(kind: Dict[str, Any]) -> List[str]:
     return [axis for axis in KIND_DEFAULT if AXIS_BOARD[axis] == "full" and kind.get(axis, KIND_DEFAULT[axis]) != KIND_DEFAULT[axis]]
 
 
+def pp_row_differences(chosen: Dict[str, Any], kind: Dict[str, Any]) -> List[str]:
+    """The axes that re-price the PhaseProduct row (the adder, the leaf class, the full-board primitive and the
+    standalone primitive) on which `kind` differs from an entry's kind `chosen`; only the axes `kind` names are compared."""
+    return [axis for axis in KIND_DEFAULT if AXIS_BOARD[axis] != "full" and axis in kind
+            and (_leaf_class(chosen[axis]) != _leaf_class(kind[axis]) if axis == "leaf" else chosen[axis] != kind[axis])]
+
+
+#: The refusal of the full-board primitive beside an order-finding design, with or without a named entry.
+PP_INPUT_FULL_PRIMITIVE = ("the full-board primitive (`submittedPrimitive := .catalyticB2`, or the `.uniform` leaf) re-prices "
+                           "the PhaseProduct row, so it is published with that row and never as an order-finding variant: a "
+                           "design with catalyticB2 is not published, on either board. Remove the primitive or the design "
+                           "(R:pp-input-full-primitive)")
+
+
 def check_pp_input(index: Dict[str, Any], pp_entry: str, *, digest: str, mode: str, route: str, kind: Dict[str, Any],
                    published_ids: Optional[Collection[str]] = None,
                    retired_ids: Optional[Collection[str]] = None) -> Dict[str, Any]:
     """The archived PhaseProduct-board entry `pp_entry` names, when this order-finding result (`kind`) may take it as its
-    input; raises `PPInputRefused` otherwise. Any participant's entry may be taken. It must be archived and published
-    (`published_ids`, the publisher's own list, when given), not retired, on the PhaseProduct board, of the same policy
-    (digest, mode and route) and priced alike on every axis that re-prices the PhaseProduct row (the adder, the leaf and
-    the full-board primitive), so the only thing this entry adds is its order-finding design."""
+    input; raises `PPInputRefused` otherwise. Any participant's entry may be taken, the submitter's own included. It must
+    not be retired, and be archived and published (`published_ids`, the publisher's own list, when given), on the
+    PhaseProduct board, of the same policy (digest, mode and route) and priced alike on every axis that re-prices the
+    PhaseProduct row (`pp_row_differences`), so the only thing this entry adds is its order-finding design."""
     short = pp_entry[:12]
     if not HEAD.fullmatch(pp_entry):
         raise PPInputRefused(f"phaseProductEntry must be a 40-hex submission id, not {pp_entry!r} (R:pp-input-form)")
     if kind.get("fullPrimitive") is not None:
-        raise PPInputRefused("the full-board primitive (`submittedPrimitive := .catalyticB2`) re-prices the PhaseProduct row, "
-                             "so it is published with that row and never as an order-finding variant; it is not accepted "
-                             "beside an order-finding design (R:pp-input-full-primitive)")
+        raise PPInputRefused(PP_INPUT_FULL_PRIMITIVE)
+    if retired_ids is not None and pp_entry in retired_ids:            # a retired entry is no longer among the published ids
+        raise PPInputRefused(f"phaseProductEntry names {short}, which an operator retired; name an entry that is on the "
+                             "PhaseProduct board (R:pp-input-retired)")
     parent = next((p for p in index["policies"] if p["policy_id"] == pp_entry), None)
     if parent is None or (published_ids is not None and pp_entry not in published_ids):
         raise PPInputRefused(f"phaseProductEntry names {short}, which is not an entry of the PhaseProduct board (no published "
                              "submission has that id). Submit the PhaseProduct policy first, then name its pull request's "
                              "head commit (R:pp-input-unknown)")
-    if retired_ids is not None and pp_entry in retired_ids:
-        raise PPInputRefused(f"phaseProductEntry names {short}, which an operator retired; name an entry that is on the "
-                             "PhaseProduct board (R:pp-input-retired)")
     if parent.get("board") != "pp" or "pp" not in entry_boards(parent):
         raise PPInputRefused(f"phaseProductEntry names {short}, which has no row on the PhaseProduct board; name the "
                              "PhaseProduct entry itself (R:pp-input-board)")
@@ -590,20 +608,19 @@ def check_pp_input(index: Dict[str, Any], pp_entry: str, *, digest: str, mode: s
         raise PPInputRefused(f"phaseProductEntry names {short}, whose policy is not this one; an order-finding submission "
                              "keeps the PhaseProduct entry's bands, tables and tree exactly and adds only its design "
                              "(R:pp-input-policy)")
-    chosen = entry_kind(parent)
-    differ = [axis for axis in KIND_DEFAULT if AXIS_BOARD[axis] != "full"
-              and (_leaf_class(chosen[axis]) != _leaf_class(kind.get(axis)) if axis == "leaf" else chosen[axis] != kind.get(axis))]
+    differ = pp_row_differences(entry_kind(parent), {axis: kind.get(axis) for axis in KIND_DEFAULT})
     if differ:
         raise PPInputRefused(f"phaseProductEntry names {short}, which is priced differently on {differ}; an order-finding "
-                             "submission takes the PhaseProduct entry as it is and declares the same adder and leaf "
-                             "(R:pp-input-kind)")
+                             "submission takes the PhaseProduct entry as it is and declares the same adder, leaf and "
+                             "primitive (R:pp-input-kind)")
     return parent
 
 
 def check_pp_reuse(checkout: Path, v: Dict[str, Any], pp_entry: str) -> None:
     """What the verification took from the PhaseProduct entry (`ppEntry`, written by the verifier) is the entry's own
-    archived evidence, unchanged: the mirror envelope, and for a tree the kernel proofs it did not run again. Raises
-    `PPInputRefused`."""
+    archived evidence, unchanged: the mirror envelope, and for a tree the kernel proofs it did not run again, with the
+    axiom reports it copied for them (the obligations in the namespace of each proof's theorem) and the ForShor commit
+    its envelope's kernel record names. Raises `PPInputRefused`."""
     receipt = v.get("ppEntry")
     if receipt is None:
         return
@@ -620,6 +637,34 @@ def check_pp_reuse(checkout: Path, v: Dict[str, Any], pp_entry: str) -> None:
         if v.get(key) != archived.get(key):
             raise PPInputRefused(f"the verification's {key} is not the one archived with {pp_entry[:12]}, although it says it "
                                  "reused it (R:pp-input-policy)")
+    proofs = [REUSED_TREE_PROOFS[stage] for stage in receipt["reused"] if stage in REUSED_TREE_PROOFS]
+    for key in proofs:
+        theorem = v[key].get("theorem") if isinstance(v.get(key), dict) else None
+        namespace = f"{theorem.rpartition('.')[0]}." if isinstance(theorem, str) and "." in theorem else None
+        mine, theirs = (_axioms_in(record, namespace) for record in (v, archived))
+        if namespace is None or not mine or mine != theirs:
+            raise PPInputRefused(f"the verification's axiom report for {key} is not the one archived with {pp_entry[:12]}, "
+                                 "although it says it reused the proof (R:pp-input-policy)")
+    if proofs and (_kernel_commit(v) is None or _kernel_commit(v) != _kernel_commit(archived)):
+        raise PPInputRefused(f"the verification reused the kernel proofs of {pp_entry[:12]} at another ForShor commit than "
+                             "the one they were checked at (R:pp-input-policy)")
+
+
+def _axioms_in(v: Dict[str, Any], namespace: Optional[str]) -> Dict[str, Any]:
+    """The axiom reports a verification records for the obligations in `namespace` (`"TreePolicyQubits."`)."""
+    axioms = v.get("axioms")
+    if namespace is None or not isinstance(axioms, dict):
+        return {}
+    return {name: a for name, a in axioms.items() if name.startswith(namespace)}
+
+
+def _kernel_commit(v: Dict[str, Any]) -> Optional[str]:
+    """The ForShor commit a tree verification's envelope records for its kernel run, or None."""
+    try:
+        commit = v["envelope"]["record"]["kernel"]["forshorCommit"]
+    except (KeyError, TypeError):
+        return None
+    return commit if isinstance(commit, str) else None
 
 
 def check_summary(v: Dict[str, Any], summary: Optional[str]) -> None:
@@ -694,6 +739,12 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
             raise ArchiveRefused(f"{head_sha} is already archived on the {entry_route(old)} route, not the {route} route")
         if entry_kind(old) != kind:
             raise ArchiveRefused(f"{head_sha} is already archived as a different result ({_kind_text(entry_kind(old))}, not {_kind_text(kind)})")
+        if PP_ENTRY_KEY in old:
+            # A re-run of a publication archived under the rule: the entry it names may have been retired since, so it is
+            # checked again before it is handed to the publisher. An order-finding entry archived before the rule names
+            # none and is published as it was written.
+            check_pp_input(index, old[PP_ENTRY_KEY], digest=v["digest"], mode=v["mode"], route=route, kind=kind,
+                           published_ids=published_ids, retired_ids=retired_ids)
         if variant is not None:
             variant["boards"], variant["primitiveFrom"] = entry_boards(old), None
             if PP_ENTRY_KEY in old:                                             # an order-finding entry names its PhaseProduct entry itself
@@ -718,7 +769,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
                                               readout=readout, published_ids=published_ids, primitive=primitive,
                                               design=design, board=entry["board"], comparator=comparator,
                                               synthesis=synthesis, full_primitive=full_primitive, aqft=aqft, leaf=leaf,
-                                              adder=adder)
+                                              adder=adder, designs_only=pp_entry is not None)
     except DuplicatePolicy:
         if DUPLICATE_RULES["same_participant"] == "refuse":     # the same readout: the repeat the rules have always refused
             raise
@@ -728,6 +779,8 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
     # compiled result kind and the archive, after the shape and own-repeat refusals above and before anything is written.
     of_axes = order_finding_axes(kind)
     parent = None
+    if of_axes and full_primitive is not None:
+        raise PPInputRefused(PP_INPUT_FULL_PRIMITIVE)
     if of_axes and pp_entry is None:
         raise PPInputRefused(f"this submission declares an order-finding design ({', '.join(of_axes)}), and an order-finding "
                              "submission takes a policy that is already on the PhaseProduct board: submit the PhaseProduct "
@@ -744,15 +797,15 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
         check_pp_reuse(checkout, v, pp_entry)
     if parent is not None:
         # The named entry is the input, whoever submitted it; the planner above has only refused what this participant's
-        # own entries forbid. Another participant's copy of the policy is not a repeat of an order-finding design built
-        # on it: the design is this entry's own.
+        # own design rows forbid. Another participant's copy of the policy is not a repeat of an order-finding design
+        # built on it (the design is this entry's own): it is recorded below and never refused.
         primitive_from = pp_entry
-        repeats = [r for r in repeats if r["sameParticipant"]]
         if variant_boards(entry["board"], kind, {**entry_kind(parent), "leaf": kind["leaf"]}) != ["full"]:   # one leaf class, as checked
             raise PPInputRefused(f"phaseProductEntry names {pp_entry[:12]}, which already holds this order-finding result; "
                                  "an order-finding submission adds a design the entry does not have (R:pp-input-repeat)")
     for repeat in repeats:
-        if DUPLICATE_RULES["same_participant" if repeat["sameParticipant"] else "other_participant"] == "refuse":
+        if (parent is None or repeat["sameParticipant"]) \
+                and DUPLICATE_RULES["same_participant" if repeat["sameParticipant"] else "other_participant"] == "refuse":
             raise DuplicatePolicy(repeat, "the archive's duplicate rules, while writing the entry")
         if duplicates is not None:
             duplicates.append(repeat)

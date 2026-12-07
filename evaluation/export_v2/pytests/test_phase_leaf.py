@@ -224,10 +224,14 @@ def test_the_publishers_variant_identity_holds_in_the_archive(tmp_path):
     _write(tmp_path, "3" * 40, leaf=spelled)
     with pytest.raises(ap.DuplicatePolicy, match="readout variant planner"):
         _write(tmp_path, "4" * 40, leaf=CMA)                                       # 25e-5 is 250e-6
+    # an order-finding design names the PhaseProduct entry it takes (`phaseProductEntry`): here the leaf entry. With an
+    # entry named only design rows hold a readout slot, so the leaf entry's plain row leaves room for one coherent design.
+    design, variant = _write(tmp_path, "4" * 40, leaf=FALLBACK, design={"data": {"backend": "ross_selinger", "target": "exact"}}, pp_entry="2" * 40)
+    assert design["boards"] == ["full"] and variant["primitiveFrom"] == "2" * 40
     with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):       # same leaf, same readout, another design
-        _write(tmp_path, "4" * 40, leaf=FALLBACK, design={"data": {"backend": "ross_selinger", "target": "exact"}}, pp_entry="2" * 40)
-    # an order-finding design names the PhaseProduct entry it takes (`phaseProductEntry`): here the leaf entry
-    other, variant = _write(tmp_path, "4" * 40, leaf=FALLBACK, readout="semiclassical", pp_entry="2" * 40)
+        _write(tmp_path, "5" * 40, leaf=FALLBACK, design={"data": {"backend": "ross_selinger", "target": "approximate", "max_error": "1e-6"}},
+               pp_entry="2" * 40)
+    other, variant = _write(tmp_path, "5" * 40, leaf=FALLBACK, readout="semiclassical", pp_entry="2" * 40)
     assert other["boards"] == ["full"] and variant["primitiveFrom"] == "2" * 40   # the leaf entry's own primitive
 
 

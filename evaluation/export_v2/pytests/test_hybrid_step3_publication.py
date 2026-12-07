@@ -66,8 +66,7 @@ def test_the_flag_carry_hybrid_of_a_published_hybrid_is_a_full_board_variant_onl
     # Fails if the flag-carry and the borrowed-helper hybrid of one policy are read as the same result kind. The
     # publisher keeps one design per readout on the full board, so the flag-carry hybrid next to a published hybrid of
     # the same readout is refused by the full-board readout rule; in the other readout it is the full-only variant.
-    # Both take another participant's PhaseProduct entry (`phaseProductEntry`), so the coherent slot on the full board
-    # is not already held by your own plain row.
+    # Both take another participant's PhaseProduct entry (`phaseProductEntry`).
     G._write(tmp_path, "0" * 40, login="other")
     G._write(tmp_path, "1" * 40, readout="semiclassical", comparator=G.SEL, pp_entry="0" * 40)
     with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
