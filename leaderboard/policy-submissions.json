@@ -3401,6 +3401,21 @@
     "work": "mixed_fallback"
    },
    "tKind": "expected"
+  },
+  {
+   "policy_id": "ffda30a0db672f00f4e36e4a1b3f54480054083d",
+   "digest": "b106354c7b53a1f241dfd009d14eb547a83f40450b2404f39138f868892fcb32",
+   "mode": "PhaseTripleProduct",
+   "board": "ptp",
+   "sha256": "b40ff4fb49aaed6d862c27a4960bb0a5907e1b4c26f772909faa1cd6237e6656",
+   "path": "results/policy-submissions/ffda30a0db672f00f4e36e4a1b3f54480054083d",
+   "source": {
+    "repository": "zapatacomputing/forshor-submissions",
+    "pr_number": 274,
+    "github_login": "ssenge",
+    "run_id": "47810652859",
+    "created_at": "2026-12-07T11:33:32Z"
+   }
   }
  ]
 }
