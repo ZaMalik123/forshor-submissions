@@ -59,9 +59,12 @@ The line is inert: Lean elaborates it and ForShor reads no declaration of that n
 mirror evidence for the policy instead of running the mirror again (for a tree, also its qubit, width and full-qubit
 proofs, when the module texts and the ForShor commit are the same), and the design is published on the full board only
 (`primitiveFrom`: the entry). A design without the line is refused (`R:pp-input-missing`), as is the line without a design
-(`R:pp-input-unused`), an entry that is not on the PhaseProduct board or not this policy, and the full-board primitive beside
-a design (`AGENT_RULES.md`, RULE-027). A file with no order-finding design is a PhaseProduct submission: it enters the
-PhaseProduct board with its plain order-finding row, as before.
+(`R:pp-input-unused`), and an entry that is not on the PhaseProduct board or not this policy (`AGENT_RULES.md`, RULE-027).
+A design with catalyticB2 (`.catalyticB2`, or the `.uniform` leaf) is not published, on either board
+(`R:pp-input-full-primitive`). Your own entry may be named too: with an entry named, only your design rows of the policy
+count toward your one design per readout, so the entry's plain row does not hold your coherent slot. A file with no
+order-finding design is a PhaseProduct submission: it enters the PhaseProduct board with its plain order-finding row, as
+before.
 
 ForShor's Lean library is `ForShor`. For a manual verifier build, use the submissions repository's operational pin in `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout. If you write the file by hand, these rules apply:
 
