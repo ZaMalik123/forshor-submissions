@@ -134,6 +134,40 @@ def measured_source():
     return json.loads(gzip.decompress(DOCUMENT.read_bytes()))["source"]
 
 
+#: The PhaseProduct-board entry the measured submission takes as its input: published (the publisher's `submissionIds`).
+PP_ENTRY = "f" * 40
+
+
+@pytest.fixture(scope="module")
+def named_source(measured_source):
+    """The measured submission as it is submitted now: it names the PhaseProduct entry it takes (`phaseProductEntry`)."""
+    named = measured_source.replace("\nnamespace PolicySubmission\n",
+                                    f'\nnamespace PolicySubmission\n\ndef phaseProductEntry : String := "{PP_ENTRY}"\n', 1)
+    assert named != measured_source
+    return named
+
+
+def archive_with_entry(checkout: Path, receipt: dict, handed: dict):
+    """A `submission-results` checkout holding the PhaseProduct entry (the same policy's plain row, another
+    participant's), and the writer `--archive` gives `publish_verification`: the real `archive_policy.write_policy`."""
+    import archive_policy
+    (checkout / archive_policy.INDEX_PATH).parent.mkdir(parents=True)
+    plain = "namespace PolicySubmission\n-- the PhaseProduct entry\nend PolicySubmission\n"
+    archive_policy.write_policy(checkout, {"digest": receipt["digest"], "mode": receipt["mode"], "board": "pp",
+                                           "policy": receipt["policy"], "createdAt": "2026-11-20T00:00:00Z",
+                                           "leanSource": plain, "leanSha256": archive_policy.sha256(plain)},
+                                login="other", pull=PULL - 1, head_sha=PP_ENTRY, run_id=RUN, source=plain)
+
+    def write(v, check=None, **kind):
+        handed.update(kind)
+        archive_policy.write_policy(checkout, v, login="tester", pull=PULL, head_sha=HEAD, run_id=RUN,
+                                    source=v["leanSource"], check=check, **kind)
+        entry = next(p for p in archive_policy.read_index(checkout)["policies"] if p["policy_id"] == HEAD)
+        return {"path": f"{archive_policy.DIR}/{HEAD}", "commit": "c" * 40, "added": True,
+                "boards": archive_policy.entry_boards(entry)}
+    return write
+
+
 @pytest.fixture(scope="module")
 def coherent_source(measured_source):
     """The same submission with the readout declaration deleted: an ordinary submission, by omission."""
@@ -145,31 +179,35 @@ def coherent_source(measured_source):
 
 @pytest.mark.slow
 def test_the_verifier_job_now_produces_the_measured_receipt_and_the_publisher_publishes_it(
-        measured_source, publisher, tmp_path):
+        named_source, publisher, tmp_path):
     """THE ACCEPTANCE TEST FOR THE WHOLE FLOW. Two jobs, the real route: the verifier job compiles and writes the
     receipt, the publish job establishes its origin and publishes it.
 
     Red, before the verifier passed the flag, at the FIRST assertion: `scripts/policy_verifier.py` passed no `--qualify-readout`, so the
     receipt carried no `localReadoutQualification` -- there was no measured receipt in existence for the publisher to
     accept, and the whole gate could never fire on a real submission.
+
+    The measured design names the PhaseProduct-board entry it takes (`phaseProductEntry`), so it is published as that
+    entry's full-board variant.
     """
-    job = verifier_job(tmp_path, measured_source)
+    job = verifier_job(tmp_path, named_source)
     assert job.code == 0 and job.result["status"] == "success", job.log
     assert job.receipt["localReadoutQualification"]["mode"] == "semiclassical", job.log
     assert job.receipt["printed"]["schema"] == "forshor.policy-submission-semiclassical/v1"
 
     receipt, calls = stamped(job.receipt), []
+    write = archive_with_entry(tmp_path / "archive", receipt, {})
     result = intake_v2.publish_verification(receipt, login="tester", pull=PULL, url="http://x", token="t",
                                             workdir=tmp_path / "publish", head_sha=HEAD, run_id=RUN,
-                                            origin=origin_for(receipt, calls=calls), log=lambda s: None)
-    assert result["published"] and result["boards"] == ["full", "pp"]
+                                            origin=origin_for(receipt, calls=calls), archive_write=write, log=lambda s: None)
+    assert result["published"] and result["boards"] == ["full"]
     assert calls == [(f"table-generation-submission-{RUN}-{ATTEMPT}", RUN, ATTEMPT)]
-    assert {p["board"] for p in publisher.sent[-1]["priced"]} == {"pp", "full"}
+    assert {p["board"] for p in publisher.sent[-1]["priced"]} == {"full"}
 
 
 @pytest.mark.slow
 def test_the_flag_is_what_selects_the_checker_and_the_measured_build_is_not_taken_by_omission(
-        measured_source, coherent_source, publisher, tmp_path):
+        measured_source, named_source, coherent_source, publisher, tmp_path):
     """The SAME submission with the readout declaration deleted takes the coherent build, and the coherent route then
     refuses the measured document rather than pricing it as coherent.
 
@@ -188,15 +226,21 @@ def test_the_flag_is_what_selects_the_checker_and_the_measured_build_is_not_take
     assert "coherent pricing route" in job.result["checks"][-1]["details"]
     assert publisher.sent == []
 
-    measured = verifier_job(tmp_path / "measured", measured_source)
+    measured = verifier_job(tmp_path / "measured", named_source)
     assert "--qualify-readout" in measured.argv, "the declaration, and only the declaration, asks for it"
+
+    # The measured readout without the PhaseProduct entry it takes is refused before any build is selected.
+    unnamed = verifier_job(tmp_path / "unnamed", measured_source)
+    assert (unnamed.code, unnamed.result["status"]) == (1, "failure") and unnamed.argv is None
+    assert unnamed.result["checks"][-1]["name"] == "pp-input"
+    assert "R:pp-input-missing" in unnamed.result["checks"][-1]["details"]
 
 
 @pytest.mark.slow
-def test_a_fetch_failure_on_the_real_receipt_is_incomplete_and_publishes_nothing(measured_source, publisher, tmp_path):
+def test_a_fetch_failure_on_the_real_receipt_is_incomplete_and_publishes_nothing(named_source, publisher, tmp_path):
     """A resource stop on the receipt the verifier job really wrote: INCOMPLETE at stage `publisher`, never a refusal
     and never a pass, and no success receipt is sent."""
-    job = verifier_job(tmp_path, measured_source)
+    job = verifier_job(tmp_path, named_source)
     receipt = stamped(job.receipt)
 
     def timeout(name, run_id, run_attempt):
@@ -391,7 +435,7 @@ def test_the_origin_flag_belongs_to_the_receipt_route_only(tmp_path):
 
 
 @pytest.mark.slow
-def test_a_published_measured_submission_is_archived_as_the_measured_result(measured_source, publisher, tmp_path):
+def test_a_published_measured_submission_is_archived_as_the_measured_result(named_source, publisher, tmp_path):
     """The archive records which result was published, end to end on the receipt the verifier job really wrote.
 
     `publish_verification` called `archive_write(v)` with NO result kind, so `archive_policy.archive_policy` fell
@@ -409,20 +453,13 @@ def test_a_published_measured_submission_is_archived_as_the_measured_result(meas
     index entry that lands on disk."""
     import archive_policy
 
-    job = verifier_job(tmp_path, measured_source)
+    job = verifier_job(tmp_path, named_source)
     assert job.receipt is not None, job.log
     receipt = stamped(job.receipt)
 
     checkout = tmp_path / "archive"
-    (checkout / archive_policy.INDEX_PATH).parent.mkdir(parents=True)
     handed = {}
-
-    def write(v, check=None, **kind):
-        handed.update(kind)
-        archive_policy.write_policy(checkout, v, login="tester", pull=PULL, head_sha=HEAD, run_id=RUN,
-                                    source=v["leanSource"], check=check, **kind)
-        return {"path": f"{archive_policy.DIR}/{HEAD}", "commit": "c" * 40, "added": True}
-
+    write = archive_with_entry(checkout, receipt, handed)
     result = intake_v2.publish_verification(receipt, login="tester", pull=PULL, url="http://x", token="t",
                                             workdir=tmp_path / "publish", head_sha=HEAD, run_id=RUN,
                                             origin=origin_for(receipt), archive_write=write, log=lambda s: None)
@@ -431,11 +468,12 @@ def test_a_published_measured_submission_is_archived_as_the_measured_result(meas
     entry = next(p for p in archive_policy.read_index(checkout)["policies"] if p["policy_id"] == HEAD)
     assert entry["readout"] == "semiclassical", "the archive records the readout that was actually published"
     assert archive_policy.entry_kind(entry)["readout"] == "semiclassical"
-    assert entry["boards"] == ["pp", "full"], "a first copy of the policy is its own primitive, on both its boards"
+    assert entry["boards"] == ["full"] and entry[archive_policy.PP_ENTRY_KEY] == PP_ENTRY, \
+        "an order-finding design is a full-board variant of the PhaseProduct entry it names"
     # The other two axes, as this flow really supplies them. `design` is None because this document names no
     # full-run selection; `primitive` is None because the primitive route never reaches the archive at all
     # (ruling 3), and the refusal that guarantees it is pinned in test_primitive_gate.py.
-    assert handed == {"readout": "semiclassical", "primitive": None, "design": None}
+    assert handed == {"readout": "semiclassical", "primitive": None, "design": None, "pp_entry": PP_ENTRY}
     assert "design" not in entry and "primitive" not in entry and "tKind" not in entry
     assert not [k for k in archive_policy.BARE_PRICE_KEYS if k in entry], "never the number"
 
@@ -445,7 +483,7 @@ def test_a_published_measured_submission_is_archived_as_the_measured_result(meas
 
 @pytest.mark.slow
 def test_the_archive_reuse_branch_fails_CLOSED_for_a_measured_receipt_and_cannot_publish_one(
-        measured_source, publisher, tmp_path):
+        named_source, publisher, tmp_path):
     """THE ARCHIVE-REUSE BRANCH, assessed. A measured receipt CAN reach the archive-reuse branch -- nothing on it
     refuses one (`scripts/test_policy_publication.js`: "a MEASURED verification reaches the archive-reuse branch").
     On that branch `publication.js:119` sets download=false and `policy_publication.prepare` rebuilds the
@@ -458,7 +496,7 @@ def test_the_archive_reuse_branch_fails_CLOSED_for_a_measured_receipt_and_cannot
     the trusted publish job writes, not an artifact, so re-fetching is asking the wrong question there. Choosing what
     establishes origin from the archive is a design decision, not a defect with a simple resolution.
     """
-    job = verifier_job(tmp_path, measured_source)
+    job = verifier_job(tmp_path, named_source)
     reused = stamped(job.receipt, runId="111", runAttempt=1)        # the archive's own, older, stamp
 
     def expired(name, run_id, run_attempt):

@@ -287,3 +287,128 @@ test('a verification made under older rules is refused, and a trusted marker rec
   await assert.rejects(publication.archive({ github, context, core: {} }), /Verification configuration changed/);
   assert.deepEqual(JSON.parse(written.get('publication-stale.json')), { schema: 'forshor.publication-stale/v1' });
 });
+
+// ---- a fingerprint main carries over (verification_identity.py CARRIED): its marker, receipt and evaluation key stay valid
+const { createHash } = require('node:crypto');
+const underFingerprint = fingerprint => ({ schema: 'forshor-verification/v1', headSha: HEAD, fingerprint,
+  key: createHash('sha256').update(`forshor-verification/v1\n${HEAD}\n${fingerprint}`).digest('hex') });
+const CARRIED = underFingerprint('c'.repeat(64));
+const carrying = () => [publication.verificationIdentity(HEAD), CARRIED];
+const notCarrying = () => [publication.verificationIdentity(HEAD)];
+
+test('the accepted identities start with main\'s own', () => {
+  assert.deepEqual(publication.acceptedIdentities(HEAD)[0], publication.verificationIdentity(HEAD));
+  assert.ok(publication.acceptedIdentities(HEAD).slice(1).every(i => i.headSha === HEAD && i.fingerprint !== publication.verificationIdentity(HEAD).fingerprint));
+});
+
+function freshArchive(t, marker, { kind = 'table' } = {}) {
+  const writes = new Map(), original = fs.readFileSync;
+  t.mock.method(fs, 'existsSync', () => false);
+  t.mock.method(fs, 'readFileSync', (name, ...args) => {
+    if (name === 'publication-source.json') return JSON.stringify({ run: { id: 123 }, pr: { headSha: HEAD, number: 1 } });
+    if (name === 'artifacts/verification-identity.json') return JSON.stringify(marker);
+    if (name === 'artifacts/table-generation-submission-result.json') return JSON.stringify({ phase: 'full', status: 'success', kind,
+      metadata: { head_sha: HEAD, run_id: 123, repository: 'zapatacomputing/forshor-submissions', pr_number: 1, run_attempt: 1 } });
+    return original(name, ...args);
+  });
+  t.mock.method(fs, 'writeFileSync', (name, content) => writes.set(name, content));
+  t.mock.method(reporting, 'persistBenchmarkResults', async () => {});
+  process.env.SOURCE_RUN_ATTEMPT = '1';
+  t.after(() => { delete process.env.SOURCE_RUN_ATTEMPT; });
+  const github = { rest: {
+    repos: { getContent: async () => { throw Object.assign(new Error('Not Found'), { status: 404 }); } },
+    pulls: { get: async () => ({ data: { user: { login: 'contributor' }, html_url: 'https://github.com/zapatacomputing/forshor-submissions/pull/1', created_at: '2026-01-01T00:00:00Z' } }) },
+  } };
+  const summary = { addHeading() { return this; }, addLink() { return this; }, addRaw() { return this; }, async write() {} };
+  return { writes, github, core: { summary, setOutput() {} } };
+}
+
+test('a verification whose marker is under a carried fingerprint is archived under the identity it ran under', async t => {
+  const f = freshArchive(t, CARRIED);
+  await publication.archive({ github: f.github, context, core: f.core, identitiesOf: carrying });
+  const receipt = JSON.parse(f.writes.get('artifacts/verification-receipt.json'));
+  assert.deepEqual({ schema: receipt.schema, key: receipt.key, headSha: receipt.headSha, fingerprint: receipt.fingerprint }, CARRIED);
+  assert.equal(JSON.parse(f.writes.get('evaluation-metadata.json')).evaluationKey, publication.evaluationKey(CARRIED));
+  assert.ok(!f.writes.has('publication-stale.json'));
+});
+
+test('a policy verification under a carried fingerprint is prepared with that identity', async t => {
+  const f = freshArchive(t, CARRIED, { kind: 'policy' });
+  const policyPublication = require('./ci/policy_publication.js');
+  const prepare = t.mock.method(policyPublication, 'prepare', async () => {});
+  await publication.archive({ github: f.github, context, core: f.core, identitiesOf: carrying });
+  assert.deepEqual(prepare.mock.calls[0].arguments[0].identity, CARRIED);
+});
+
+test('a marker under any other fingerprint, or a carried one when main carries nothing, is still refused as stale', async t => {
+  for (const [marker, identitiesOf] of [[underFingerprint('e'.repeat(64)), carrying], [{ ...CARRIED, key: publication.verificationIdentity(HEAD).key }, carrying],
+    [CARRIED, notCarrying]]) {
+    const f = freshArchive(t, marker);
+    await assert.rejects(publication.archive({ github: f.github, context, core: f.core, identitiesOf }), /Verification configuration changed/);
+    assert.deepEqual(JSON.parse(f.writes.get('publication-stale.json')), { schema: 'forshor.publication-stale/v1' });
+    t.mock.restoreAll();
+  }
+});
+
+test('a receipt archived under a carried fingerprint is reused, keyed as it was published', async t => {
+  const receipt = { ...CARRIED, runId: '123', runAttempt: 1, pullRequest: 1 };
+  const index = { policies: [{ policy_id: HEAD, source: { repository: 'zapatacomputing/forshor-submissions', run_id: '123', pr_number: '1' } }] };
+  const asked = [];
+  const github = { rest: {
+    repos: { getContent: async ({ path: name }) => {
+      asked.push(name);
+      if (name === `results/evaluations/${CARRIED.key}.json`) return { data: { encoding: 'base64', content: Buffer.from(JSON.stringify(receipt)).toString('base64') } };
+      if (name === 'leaderboard/results.json') return { data: { encoding: 'base64', content: Buffer.from(JSON.stringify(index)).toString('base64') } };
+      throw Object.assign(new Error('Not Found'), { status: 404 });
+    } },
+    pulls: { get: async () => ({ data: { user: { login: 'contributor' }, html_url: 'https://github.com/zapatacomputing/forshor-submissions/pull/1', created_at: '2026-01-01T00:00:00Z' } }) },
+  } };
+  const original = fs.readFileSync, writes = new Map();
+  t.mock.method(fs, 'readFileSync', (name, ...args) => {
+    if (name === 'publication-source.json') return JSON.stringify({ run: { id: 123 }, pr: { headSha: HEAD, number: 1 } });
+    assert.ok(!String(name).startsWith('artifacts/'), 'a reused verification reads no artifact');
+    return original(name, ...args);
+  });
+  t.mock.method(fs, 'writeFileSync', (name, content) => writes.set(name, content));
+  const summary = { addHeading() { return this; }, addLink() { return this; }, addRaw() { return this; }, async write() {} };
+  await publication.archive({ github, context, core: { summary, setOutput() {} }, identitiesOf: carrying });
+  assert.equal(JSON.parse(writes.get('evaluation-metadata.json')).evaluationKey, publication.evaluationKey(CARRIED));
+  assert.equal(asked[0], `results/evaluations/${publication.verificationIdentity(HEAD).key}.json`, 'main\'s own identity is asked for first');
+});
+
+test('an archived policy verification stamped under a carried fingerprint is found by inspect and recovered by archive', async t => {
+  const policyPublication = require('./ci/policy_publication.js');
+  const receipt = { ...CARRIED, runId: '123', runAttempt: 1, pullRequest: 1 };
+  const base = `results/policy-submissions/${HEAD}`;
+  const files = { 'leaderboard/policy-submissions.json': { schema: 'forshor.policy-archive/v1', policies: [{ policy_id: HEAD, path: base,
+    source: { repository: 'zapatacomputing/forshor-submissions', run_id: '123', pr_number: 1 } }] },
+    [`${base}/verification.json`]: { schema: 'forshor.policy-verification/v1', ciVerification: receipt } };
+  const event = { id: 123, run_attempt: 1, event: 'pull_request', conclusion: 'success',
+    path: '.github/workflows/table-generation-submission.yml', head_sha: HEAD };
+  const github = { paginate: async (method, params) => method(params), rest: {
+    actions: { getWorkflowRunAttempt: async () => ({ data: event }), listWorkflowRunArtifacts: async () => ({ data: { artifacts: [] } }) },
+    repos: {
+      listPullRequestsAssociatedWithCommit: async () => [{ number: 1, base: { ref: 'main' }, head: { sha: HEAD } }],
+      getContent: async ({ path: name }) => {
+        if (!files[name]) throw Object.assign(new Error('Not Found'), { status: 404 });
+        return { data: { encoding: 'base64', content: Buffer.from(JSON.stringify(files[name])).toString('base64') } };
+      },
+    },
+    pulls: { listFiles: async () => [{ filename: 'TableGeneration/Submission/Policy.lean' }] },
+  } };
+  const output = {}, original = fs.readFileSync;
+  t.mock.method(fs, 'writeFileSync', () => {});
+  t.mock.method(lifecycle, 'begin', async () => {});
+  t.mock.method(fs, 'readFileSync', (name, ...args) => name === 'publication-source.json'
+    ? JSON.stringify({ run: { id: 123 }, pr: { headSha: HEAD, number: 1 } }) : original(name, ...args));
+  const prepare = t.mock.method(policyPublication, 'prepare', async () => {});
+  const core = { setOutput(k, v) { output[k] = v; } };
+  await publication.inspect({ github, context: { ...context, payload: { workflow_run: event } }, core, identitiesOf: carrying });
+  assert.equal(output.download, 'false');
+  await publication.inspect({ github, context: { ...context, payload: { workflow_run: event } }, core, identitiesOf: notCarrying });
+  assert.equal(output.download, 'true', 'with nothing carried the stamp does not match main');
+  await publication.archive({ github, context, core, identitiesOf: carrying });
+  const { identity, recovered } = prepare.mock.calls[0].arguments[0];
+  assert.deepEqual(identity, CARRIED);
+  assert.deepEqual(recovered.receipt, receipt);
+});

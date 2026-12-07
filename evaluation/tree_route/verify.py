@@ -25,6 +25,10 @@ Stages, in order; the first failure ends the run:
             `TreePolicySubmission.orderFinding_correct_balanced` certifies
   axioms    every audited declaration of the generated modules uses only the allowed axioms
 
+With `--pp-entry DIR` (a source that names `phaseProductEntry`), stage `pp-input` refuses an entry that is unknown, off the PhaseProduct board
+or of another tree (after the document), and the qubits, widths, full-qubits and palette stages take the entry's records when they are exactly
+the ones this run would write, at the same ForShor commit (`verify`).
+
 Statuses: `success`; `refused` (a verdict: Lean reported an error in the submitted content, or a rule the verifier owns failed on it); `unverified` (a
 limit was reached, memory or time: no verdict on the submission); `tool-failure` (no verdict: a tool or the runner failed, or the stop is deterministic,
 that is, two checkers disagree on the same input or a stage cannot finish on it, and running it again gives the same stop). The result's `fault` key
@@ -290,6 +294,80 @@ def checkout_commit(forshor_tree: Optional[Path]) -> Optional[str]:
     return None if dirty else head
 
 
+def _pp_bundle(source: str, pp_entry_dir: Optional[Path]) -> Optional[Dict[str, Any]]:
+    """The PhaseProduct entry the source names (`phaseProductEntry`) and its archived files (`export_v2.pp_input.load`), or None. Called after the
+    source gate, which refuses a malformed declaration."""
+    if pp_entry_dir is None:
+        return None
+    sys.path.insert(0, str(REPO))
+    from scripts.ci import policy_source
+    from export_v2 import pp_input
+    try:
+        return pp_input.load(pp_entry_dir, policy_source.declared_pp_entry(source))
+    except pp_input.PPInputRefused as refusal:
+        raise Stop("refused", "pp-input", refusal.reason) from None
+    except pp_input.PPInputUnavailable as error:
+        raise Stop("tool-failure", "pp-input", str(error)) from None
+
+
+def _check_pp_parent(bundle: Dict[str, Any], *, digest: str, mode: str, raw: dict, source: str) -> None:
+    """The entry is on the PhaseProduct board and holds this very policy, priced alike on the PhaseProduct row (`pp_input.check_parent`), and its
+    archived verification is a tree's whose printed raw is this run's. Raises `PPInputRefused`."""
+    import intake_v2
+    from export_v2 import pp_input
+    try:
+        kind = intake_v2.pp_row_kind(source)
+    except intake_v2.Refused as refusal:
+        raise pp_input.PPInputRefused(refusal.reason) from None
+    pp_input.check_parent(bundle, digest=digest, mode=mode, route="tree", kind=kind)
+    v = bundle.get("verification")
+    printed = v.get("printed") if isinstance(v, dict) else None
+    if not isinstance(v, dict) or v.get("route") != "tree" or not isinstance(printed, dict) or printed.get("raw") != raw:
+        raise pp_input.PPInputRefused(f"phaseProductEntry names {bundle['id'][:12]}, whose archived verification is not a tree printing this "
+                                      "submission's bands, tables and tree; an order-finding submission keeps them exactly (R:pp-input-policy)")
+
+
+def _pp_commit(bundle: Dict[str, Any]) -> Optional[str]:
+    """The ForShor commit the entry's kernel ran at, as its palette envelope records it (`point_rule.tree_kernel_block`, the `checkout_commit` of
+    its run), or None when the entry records none."""
+    try:
+        commit = bundle["verification"]["envelope"]["record"]["kernel"]["forshorCommit"]
+    except (KeyError, TypeError):
+        return None
+    return commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit) else None
+
+
+def _reusable_proof(bundle: Dict[str, Any], key: str, expected: Dict[str, Any], obligations) -> Optional[Dict[str, List[str]]]:
+    """The entry's axiom report for `obligations` when its proof record `key` is exactly `expected` (the record, module text included, this run
+    would write), else None: the run then proves the module itself. The caller has established the entry ran at this run's ForShor commit."""
+    v = bundle.get("verification")
+    if not isinstance(v, dict) or v.get("status") != "success" or v.get(key) != expected:
+        return None
+    axioms = v.get("axioms")
+    if not isinstance(axioms, dict):
+        return None
+    taken = {name: axioms.get(name) for name in obligations}
+    if not all(isinstance(a, list) and all(isinstance(x, str) for x in a) for a in taken.values()):
+        return None
+    return {name: list(a) for name, a in taken.items()}
+
+
+def _reusable_palette(bundle: Dict[str, Any], policy_json: Dict[str, Any], document: Dict[str, Any], widths_sha256: str,
+                      forshor_commit: str) -> Optional[Dict[str, Any]]:
+    """The entry's palette envelope when the policy check accepts it for this policy (`pp_input.reusable_envelope`) and its kernel record is the
+    one this run's gate would write (this document's `board_tables`, this run's ForShor commit and widths module), else None. A reuse is only
+    ever skipped work: any fault deciding it leaves the gate to run."""
+    from export_v2 import epoch, point_rule, pp_input
+    try:
+        envelope = pp_input.reusable_envelope(bundle, policy_json, epoch.model_of(), "pp")
+        if envelope is None:
+            return None
+        kernel = point_rule.tree_kernel_block(document.get("board_tables"), forshor_commit, widths_sha256, point_rule.policy_rule(policy_json))
+        return json.loads(json.dumps(envelope)) if envelope["record"]["kernel"] == kernel else None
+    except Exception:                                           # noqa: BLE001
+        return None
+
+
 def _pin_stop(commit: Optional[str], pin: str) -> Stop:
     """The ForShor checkout this run used is not the one a tree's palette is admitted at: the runner's setup is inconsistent, whatever the policy says, so it is
     a deterministic stop of the verification (the same checkout gives the same stop), never a rejection of the submission."""
@@ -433,13 +511,20 @@ def policy_json_of_raw(raw: dict) -> Dict[str, Any]:
 
 def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, board: str = "pp",
            timeout: float = 7200.0, lake: Optional[Lake] = None, pricer=None, sto_tree: Optional[Path] = None,
-           mirror_fn=None, full_extras=None, full_roots=None, summary: Optional[str] = None) -> Dict[str, Any]:
+           mirror_fn=None, full_extras=None, full_roots=None, summary: Optional[str] = None,
+           pp_entry_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Run every stage on the submitted bytes. Never raises for a bad submission. `summary` is the text of the optional summary.tex that goes with the
     policy: held to the shared rules before any Lean runs, then carried in the record as data (the three keys the publisher compares with the file at the
     head commit; it never changes the digest or the verdict). `lake`, `pricer`, `mirror_fn`,
     `full_extras` and `full_roots` are test seams (`pricer(raw, board_rules, deltas)` defaults to the overlay, `mirror_fn` to the policy
     check's harness on `sto_tree`, `full_extras(raw)` to `tree_overlay.full_peak_extras`, `full_roots(raw)` to
-    `tree_overlay.full_peak_roots`)."""
+    `tree_overlay.full_peak_roots`).
+
+    `pp_entry_dir` is the bundle of the PhaseProduct entry the source names (`phaseProductEntry`, `export_v2.pp_input`). The entry must hold this
+    very tree (stage `pp-input`, R:pp-input-*). Its proofs of the PhaseProduct board's Q, the widths and the full board's Q, and its palette
+    envelope, are taken instead of run again, each only when it is exactly the record this run would write (the module's text) and the entry's
+    kernel ran at this run's ForShor commit; the record's `ppEntry` names the entry and what was taken. The kernel, document, audit, mirror, board,
+    price and selection stages and the axiom check always run."""
     workdir = Path(workdir).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -449,12 +534,23 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         "publishable": False}
     stages: Dict[str, float] = {}
     peaks: Dict[str, Dict[str, int]] = {}       # what each Lean stage used (the guard's samples): data for the runner and cap decisions, never a gate
+    bundle: Optional[Dict[str, Any]] = None     # the PhaseProduct entry this submission takes (`pp_entry_dir`)
+    reused: List[str] = []                      # the stages whose result was taken from it
+    commit: Optional[str] = None                # this run's ForShor commit, read once when there is an entry
 
     def took(stage: str, ran: Dict[str, Any]) -> None:
         stages[stage] = ran["seconds"]
         peaks[stage] = {k: ran[k] for k in PEAK_KEYS if k in ran}
 
+    def taken(stage: str) -> None:
+        if stage != "palette":                  # a Lean stage that did not run: no seconds, no peaks
+            stages[stage] = 0.0
+        reused.append(stage)
+
     def finish(status: str, stage: str, detail: str, **extra) -> Dict[str, Any]:
+        if bundle is not None:
+            from export_v2 import pp_input
+            record[pp_input.RECEIPT_KEY] = pp_input.receipt(bundle, reused)
         if status != "success" and stages:
             # Every Lean stage draws on ONE budget (`timeout`, POLICY_STAGE_TIMEOUT in CI), so a submitter whose run stopped on a
             # limit needs to see where the seconds went.
@@ -476,6 +572,9 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
             raise Stop("refused", "source", f"Policy.lean is not UTF-8: {error}") from None
         _py("source", _source_gate, source)
         record["leanSource"] = source
+        bundle = _py("pp-input", _pp_bundle, source, pp_entry_dir)
+        if bundle is not None:
+            commit = checkout_commit(forshor_tree)
         if board not in boards.BOARDS:
             raise Stop("tool-failure", "setup", f"unknown board {board!r}; the tree route ranks on {sorted(boards.BOARDS)}", deterministic=True)
         rules = boards.BOARDS[board]
@@ -526,6 +625,15 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         from .publish import policy_json_of
         policy_json = _py("policy", policy_json_of, raw)
         record.update(policy=policy_json, mode=policy_json["mode"])
+        pinned = False                  # the entry's proofs were kernel-checked at this run's ForShor commit
+        if bundle is not None:
+            from export_v2 import pp_input
+            try:
+                _py("pp-input", _check_pp_parent, bundle, digest=record["digest"], mode=policy_json["mode"], raw=raw, source=source,
+                    expected=(pp_input.PPInputRefused,))
+            except pp_input.PPInputRefused as refusal:
+                raise Stop("refused", "pp-input", refusal.reason) from None
+            pinned = commit is not None and _pp_commit(bundle) == commit
         record.update(_py("selection", selection_record, raw, document, source))
 
         if pricer is None:
@@ -542,8 +650,16 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
 
         # The palette gate needs the document, the policy and the sha-256 of the widths module's text, all known now: run it as a dry run (its
         # evidence goes to another directory, so a run that later stops leaves no envelope) before the Lean stages that cost minutes. The real
-        # call after the widths proof is unchanged and sets `record["envelope"]`.
-        if sto_tree is not None or mirror_fn is not None:
+        # call after the widths proof is unchanged and sets `record["envelope"]`. With the PhaseProduct entry's envelope (`_reusable_palette`)
+        # neither call runs.
+        palette = None
+        if pinned and (sto_tree is not None or mirror_fn is not None):
+            from export_v2 import tree_overlay
+            palette = _reusable_palette(bundle, policy_json, document, sha256_bytes(lean_modules.widths_source(
+                rules["n"], _py("widths", tree_overlay.width_code, raw, rules["n"])).encode("utf-8")), commit)
+        if palette is not None:
+            taken("palette")
+        elif sto_tree is not None or mirror_fn is not None:
             from export_v2 import tree_overlay
             try:
                 _py("palette", _palette_gate, policy_json, sto_tree=sto_tree, workdir=workdir / "preflight", mirror_fn=mirror_fn, document=document,
@@ -576,29 +692,39 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
             extra = priced["qubits"] - 2 * rules["n"]
             if extra < 0:
                 raise Stop("tool-failure", "qubits", "the price claims fewer qubits than the two operands", deterministic=True)
-            (lake.tree / QUBITS).write_text(lean_modules.qubits_source(rules["n"], extra), encoding="utf-8", newline="\n")
-            proved = lake.lean(QUBITS, logs / "qubits.json")
-            took("qubits", proved)
-            _judged(proved, "qubits", "while proving the qubit count", source="json", files=(QUBITS.name,),
-                    sentence="the kernel did not confirm the claimed qubit count: ")
-            axioms.update(axiom_report(proved))
-            required += list(lean_modules.QUBIT_OBLIGATIONS)
             qubit_proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyQubits",
                            "theorem": f"{lean_modules.QUBITS_NAMESPACE}.qubits", "n": rules["n"], "extra": extra,
                            "qubits": priced["qubits"], "source": lean_modules.qubits_source(rules["n"], extra)}
+            entry_axioms = _reusable_proof(bundle, "qubitsProof", qubit_proof, lean_modules.QUBIT_OBLIGATIONS) if pinned else None
+            if entry_axioms is not None:
+                taken("qubits")
+                axioms.update(entry_axioms)
+            else:
+                (lake.tree / QUBITS).write_text(lean_modules.qubits_source(rules["n"], extra), encoding="utf-8", newline="\n")
+                proved = lake.lean(QUBITS, logs / "qubits.json")
+                took("qubits", proved)
+                _judged(proved, "qubits", "while proving the qubit count", source="json", files=(QUBITS.name,),
+                        sentence="the kernel did not confirm the claimed qubit count: ")
+                axioms.update(axiom_report(proved))
+            required += list(lean_modules.QUBIT_OBLIGATIONS)
         from export_v2 import tree_overlay
         code = _py("widths", tree_overlay.width_code, raw, rules["n"])
         widths_source = lean_modules.widths_source(rules["n"], code)
-        (lake.tree / WIDTHS).write_text(widths_source, encoding="utf-8", newline="\n")
-        widths = lake.lean(WIDTHS, logs / "widths.json")
-        took("widths", widths)
-        _judged(widths, "widths", "while checking the tree's widths", source="json", files=(WIDTHS.name,),
-                sentence="the kernel did not confirm the widths the price uses: ")
-        axioms.update(axiom_report(widths))
-        required += list(lean_modules.WIDTH_OBLIGATIONS)
         widths_proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyWidths",
                         "theorem": f"{lean_modules.WIDTHS_NAMESPACE}.widths", "n": rules["n"], "code": code,
                         "source": widths_source, "sha256": sha256_bytes(widths_source.encode("utf-8"))}
+        entry_axioms = _reusable_proof(bundle, "widthsProof", widths_proof, lean_modules.WIDTH_OBLIGATIONS) if pinned else None
+        if entry_axioms is not None:
+            taken("widths")
+            axioms.update(entry_axioms)
+        else:
+            (lake.tree / WIDTHS).write_text(widths_source, encoding="utf-8", newline="\n")
+            widths = lake.lean(WIDTHS, logs / "widths.json")
+            took("widths", widths)
+            _judged(widths, "widths", "while checking the tree's widths", source="json", files=(WIDTHS.name,),
+                    sentence="the kernel did not confirm the widths the price uses: ")
+            axioms.update(axiom_report(widths))
+        required += list(lean_modules.WIDTH_OBLIGATIONS)
         record["widthsProof"] = widths_proof
 
         # The full board's qubit count, for the circuit it prices and TreePolicyCheck certifies (the balanced reference
@@ -610,20 +736,32 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         full_extra = next(iter(extras.values()))
         full_roots_ = [list(pair) for pair in (full_roots or tree_overlay.full_peak_roots)(raw)]
         full_source = lean_modules.full_qubits_source(full_extra, full_roots_)
-        (lake.tree / FULL_QUBITS).write_text(full_source, encoding="utf-8", newline="\n")
-        full = lake.lean(FULL_QUBITS, logs / "full_qubits.json")
-        took("full-qubits", full)
-        _judged(full, "full-qubits", "while proving the full board's qubit count", source="json", files=(FULL_QUBITS.name,),
-                sentence="the kernel did not confirm the full board's qubit count: ")
-        axioms.update(axiom_report(full))
+        full_proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyFullQubits",
+                      "theorem": f"{lean_modules.FULL_QUBITS_NAMESPACE}.fullQubits", "extra": full_extra,
+                      "roots": full_roots_, "source": full_source, "sha256": sha256_bytes(full_source.encode("utf-8"))}
+        entry_axioms = _reusable_proof(bundle, "fullQubitsProof", full_proof, lean_modules.FULL_QUBIT_OBLIGATIONS) if pinned else None
+        if entry_axioms is not None:
+            taken("full-qubits")
+            axioms.update(entry_axioms)
+        else:
+            (lake.tree / FULL_QUBITS).write_text(full_source, encoding="utf-8", newline="\n")
+            full = lake.lean(FULL_QUBITS, logs / "full_qubits.json")
+            took("full-qubits", full)
+            _judged(full, "full-qubits", "while proving the full board's qubit count", source="json", files=(FULL_QUBITS.name,),
+                    sentence="the kernel did not confirm the full board's qubit count: ")
+            axioms.update(axiom_report(full))
         required += list(lean_modules.FULL_QUBIT_OBLIGATIONS)
-        record["fullQubitsProof"] = {"module": "ForShor.ShorVerification.Submission.TreePolicyFullQubits",
-                                     "theorem": f"{lean_modules.FULL_QUBITS_NAMESPACE}.fullQubits", "extra": full_extra,
-                                     "roots": full_roots_, "source": full_source,
-                                     "sha256": sha256_bytes(full_source.encode("utf-8"))}
+        record["fullQubitsProof"] = full_proof
 
-        envelope = _py("palette", _palette_gate, policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn, document=document,
-                       widths_sha256=widths_proof["sha256"], forshor_commit=checkout_commit(forshor_tree))
+        if palette is not None:
+            # the entry's envelope names the widths module it was checked with: this run's (proved or taken above), else it is not taken
+            if palette["record"]["kernel"]["widthsModuleSha256"] != widths_proof["sha256"]:
+                raise Stop("tool-failure", "palette", "the PhaseProduct entry's palette envelope names another widths module than this run's",
+                           deterministic=True)
+            envelope = palette
+        else:
+            envelope = _py("palette", _palette_gate, policy_json, sto_tree=sto_tree, workdir=workdir, mirror_fn=mirror_fn, document=document,
+                           widths_sha256=widths_proof["sha256"], forshor_commit=checkout_commit(forshor_tree))
         if envelope is not None:
             record["envelope"] = envelope
 
@@ -633,6 +771,8 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
                 raise Stop("refused", "axioms", "; ".join(problems))
             raise Stop("tool-failure", "axioms", "; ".join(problems), deterministic=True)       # a missing axiom report is the platform's, not the submission's
 
+        proofs_taken = [proof["theorem"] for stage, proof in (("qubits", qubit_proof), ("widths", widths_proof), ("full-qubits", full_proof))
+                        if stage in reused]
         claim = {"kind": "tree", "board": board, "n": rules["n"], "model": priced["model"], "rule": priced["rule"],
                  "qubits": priced["qubits"], "qubitsProved": qubit_proof is not None,
                  "leaves": priced["leaf_calls"], "tWithoutRotations": priced["t_without_rotations"],
@@ -648,6 +788,9 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
                                  if qubit_proof else "")
                               + "; the full board's balanced circuit, its certificate and its qubit count "
                                 "(TreePolicyFullQubits.fullQubits)"
+                              + (f"; {', '.join(proofs_taken)} kernel-checked at PhaseProduct entry {bundle['id'][:12]} (the same "
+                                 "module text at the same ForShor commit) and reused here, not checked again at this submission"
+                                 if proofs_taken else "")
                               + "; evaluated, not proved: the T count"
                               + ("" if qubit_proof else " and the qubit count")}
         record["publishable"] = bool(record.get("envelope")) and board == "pp"
@@ -673,6 +816,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--verification-out", type=Path)
     parser.add_argument("--summary", type=Path, help="the optional summary.tex that goes with --lean-policy: checked against the shared rules "
                         "(evaluation/summary_tex.py) and carried in the verification, never compiled or run")
+    parser.add_argument("--pp-entry", type=Path, help="the bundle `scripts/ci/pp_entry.py fetch` wrote for the PhaseProduct entry the file names "
+                        "(`phaseProductEntry`): its policy must be this one, and its tree-only proofs are reused (export_v2/pp_input.py)")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     summary_text = None
@@ -688,7 +833,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         summary_text = data.decode("utf-8")      # bytes in, bytes out: no newline translation, so the hash is the file's
     try:
         result = verify(args.lean_policy.read_bytes(), forshor_tree=args.forshor_tree, workdir=args.workdir,
-                        board=args.board, timeout=args.timeout, sto_tree=args.sto_tree, summary=summary_text)
+                        board=args.board, timeout=args.timeout, sto_tree=args.sto_tree, summary=summary_text,
+                        pp_entry_dir=args.pp_entry)
     except Exception as error:  # noqa: BLE001  (`verify` answers for every submission; a fault in its own set-up or reporting is a stop, never a verdict)
         stop = _python_stop("verification", error, lambda: None)
         result = {"status": stop.status, "phase": stop.stage, "detail": stop.detail, "check": stop.check, "fault": stop.fault,

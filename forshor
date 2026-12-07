@@ -493,6 +493,14 @@ def check(root=None, base=None, hosted=False):
                TABLE_GEN_BASE_REPOSITORY=REPO)
     if policy_format(root):
         env.update(prepare_policy(root, base, cache, env), TABLE_GEN_LOGIN=gh_json('api', 'user')['login'])
+        # An order-finding submission's PhaseProduct entry (`def phaseProductEntry`), copied as the hosted job copies it, so
+        # the local check reuses that entry's evidence too. A checker without the tool, or a fetch that fails, changes nothing.
+        fetcher = trusted / 'scripts/ci/pp_entry.py'
+        if fetcher.is_file():
+            bundle = cache.parent / 'pp-entry'
+            shutil.rmtree(bundle, ignore_errors=True)
+            subprocess.run([sys.executable, str(fetcher), 'fetch', '--source', str(root / POLICY), '--out', str(bundle)], cwd=trusted)
+            env['PP_ENTRY_DIR'] = str(bundle)
     limits = hosted_limits(root, base)
     if hosted:
         # Opt-in only: a laptop is not the 4-vCPU runner (the kernel stage can differ by an order of magnitude either way), so stopping at the hosted

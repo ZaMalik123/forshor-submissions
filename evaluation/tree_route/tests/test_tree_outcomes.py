@@ -286,7 +286,8 @@ def test_every_stop_written_in_verify_py_is_a_verdict_a_limit_or_a_stop_of_the_v
             else:
                 assert status in ("refused", "tool-failure"), f"line {call.lineno}: {status}"
     assert stops >= 20
-    assert refused <= {"source", "summary", "board", "points", "mirror", "axioms"}, refused
+    # pp-input: the PhaseProduct entry the source names (`phaseProductEntry`) is not one this tree may take (R:pp-input-*)
+    assert refused <= {"source", "summary", "board", "points", "mirror", "axioms", "pp-input"}, refused
 
 
 def test_a_document_that_cannot_be_read_back_is_a_deterministic_stop(tmp_path):

@@ -25,6 +25,31 @@ INPUTS = ["TableGeneration", "TableGeneration.lean", "scripts/verifier.py",
           "scripts/policy_json_to_lean.py", "scripts/ptp_policy_json_to_lean.py", "scripts/ci/policy_source.py",
           "evaluation/policy-trees.json", "evaluation/intake_v2.py", "evaluation/starter/pack/harness/policy_options.py",
           "evaluation/export_v2", "evaluation/export_v2/data/synthesis", "evaluation/engine", "evaluation/tree_route"]
+# Fingerprints of INPUTS whose verifications main still accepts: main's fingerprint -> earlier fingerprints. An entry
+# is added only by a change to the inputs shown not to alter any verdict the earlier inputs gave, so a head verified
+# under them keeps its verification (its marker, receipt and ciVerification stamp). It applies only while main's
+# fingerprint is exactly the key: the next change to any input ends it, and that change re-verifies as before.
+# This file is not an input, so writing the table does not move the fingerprint it names: the key is the fingerprint of
+# the change's own tree and each value the fingerprint of its merge base, and both are recomputed whenever the change is
+# rebased (one entry at a time, so a stale entry is never re-keyed across a later input change). A re-run of a failed
+# verification (restart_submission.js) still compares the run's base with main on INPUTS: a failed run was never
+# verified, so there is nothing to carry, and a maintainer can allow a stale base there.
+CARRIED = {
+    # An order-finding design takes a PhaseProduct-board entry (`phaseProductEntry`). The rule is enforced at publish by
+    # evaluation/archive_policy.py, which is not an input, so a head verified under the earlier inputs and not yet
+    # archived is still held to it when it publishes (a design without an entry is refused there by name). An entry
+    # the earlier inputs already archived but never published is written as it was archived, so the change lands only
+    # once no such order-finding design is left. For a head that declares no `phaseProductEntry`, the verifier's other
+    # changes only add refusals; the receipt-origin check accepts the carried stamps this table names.
+    "bce7e3cc798aad663c870c1d6b8dce450b61135fc3d22de03234903b444f4dc5":
+        ("795009f05b1bbe3d6d09b46c523bcf8e60e4ac6109ff0d62fc2e80120629ffb1",),
+}
+
+
+def _identity(head: str, fingerprint: str) -> dict:
+    key = hashlib.sha256(f"forshor-verification/v1\n{head}\n{fingerprint}".encode()).hexdigest()
+    return {"schema": "forshor-verification/v1", "key": key, "headSha": head,
+            "fingerprint": fingerprint}
 
 
 def identity(root: Path, head: str) -> dict:
@@ -33,10 +58,14 @@ def identity(root: Path, head: str) -> dict:
     tree = subprocess.check_output(["git", "ls-tree", "-r", "HEAD", "--", *INPUTS], cwd=root)
     if not tree:
         raise ValueError("Verification inputs are missing")
-    fingerprint = hashlib.sha256(tree).hexdigest()
-    key = hashlib.sha256(f"forshor-verification/v1\n{head}\n{fingerprint}".encode()).hexdigest()
-    return {"schema": "forshor-verification/v1", "key": key, "headSha": head,
-            "fingerprint": fingerprint}
+    return _identity(head, hashlib.sha256(tree).hexdigest())
+
+
+def accepted(root: Path, head: str) -> list[dict]:
+    """The identities a verification of `head` may carry on this checkout: its own first, then `head` under each
+    fingerprint `CARRIED` keeps for this checkout's fingerprint."""
+    current = identity(root, head)
+    return [current, *(_identity(head, fingerprint) for fingerprint in CARRIED.get(current["fingerprint"], ()))]
 
 
 def valid_receipt(receipt: dict, expected: dict) -> bool:
@@ -55,30 +84,32 @@ def write_identity(root: Path, head: str, out: Path) -> dict:
 
 
 def reuse(root: Path, head: str, out: Path) -> bool:
-    expected = write_identity(root, head, out)
-    url = (f"https://api.github.com/repos/{REPOSITORY}/contents/"
-           f"results/evaluations/{expected['key']}.json?ref=submission-results")
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
-                                                  "Accept": "application/vnd.github.raw+json"})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            receipt = json.load(response)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
+    write_identity(root, head, out)
+    for expected in accepted(root, head):
+        url = (f"https://api.github.com/repos/{REPOSITORY}/contents/"
+               f"results/evaluations/{expected['key']}.json?ref=submission-results")
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                                                      "Accept": "application/vnd.github.raw+json"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                receipt = json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                continue
+            raise  # API outages and rate limits must not silently become cache misses.
+        if not valid_receipt(receipt, expected):
+            raise ValueError("Invalid trusted verification receipt")
+        index_request = urllib.request.Request(
+            f"https://api.github.com/repos/{REPOSITORY}/contents/leaderboard/results.json?ref=submission-results",
+            headers=dict(request.header_items()))
+        with urllib.request.urlopen(index_request, timeout=30) as response:
+            index = json.load(response)
+        policy = next((p for p in index['policies'] if p['policy_id'] == head), None)
+        if not policy or policy['source'].get('run_id') != receipt['runId']:
             return False
-        raise  # API outages and rate limits must not silently become cache misses.
-    if not valid_receipt(receipt, expected):
-        raise ValueError("Invalid trusted verification receipt")
-    index_request = urllib.request.Request(
-        f"https://api.github.com/repos/{REPOSITORY}/contents/leaderboard/results.json?ref=submission-results",
-        headers=dict(request.header_items()))
-    with urllib.request.urlopen(index_request, timeout=30) as response:
-        index = json.load(response)
-    policy = next((p for p in index['policies'] if p['policy_id'] == head), None)
-    if not policy or policy['source'].get('run_id') != receipt['runId']:
-        return False
-    (out / "reused-verification.json").write_text(json.dumps(receipt))
-    return True
+        (out / "reused-verification.json").write_text(json.dumps(receipt))
+        return True
+    return False
 
 
 if __name__ == "__main__":
@@ -90,8 +121,11 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--reuse", type=Path)
     parser.add_argument("--write-identity", type=Path, metavar="DIR", help="write DIR/verification-identity.json and nothing else (no network)")
+    parser.add_argument("--accepted", action="store_true", help="print the identities a verification of --head may carry, this checkout's first")
     args = parser.parse_args()
-    if args.write_identity:
+    if args.accepted:
+        print(json.dumps(accepted(args.root, args.head)))
+    elif args.write_identity:
         write_identity(args.root, args.head, args.write_identity)
     elif args.reuse:
         reused = reuse(args.root, args.head, args.reuse)

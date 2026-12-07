@@ -85,11 +85,16 @@ def publisher(monkeypatch):
     return SimpleNamespace(sent=sent)
 
 
-def receipt_for(measured, monkeypatch, tmp_path, selection=None):
+def receipt_for(measured, monkeypatch, tmp_path, selection=None, pp_entry=None):
     """The trusted verifier job's measured receipt, stamped as the publish job receives it. With `selection`, the
     compiled document is altered AFTER verification to name a full-run selection the source does not -- the verifier
-    itself refuses such a document, so this inconsistency can only arrive in an artifact, never be produced by one."""
+    itself refuses such a document, so this inconsistency can only arrive in an artifact, never be produced by one.
+    With `pp_entry`, the source names that PhaseProduct-board entry as its input (`def phaseProductEntry`)."""
     compiled, source = measured
+    if pp_entry is not None:
+        source = source.replace("\nnamespace PolicySubmission\n",
+                                f'\nnamespace PolicySubmission\n\ndef phaseProductEntry : String := "{pp_entry}"\n', 1)
+        assert f'"{pp_entry}"' in source
     monkeypatch.setattr(intake_v2, "forshor_build", lambda *a, **kw: compiled)
     v = intake_v2.verify_submission(None, lean_policy=source, login="tester", tree=tmp_path,
                                     workdir=tmp_path / "verify", forshor_tree=tmp_path,
@@ -121,6 +126,15 @@ def archive_into(checkout, order):
                                     source=v["leanSource"], check=check, **kind)
         return {"path": f"{archive_policy.DIR}/{HEAD}", "commit": "c" * 40, "added": True}
     return write
+
+
+def seed_pp_entry(checkout, receipt, entry_id):
+    """The PhaseProduct-board entry a measured design takes as its input: the same policy, its plain coherent row,
+    archived earlier by another participant."""
+    plain = "namespace PolicySubmission\n-- the PhaseProduct entry\nend PolicySubmission\n"
+    v = {"digest": receipt["digest"], "mode": receipt["mode"], "board": "pp", "policy": receipt["policy"],
+         "createdAt": "2026-11-20T00:00:00Z", "leanSource": plain, "leanSha256": archive_policy.sha256(plain)}
+    archive_policy.write_policy(checkout, v, login="other", pull=PULL - 1, head_sha=entry_id, run_id=RUN, source=plain)
 
 
 def archived(checkout):
@@ -174,17 +188,21 @@ def test_the_positive_control_the_same_receipt_without_the_selection_is_archived
     """NON-VACUITY. The same receipt, the same writer and the same checkout, minus the inconsistent selection: the
     entry IS written, so an empty archive above is the refusal's doing and not a writer that can never write. The
     pricer is stood in for (the real one prices for minutes and is pinned elsewhere), and the order is asserted:
-    priced, then archived, then sent -- the publisher still finds the head among the archive's accepted ids."""
+    priced, then archived, then sent -- the publisher still finds the head among the archive's accepted ids. The
+    measured design names the PhaseProduct-board entry it takes (`phaseProductEntry`), so it is priced again as that
+    entry's full-board variant before anything is written."""
     order = []
     checkout = tmp_path / "archive"
     real_send = intake_v2.request_json
+    entry_id = "e" * 40
 
     def priced(*a, **kw):
-        order.append(("price", kw.get("design")))
+        order.append(("price", kw.get("design"), kw.get("primitive_from")))
+        boards = ["full"] if kw.get("primitive_from") else ["pp", "full"]
         return {"schema": "forshor.publish/v2", "evaluationKey": "d" * 64, "baseGeneration": "1",
                 "model": epoch.model_of(), "evaluation": {"headSha": HEAD}, "archive": {"policyId": HEAD},
-                "submission": {"id": HEAD, "boards": ["pp", "full"], "verification": {}},
-                "priced": [{"board": "pp", "delta": "1e-2", "row": {"name": "tester_sub0", "T": 1, "qubits": 1},
+                "submission": {"id": HEAD, "boards": boards, "verification": {}},
+                "priced": [{"board": "full", "delta": "1e-2", "row": {"name": "tester_sub0", "T": 1, "qubits": 1},
                             "panel": {}}]}
 
     def send(url, token, payload=None):
@@ -194,12 +212,18 @@ def test_the_positive_control_the_same_receipt_without_the_selection_is_archived
 
     monkeypatch.setattr(request, "build_measured_request", priced)
     monkeypatch.setattr(intake_v2, "request_json", send)
-    result = publish(receipt_for(measured, monkeypatch, tmp_path), tmp_path, archive_into(checkout, order))
+    receipt = receipt_for(measured, monkeypatch, tmp_path, pp_entry=entry_id)
+    write = archive_into(checkout, order)
+    seed_pp_entry(checkout, receipt, entry_id)
+    result = publish(receipt, tmp_path, write)
     assert result["published"] and result["archive"]["added"]
     entries, folder = archived(checkout)
     assert len(entries) == 1 and folder and entries[0]["readout"] == "semiclassical"
-    assert order == [("price", None), ("archive", {"readout": "semiclassical", "primitive": None, "design": None}),
-                     ("send", None)]
+    assert entries[0]["boards"] == ["full"] and entries[0][archive_policy.PP_ENTRY_KEY] == entry_id
+    # the writer is reached, prices the planned variant through its `check` before it writes, then the request is sent
+    assert order == [("price", None, None),
+                     ("archive", {"readout": "semiclassical", "primitive": None, "design": None, "pp_entry": entry_id}),
+                     ("price", None, entry_id), ("send", None)]
     assert len(publisher.sent) == 1
 
 

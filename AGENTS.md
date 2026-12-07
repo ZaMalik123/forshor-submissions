@@ -6,7 +6,7 @@ whose circuit the v2 resource engine then prices. This file is for agents (and p
 ## A submission
 
 - Only `TableGeneration/Submission/Policy.lean` and the optional `TableGeneration/Submission/summary.tex` (a LaTeX summary for people to read, never compiled) may change in a submission PR.
-- The policy file declares `namespace PolicySubmission` (PhaseProduct, which enters the PhaseProduct board; an order-finding submission takes a policy that is already on that board) or `namespace PTPPolicySubmission`
+- The policy file declares `namespace PolicySubmission` (PhaseProduct, which enters the PhaseProduct board with its plain order-finding row; an order-finding submission, one that declares an order-finding design, takes an entry that is already on that board and names it as `def phaseProductEntry : String := "<id>"`, R:pp-input-*) or `namespace PTPPolicySubmission`
   (PhaseTripleProduct). The starter pack on the challenge page prices a policy and generates a file in the right form; `./forshor check` verifies it locally and `./forshor submit` submits it.
 - Validity is the bar: the proofs must compile and the checks must pass. A policy does not have to beat anything to be accepted; the leaderboard ranks what is accepted.
 - The table-generator format (`GeneratorPolicy`) is not part of the challenge. Its code, catalog and archive remain as records; do not extend them.
@@ -40,7 +40,8 @@ These are properties of how results are identified. Break one and the next submi
    the scoring configuration `scripts/leaderboard.py`, `scripts/ci/export_benchmark_config.py`, `leaderboard/config.json`; the source gate `scripts/ci/policy_source.py`; and `evaluation/policy-trees.json`, `evaluation/intake_v2.py`,
    `evaluation/starter/pack/harness/policy_options.py`, `evaluation/export_v2/` (every file in it, this folder's README and tests included), `evaluation/export_v2/data/synthesis`, `evaluation/engine/` and `evaluation/tree_route/`.
    Changing any of them is allowed but means an already verified head is re-verified instead of reusing its receipt, and a pull request opened before the change cannot have its verification re-run (a verification re-run is refused once an input changed on `main`
-   since the pull request's base; the author pushes a new commit). Workflows, the other `scripts/ci/` tools, the notifier, `forshor`, and the docs outside `evaluation/export_v2/` are not inputs. Say in the PR when it changes the identity.
+   since the pull request's base; the author pushes a new commit). A change shown not to alter any verdict the earlier inputs gave may carry the previous fingerprint
+   (`CARRIED` in that file), so already verified heads keep their verification until the next change to an input. Workflows, the other `scripts/ci/` tools, the notifier, `forshor`, and the docs outside `evaluation/export_v2/` are not inputs. Say in the PR when it changes the identity.
    The identity changes whenever a tree gains a file in these paths, so keep this list and `INPUTS` equal: `scripts/ci/test_docs.py` reads both.
 
 ## Failed checks have four classes

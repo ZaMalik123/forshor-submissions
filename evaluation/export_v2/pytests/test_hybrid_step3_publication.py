@@ -52,10 +52,13 @@ FLAG_SEL = {**G.SEL, "step3": FLAG}
 def test_the_archive_records_the_flag_carry_selection(tmp_path):
     # Fails if `_comparator_shape` refuses the flag-carry selection, or `write_policy` drops its `step3` key (the two
     # selections would then be the same archive kind).
-    entry, _ = G._write(tmp_path, "1" * 40, readout="semiclassical", comparator=FLAG_SEL)
+    # Each hybrid takes a PhaseProduct-board entry (`phaseProductEntry`).
+    G._write(tmp_path, "0" * 40)
+    entry, _ = G._write(tmp_path, "1" * 40, readout="semiclassical", comparator=FLAG_SEL, pp_entry="0" * 40)
     assert entry["comparator"] == FLAG_SEL and list(entry["comparator"]) == list(ap.COMPARATOR_SELECTION_KEYS) + ["step3"]
     assert ap.entry_kind(entry)["comparator"] == FLAG_SEL
-    plain, _ = G._write(tmp_path / "other", "2" * 40, readout="semiclassical", comparator=G.SEL)
+    G._write(tmp_path / "other", "0" * 40)
+    plain, _ = G._write(tmp_path / "other", "2" * 40, readout="semiclassical", comparator=G.SEL, pp_entry="0" * 40)
     assert "step3" not in plain["comparator"]
 
 
@@ -63,14 +66,16 @@ def test_the_flag_carry_hybrid_of_a_published_hybrid_is_a_full_board_variant_onl
     # Fails if the flag-carry and the borrowed-helper hybrid of one policy are read as the same result kind. The
     # publisher keeps one design per readout on the full board, so the flag-carry hybrid next to a published hybrid of
     # the same readout is refused by the full-board readout rule; in the other readout it is the full-only variant.
-    G._write(tmp_path, "1" * 40, readout="semiclassical", comparator=G.SEL)
+    # Both take another participant's PhaseProduct entry (`phaseProductEntry`).
+    G._write(tmp_path, "0" * 40, login="other")
+    G._write(tmp_path, "1" * 40, readout="semiclassical", comparator=G.SEL, pp_entry="0" * 40)
     with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
-        G._write(tmp_path, "2" * 40, readout="semiclassical", comparator=FLAG_SEL)
+        G._write(tmp_path, "2" * 40, readout="semiclassical", comparator=FLAG_SEL, pp_entry="0" * 40)
     coherent_flag = {**FLAG_SEL, "readout": "coherent"}
-    entry, variant = G._write(tmp_path, "2" * 40, readout="coherent", comparator=coherent_flag)
+    entry, variant = G._write(tmp_path, "2" * 40, readout="coherent", comparator=coherent_flag, pp_entry="0" * 40)
     assert entry["boards"] == ["full"] and variant["boards"] == ["full"] and entry["comparator"]["step3"] == FLAG_SEL["step3"]
     with pytest.raises(ap.DuplicatePolicy):
-        G._write(tmp_path, "3" * 40, readout="coherent", comparator=coherent_flag)
+        G._write(tmp_path, "3" * 40, readout="coherent", comparator=coherent_flag, pp_entry="0" * 40)
 
 
 @pytest.mark.parametrize("step3", ["borrowed_helper", "flagCarry", None, True])

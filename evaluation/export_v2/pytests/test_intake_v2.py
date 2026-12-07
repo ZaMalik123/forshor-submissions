@@ -654,7 +654,9 @@ def test_your_own_other_readout_copy_is_published_as_the_variant_the_archive_wro
     (checkout / archive_policy.INDEX_PATH).parent.mkdir(parents=True)
     earlier = dict(v, leanSource=LEAN + "-- earlier\n")
     earlier["leanSha256"] = archive_policy.sha256(earlier["leanSource"])
-    archive_policy.write_policy(checkout, earlier, login="tester", pull=3, head_sha="f" * 40, run_id="0", source=earlier["leanSource"], readout="semiclassical")
+    with monkeypatch.context() as pre_rule:                   # a measured first copy, as the archive held them before R:pp-input-missing
+        pre_rule.setattr(archive_policy, "order_finding_axes", lambda kind: [])
+        archive_policy.write_policy(checkout, earlier, login="tester", pull=3, head_sha="f" * 40, run_id="0", source=earlier["leanSource"], readout="semiclassical")
     calls = []
     monkeypatch.setattr(intake_v2, "request_json", fake_publisher(model, calls))     # its published ids hold "f" * 40
 
@@ -829,3 +831,88 @@ def test_the_command_line_reads_the_summary_as_bytes_and_refuses_a_bad_one_befor
     assert "symbolic link" in json.loads((tmp_path / "r.json").read_text())["reason"] and seen == {}
     with pytest.raises(SystemExit):                                             # a summary with a JSON policy, or with --publish-from, is a usage error
         intake_v2.main(["--policy", str(lean), "--summary", str(summary), "--login", "u", "--tree", str(tmp_path), "--no-publish"])
+
+
+# ---- an order-finding submission takes a PhaseProduct-board entry as its input (`phaseProductEntry`, export_v2.pp_input)
+
+PARENT = "e" * 40
+LEAN_OF = f'namespace PolicySubmission\ndef phaseProductEntry : String := "{PARENT}"\n-- the file\n'
+
+
+def pp_bundle(tmp_path, parent_v, *, found=True, entry=None):
+    """The bundle `scripts/ci/pp_entry.py fetch` writes for PARENT, holding `parent_v` as its archived verification."""
+    out = tmp_path / "pp-entry"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "lookup.json").write_text(json.dumps({"schema": "forshor.pp-entry-lookup/v1", "id": PARENT, "found": found, "archiveCommit": "a" * 40}))
+    if found:
+        stored = {k: x for k, x in parent_v.items() if k not in ("leanSource", "summarySource")}
+        (out / "entry.json").write_text(json.dumps(entry or {"policy_id": PARENT, "digest": parent_v["digest"], "mode": parent_v["mode"], "board": "pp"}))
+        (out / "verification.json").write_text(json.dumps(stored))
+        (out / "policy.json").write_text(json.dumps({"digest": parent_v["digest"], "mode": parent_v["mode"], "board": "pp", "policy": parent_v["policy"]}))
+    return out
+
+
+def test_an_order_finding_submission_reuses_its_phase_product_entrys_mirror_evidence(monkeypatch, tmp_path, policy_doc):
+    # Fails if the verifier runs the mirror again for a policy whose PhaseProduct entry already holds its evidence, or
+    # reuses evidence without saying so in the receipt (the publish job compares what was reused with the archive).
+    lean_world(monkeypatch, policy_doc)
+    parent = verify_with(tmp_path, None)
+    calls = []
+    v = intake_v2.verify_submission(None, lean_policy=LEAN_OF, login="other", tree=tmp_path, workdir=tmp_path / "w2", forshor_tree=tmp_path / "f",
+                                    run_mirror_fn=archived_mirror(calls), log=lambda s: None, pp_entry_dir=pp_bundle(tmp_path, parent))
+    assert calls == [], "the mirror did not run"
+    assert v["envelope"] == parent["envelope"] and v["ppEntry"] == {"id": PARENT, "reused": ["mirror"]}
+    assert v["digest"] == parent["digest"]
+    without = intake_v2.verify_submission(None, lean_policy=LEAN_OF, login="other", tree=tmp_path, workdir=tmp_path / "w3", forshor_tree=tmp_path / "f",
+                                          run_mirror_fn=archived_mirror(calls), log=lambda s: None)
+    assert calls == [("mirror", "pp")] and "ppEntry" not in without, "without the bundle (a local check) the mirror runs as always"
+
+
+def test_an_entry_that_is_not_this_policy_or_not_on_the_board_is_refused_before_the_mirror(monkeypatch, tmp_path, policy_doc):
+    lean_world(monkeypatch, policy_doc)
+    parent = verify_with(tmp_path, None)
+    for name, bundle, anchor in (
+            ("unknown", lambda d: pp_bundle(d, parent, found=False), "R:pp-input-unknown"),
+            ("digest", lambda d: pp_bundle(d, dict(parent, digest="0" * 16)), "R:pp-input-policy"),
+            ("ptp", lambda d: pp_bundle(d, parent, entry={"policy_id": PARENT, "digest": parent["digest"], "mode": parent["mode"], "board": "ptp"}),
+             "R:pp-input-board"),
+            ("variant", lambda d: pp_bundle(d, parent, entry={"policy_id": PARENT, "digest": parent["digest"], "mode": parent["mode"], "board": "pp",
+                                                              "boards": ["full"], "readout": "semiclassical"}), "R:pp-input-board"),
+            ("adder", lambda d: pp_bundle(d, parent, entry={"policy_id": PARENT, "digest": parent["digest"], "mode": parent["mode"], "board": "pp",
+                                                            "adder": "sliced"}), r"\['adder'\].*R:pp-input-kind"),
+            ("b2", lambda d: pp_bundle(d, parent, entry={"policy_id": PARENT, "digest": parent["digest"], "mode": parent["mode"], "board": "pp",
+                                                         "fullPrimitive": "catalyticB2", "primitive": "catalyticB2"}), "R:pp-input-kind")):
+        calls = []
+        with pytest.raises(intake_v2.Refused, match=anchor) as refused:
+            intake_v2.verify_submission(None, lean_policy=LEAN_OF, login="other", tree=tmp_path, workdir=tmp_path / name, forshor_tree=tmp_path / "f",
+                                        run_mirror_fn=archived_mirror(calls), log=lambda s: None, pp_entry_dir=bundle(tmp_path / f"b-{name}"))
+        assert refused.value.stage == "pp-input" and calls == [], name
+
+
+def test_a_bundle_for_another_entry_is_a_tool_stop_not_a_verdict(monkeypatch, tmp_path, policy_doc):
+    lean_world(monkeypatch, policy_doc)
+    out = pp_bundle(tmp_path, verify_with(tmp_path, None))
+    (out / "lookup.json").write_text(json.dumps({"schema": "forshor.pp-entry-lookup/v1", "id": "9" * 40, "found": True}))
+    with pytest.raises(intake_v2.Incomplete):
+        intake_v2.verify_submission(None, lean_policy=LEAN_OF, login="other", tree=tmp_path, workdir=tmp_path / "w2", forshor_tree=tmp_path / "f",
+                                    run_mirror_fn=archived_mirror([]), log=lambda s: None, pp_entry_dir=out)
+
+
+def test_the_publish_job_hands_the_declared_entry_to_the_archive(monkeypatch, tmp_path, model, policy_doc):
+    # Fails if `publish_verification` does not read `phaseProductEntry` from the verified source: the archive would then
+    # refuse every order-finding design as R:pp-input-missing, or never see a declaration it must refuse.
+    lean_world(monkeypatch, policy_doc)
+    v = intake_v2.verify_submission(None, lean_policy=LEAN_OF, login="other", tree=tmp_path, workdir=tmp_path / "w", forshor_tree=tmp_path / "f",
+                                    run_mirror_fn=archived_mirror([]), log=lambda s: None)
+    seen = {}
+
+    def write(verification, check=None, **kind):
+        seen.update(kind)
+        raise __import__("archive_policy").PPInputRefused("R:pp-input-unused")
+    calls = []
+    monkeypatch.setattr(intake_v2, "request_json", fake_publisher(model, calls))
+    with pytest.raises(__import__("archive_policy").PPInputRefused):
+        intake_v2.publish_verification(v, login="other", pull=7, url="http://x", token="t", workdir=tmp_path / "w2", head_sha="a" * 40, run_id="1",
+                                       archive_commit="a" * 40, archive_write=write, log=lambda s: None)
+    assert seen.get("pp_entry") == PARENT
+    assert not any(isinstance(u, str) and u.endswith("/v2/publish") for u, _ in calls), "a refused archive publishes nothing"

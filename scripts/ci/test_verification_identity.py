@@ -5,7 +5,11 @@ import unittest
 from unittest.mock import patch
 import urllib.error
 
-from verification_identity import identity, valid_receipt, reuse, write_identity
+import hashlib
+import re
+
+import verification_identity
+from verification_identity import accepted, identity, valid_receipt, reuse, write_identity
 
 
 class VerificationIdentityTests(unittest.TestCase):
@@ -190,6 +194,73 @@ class VerificationIdentityTests(unittest.TestCase):
             self.assertEqual(json.loads((Path(out) / 'verification-identity.json').read_text()), identity(root, 'a' * 40))
             old = subprocess.run([sys.executable, '-I', str(script), '--head', 'a' * 40, '--root', str(root), '--reuse', out], env=env, capture_output=True, text=True)
             self.assertNotEqual(old.returncode, 0, 'the old interface still needs its token: it is kept only for pull requests opened before the flag existed')
+
+    def test_accepted_is_this_checkouts_identity_first_then_the_head_under_each_carried_fingerprint(self):
+        main = hashlib.sha256(b'main-inputs').hexdigest()
+        with patch('subprocess.check_output', return_value=b'main-inputs'), \
+                patch.dict(verification_identity.CARRIED, {main: ('c' * 64,)}, clear=True):
+            current = identity(Path('.'), 'a' * 40)
+            identities = accepted(Path('.'), 'a' * 40)
+        self.assertEqual(identities[0], current)
+        carried_key = hashlib.sha256(f"forshor-verification/v1\n{'a' * 40}\n{'c' * 64}".encode()).hexdigest()
+        self.assertEqual(identities[1:], [{'schema': 'forshor-verification/v1', 'key': carried_key, 'headSha': 'a' * 40, 'fingerprint': 'c' * 64}])
+
+    def test_nothing_is_carried_unless_mains_fingerprint_is_exactly_a_key(self):
+        main = hashlib.sha256(b'later-inputs').hexdigest()
+        with patch('subprocess.check_output', return_value=b'later-inputs'), \
+                patch.dict(verification_identity.CARRIED, {'d' * 64: ('c' * 64,)}, clear=True):
+            self.assertEqual(accepted(Path('.'), 'a' * 40), [identity(Path('.'), 'a' * 40)])
+            self.assertNotIn(main, verification_identity.CARRIED)
+
+    def test_one_change_is_carried_at_a_time(self):
+        self.assertLessEqual(len(verification_identity.CARRIED), 1)
+        self.assertTrue(all(len(earlier) == 1 for earlier in verification_identity.CARRIED.values()))
+
+    def test_every_carried_entry_is_well_formed(self):
+        for key, earlier in verification_identity.CARRIED.items():
+            self.assertRegex(key, r'^[a-f0-9]{64}$')
+            self.assertIsInstance(earlier, tuple)
+            self.assertTrue(earlier)
+            self.assertEqual(len(set(earlier)), len(earlier))
+            self.assertNotIn(key, earlier, 'a fingerprint never carries itself')
+            for fingerprint in earlier:
+                self.assertRegex(fingerprint, r'^[a-f0-9]{64}$')
+
+    def test_a_receipt_under_a_carried_fingerprint_is_reused_and_one_under_any_other_is_not(self):
+        main = hashlib.sha256(b'main-inputs').hexdigest()
+        missing = urllib.error.HTTPError('https://api.github.com', 404, '', {}, None)
+        index = {'policies': [{'policy_id': 'a' * 40, 'source': {'run_id': '123'}}]}
+        with patch('subprocess.check_output', return_value=b'main-inputs'), \
+                patch.dict(verification_identity.CARRIED, {main: ('c' * 64,)}, clear=True), \
+                tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'GH_TOKEN': 'test-only'}):
+            carried = accepted(Path('.'), 'a' * 40)[1]
+            receipt = {**carried, 'runId': '123', 'runAttempt': 1, 'pullRequest': 1}
+            with patch('urllib.request.urlopen', side_effect=[missing, io.StringIO(json.dumps(receipt)), io.StringIO(json.dumps(index))]) as urlopen:
+                self.assertTrue(reuse(Path('.'), 'a' * 40, Path(directory)))
+            self.assertIn(f"results/evaluations/{carried['key']}.json", urlopen.call_args_list[1].args[0].full_url)
+            self.assertEqual(json.loads((Path(directory) / 'reused-verification.json').read_text()), receipt)
+            self.assertEqual(json.loads((Path(directory) / 'verification-identity.json').read_text()), identity(Path('.'), 'a' * 40),
+                             'the marker is still the identity this verification runs under')
+            other = {**receipt, 'fingerprint': 'e' * 64}
+            with patch('urllib.request.urlopen', side_effect=[missing, io.StringIO(json.dumps(other))]):
+                with self.assertRaises(ValueError):
+                    reuse(Path('.'), 'a' * 40, Path(directory))
+        with patch('subprocess.check_output', return_value=b'main-inputs'), \
+                patch.dict(verification_identity.CARRIED, {}, clear=True), \
+                tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'GH_TOKEN': 'test-only'}):
+            with patch('urllib.request.urlopen', side_effect=[missing]) as urlopen:
+                self.assertFalse(reuse(Path('.'), 'a' * 40, Path(directory)))
+            self.assertEqual(urlopen.call_count, 1, 'with nothing carried only this checkout\'s key is asked for')
+
+    def test_the_accepted_flag_prints_the_list_and_the_default_output_is_unchanged(self):
+        script = Path(__file__).with_name('verification_identity.py')
+        with tempfile.TemporaryDirectory() as d:
+            root = self.committed_inputs(d)
+            done = subprocess.run([sys.executable, '-I', str(script), '--head', 'a' * 40, '--root', str(root), '--accepted'], capture_output=True, text=True)
+            self.assertEqual((done.returncode, json.loads(done.stdout)), (0, accepted(root, 'a' * 40)), done.stderr)
+            self.assertEqual(json.loads(done.stdout)[0], identity(root, 'a' * 40))
+            plain = subprocess.run([sys.executable, '-I', str(script), '--head', 'a' * 40, '--root', str(root)], capture_output=True, text=True)
+            self.assertEqual(json.loads(plain.stdout), identity(root, 'a' * 40))
 
 
 if __name__ == '__main__':

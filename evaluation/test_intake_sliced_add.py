@@ -343,8 +343,8 @@ def test_the_coherent_and_measured_builders_pass_the_declaration_on_and_only_whe
 
 
 # ---------------------------------------------------------------------------------------------------- the archive
-SRC_A, SRC_B, SRC_C = ("namespace PolicySubmission\n-- " + n + "\n" for n in "abc")
-HEAD_A, HEAD_B, HEAD_C = "ab" * 20, "cd" * 20, "ef" * 20
+SRC_A, SRC_B, SRC_C, SRC_D = ("namespace PolicySubmission\n-- " + n + "\n" for n in "abcd")
+HEAD_A, HEAD_B, HEAD_C, HEAD_D = "ab" * 20, "cd" * 20, "ef" * 20, "12" * 20
 
 
 def verification(text, digest="d" * 16, created="2026-11-08T10:00:00Z"):
@@ -396,11 +396,26 @@ def test_a_legacy_row_and_a_sliced_row_of_one_policy_and_readout_are_two_prices_
     assert ("adder" in entry(checkout, HEAD_A)) is (first == "sliced")
 
 
-def test_the_second_price_of_a_semiclassical_policy_is_not_a_repeat_either(tmp_path):
+def test_the_second_price_of_a_semiclassical_policy_is_not_a_repeat_either(tmp_path, monkeypatch):
+    # As the archive holds them from before an order-finding design named its PhaseProduct entry: two first
+    # submissions, each on both boards.
     checkout = plain(tmp_path)
-    put(checkout, HEAD_A, SRC_A, "08", readout="semiclassical")
-    assert put(checkout, HEAD_B, SRC_B, "09", readout="semiclassical", adder="sliced") is True
+    with monkeypatch.context() as before:
+        before.setattr(ap, "order_finding_axes", lambda kind: [])
+        put(checkout, HEAD_A, SRC_A, "08", readout="semiclassical")
+        assert put(checkout, HEAD_B, SRC_B, "09", readout="semiclassical", adder="sliced") is True
     assert entry(checkout, HEAD_B)["boards"] == ["pp", "full"] and entry(checkout, HEAD_B)["adder"] == "sliced"
+    # Now: each semiclassical row takes the PhaseProduct entry of its own price, and the second is still not a repeat.
+    checkout = plain(tmp_path / "now")
+    put(checkout, HEAD_A, SRC_A, "08")
+    put(checkout, HEAD_B, SRC_B, "09", adder="sliced")
+    put(checkout, HEAD_C, SRC_C, "10", readout="semiclassical", pp_entry=HEAD_A)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-missing"):
+        put(checkout, HEAD_D, SRC_D, "11", readout="semiclassical", adder="sliced")
+    planned = {}
+    assert put(checkout, HEAD_D, SRC_D, "11", readout="semiclassical", adder="sliced", pp_entry=HEAD_B, variant=planned) is True
+    assert planned["primitiveFrom"] == HEAD_B and entry(checkout, HEAD_D)[ap.PP_ENTRY_KEY] == HEAD_B
+    assert entry(checkout, HEAD_D)["boards"] == ["full"] and entry(checkout, HEAD_D)["adder"] == "sliced"
 
 
 def test_the_same_style_is_still_a_repeat_and_the_variant_rules_hold_within_a_style(tmp_path):
@@ -416,9 +431,12 @@ def test_the_same_style_is_still_a_repeat_and_the_variant_rules_hold_within_a_st
     put(checkout, HEAD_B, SRC_B, "09", adder="sliced")
     with pytest.raises(ap.DuplicatePolicy, match="already submitted"):
         put(checkout, HEAD_C, SRC_C, "10")
-    # a sliced semiclassical row after a sliced coherent one is a full-board variant of THAT row, not of the legacy one
+    # a sliced semiclassical row after a sliced coherent one is a full-board variant of THAT row, not of the legacy
+    # one: it names that row as its PhaseProduct entry, and the legacy row is priced with another adder
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-kind"):
+        put(checkout, HEAD_C, SRC_C, "10", readout="semiclassical", adder="sliced", pp_entry=HEAD_A)
     v = {}
-    assert put(checkout, HEAD_C, SRC_C, "10", readout="semiclassical", adder="sliced", variant=v) is True
+    assert put(checkout, HEAD_C, SRC_C, "10", readout="semiclassical", adder="sliced", variant=v, pp_entry=HEAD_B) is True
     assert v == {"boards": ["full"], "primitiveFrom": HEAD_B}
 
 

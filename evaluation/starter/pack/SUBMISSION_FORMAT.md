@@ -46,7 +46,27 @@ Declaring widths directly (for instance, any width at or above the exact one) is
 ## 2. The submission file `Policy.lean` (and the full order-finding board)
 
 A submission is this one Lean file, `Policy.lean`, holding the policy: for PhaseProduct a ForShor `ShorPolicySubmission` (bands with 2 ≤ k ≤ 8), for PhaseTripleProduct a ForShor `PTPPolicy` in `namespace PTPPolicySubmission` (bands with 2 ≤ k ≤ 8; the format is `templates/ptp.Policy.lean`, ForShor's `PTPPolicyTemplate.lean`, and `starter.py template` writes it from a PTP site policy). Either kind may have at most 256 bands. The namespace the file declares says which board it is for. Both are built by ForShor (`lake build PolicySubmission forshor_policy_submission`, or `lake build PTPPolicySubmission forshor_ptp_policy_submission`) after ForShor's lexical gate; the PhaseTripleProduct files are in ForShor `main` from `349849e` (PR #83), not in the pinned `21e129a`, which is otherwise unchanged by them.
-The full order-finding board prices the PP policies that are already on the PhaseProduct board (section 1). ForShor's Lean library is `ForShor`. For a manual verifier build, use the submissions repository's operational pin in `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout. If you write the file by hand, these rules apply:
+The full order-finding board prices the PP policies that are already on the PhaseProduct board (section 1).
+
+**An order-finding submission takes a PhaseProduct-board entry as its input.** A file that declares an order-finding design
+(the semiclassical readout, the HRS-PP-hybrid comparator, a full-run design, an approximate-QFT driver or a synthesis
+method) is an order-finding submission. It keeps the policy (bands, tables or tree, the `slicedAdd` line and the leaf) of an
+entry that is already on the PhaseProduct board, any participant's, and names that entry with one line in the board namespace:
+
+    def phaseProductEntry : String := "<the entry's 40-hex submission id, its pull request's head commit>"
+
+The line is inert: Lean elaborates it and ForShor reads no declaration of that name. The verifier then uses the entry's
+mirror evidence for the policy instead of running the mirror again (for a tree, also its qubit, width and full-qubit
+proofs, when the module texts and the ForShor commit are the same), and the design is published on the full board only
+(`primitiveFrom`: the entry). A design without the line is refused (`R:pp-input-missing`), as is the line without a design
+(`R:pp-input-unused`), and an entry that is not on the PhaseProduct board or not this policy (`AGENT_RULES.md`, RULE-027).
+A design with catalyticB2 (`.catalyticB2`, or the `.uniform` leaf) is not published, on either board
+(`R:pp-input-full-primitive`). Your own entry may be named too: with an entry named, only your design rows of the policy
+count toward your one design per readout, so the entry's plain row does not hold your coherent slot. A file with no
+order-finding design is a PhaseProduct submission: it enters the PhaseProduct board with its plain order-finding row, as
+before.
+
+ForShor's Lean library is `ForShor`. For a manual verifier build, use the submissions repository's operational pin in `evaluation/policy-trees.json`; `./forshor check` selects it automatically. The pack's model pin `21e129aeefc0fd1bbb8fa63402f5799af2490788` identifies the pricing baseline, not the verifier checkout. If you write the file by hand, these rules apply:
 
 * **One file: `TableGeneration/Submission/Policy.lean`, the only file a pull request must change** (the optional `TableGeneration/Submission/summary.tex`, section 6, is the only other file it may carry), at most 1,000,000 bytes. For ForShor's build it is
   copied to `ForShor/ShorVerification/Submission/PolicyTemplate.lean` (ForShor's name for the file); nothing else in the ForShor tree changes.
@@ -773,6 +793,6 @@ printed document's `lowerer` record. A driver on a tree without the comparator c
 
 `./forshor check` runs the tree route's checks on such a file (source, kernel, the printed document and its kernel
 binding, an independent Python check, the board rules, the policy check of the bands, the price and the qubit proof).
-An accepted tree is published and ranked like a policy, on the PhaseProduct board, by Q × T. An order-finding submission takes a tree that is already on that board. On the PhaseProduct board its Q is the
+An accepted tree is published and ranked like a policy, on the PhaseProduct board, by Q × T. An order-finding submission takes a tree that is already on that board (`def phaseProductEntry`, section 2), and the verifier then reuses that tree's qubit, width and full-qubit proofs. On the PhaseProduct board its Q is the
 kernel-checked live peak (unless the tree declares `.catalyticB2`, whose row ranks the primitive's own Q); on the full
 board its Q is kernel-checked only when the tree declares no circuit-design option, and is evaluated otherwise.

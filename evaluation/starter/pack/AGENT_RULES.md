@@ -125,7 +125,7 @@ The harness ranks each board by the score `Q times T`. Lower is better. Q is the
 
 - **RULE-025** Put a PhaseProduct policy in `namespace PolicySubmission`. The harness prices it on the `pp` board.
 - **RULE-026** Put a PhaseTripleProduct policy in `namespace PTPPolicySubmission`. The harness prices it on the `ptp` board.
-- **RULE-027** An order-finding submission (full board) must take policies that already exist on the PhaseProduct leaderboard. To add a new policy, submit it to the PhaseProduct challenge first.
+- **RULE-027** An order-finding submission (full board) must take policies that already exist on the PhaseProduct leaderboard. To add a new policy, submit it to the PhaseProduct challenge first. An order-finding submission is a PhaseProduct file or a tree with an order-finding design: the semiclassical readout, the HRS comparator, a full-run design, an approximate-QFT driver, or a synthesis method. Name its input in the file as `def phaseProductEntry : String := "<id>"`, once, at column 0 in the board namespace, where `<id>` is the 40-hex submission id (the pull request head commit) of an entry on the PhaseProduct board. Keep that entry's bands, tables, tree, `slicedAdd` line, leaf and primitive exactly, and add only the design. A design with `.catalyticB2` (or the `.uniform` leaf, which is `.catalyticB2`) is not published, on either board. Any participant's entry may be named, your own included. With an entry named, only your design rows of that policy count toward your one design per readout: the owner of an entry keeps its plain row and may add one coherent design and one semiclassical design on it. A second copy of the same design is refused. The verifier then reuses the entry's mirror evidence (and, for a tree, its qubit, width and full-qubit proofs), and the design is published on the full board only. A file without an order-finding design gets no `phaseProductEntry` line: it is a PhaseProduct submission and enters the PhaseProduct board with its plain order-finding row. The ids are `R:pp-input-missing`, `R:pp-input-unused`, `R:pp-input-form`, `R:pp-input-twice`, `R:pp-input-ptp`, `R:pp-input-unknown`, `R:pp-input-retired`, `R:pp-input-board`, `R:pp-input-policy`, `R:pp-input-kind`, `R:pp-input-full-primitive` and `R:pp-input-repeat`.
 - **RULE-028** Put a tree in `namespace TreePolicySubmission`. A tree uses the PhaseProduct board rules.
 - **RULE-029** Do not write a width ladder. The board derives the exact widths and ignores a declared ladder.
 - **RULE-030** In a band policy, do not write `widthRule := .scan`. The check prints the policy with exact widths.
@@ -600,6 +600,18 @@ Table 14 lists the messages of the harness. A local message comes from `./forsho
 | `R:leaf-twice` | `.catalyticB2` and another leaf are in one file. `.catalyticB2` is the uniform leaf. | Declare one of them. |
 | `R:leaf-uniform` | The leaf pricer got a `.uniform` leaf. The primitive pricer prices that leaf. | Change nothing. Report the message to the maintainers. |
 | `R:ledger` | The error ledger of a design is above the pool. | Lower the allowances. If the detail says S1, report it. |
+| `R:pp-input-board` | `phaseProductEntry` names an entry with no PhaseProduct row: a PhaseTripleProduct entry, or an order-finding entry. | Name the PhaseProduct entry itself. |
+| `R:pp-input-form` | `phaseProductEntry` is not in the form `def phaseProductEntry : String := "<id>"` with a 40-hex lower-case id. | Write that form. |
+| `R:pp-input-full-primitive` | `.catalyticB2` or the `.uniform` leaf is in a file with an order-finding design. A design with `.catalyticB2` is not published, on either board. | Remove one of them. The full-board primitive is published with its PhaseProduct row. |
+| `R:pp-input-kind` | The named entry has another `slicedAdd` line, leaf, full-board primitive or primitive. | Copy the entry's file exactly and add only the design. |
+| `R:pp-input-missing` | A file declares an order-finding design and no `phaseProductEntry`. | Submit the PhaseProduct policy first. Then name its id in `phaseProductEntry`. |
+| `R:pp-input-policy` | The named entry holds another policy (bands, tables or tree), or another route. | Copy the entry's file exactly and add only the design. |
+| `R:pp-input-ptp` | `phaseProductEntry` is in a PhaseTripleProduct file. | Delete the line. |
+| `R:pp-input-repeat` | The named entry already holds this order-finding design. | Change the design, or submit nothing. |
+| `R:pp-input-retired` | An operator retired the named entry. | Name another entry on the PhaseProduct board. |
+| `R:pp-input-twice` | A file declares `phaseProductEntry` twice. | Declare it once. |
+| `R:pp-input-unknown` | No published submission has the named id. | Submit the PhaseProduct policy first, or correct the id. |
+| `R:pp-input-unused` | A file declares `phaseProductEntry` and no order-finding design. | Delete the line, or add the design. |
 | `R:primitive-default-step` | An explicit `stepN := some .rossSelinger` is in a file with `.catalyticB2` or the `.uniform` leaf. | Remove the line. |
 | `R:primitive-expected` | The harness cross-check of its own record failed. | Change nothing. Report the message to the maintainers. |
 | `R:primitive-global-synthesis` | `synthesis := some .m` is in a file with `.catalyticB2`. | Remove it. Name the families and steps instead. |

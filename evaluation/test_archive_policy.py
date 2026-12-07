@@ -4,6 +4,7 @@ import base64
 import json
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -377,6 +378,19 @@ def entry_of(checkout, head):
     return next(p for p in ap.read_index(checkout)["policies"] if p["policy_id"] == head)
 
 
+@contextmanager
+def pre_rule():
+    """Write as the archive did before an order-finding submission had to name a PhaseProduct-board entry
+    (`phaseProductEntry`, R:pp-input-*): 51 of the 104 entries on `submission-results` on 2026-12-06 are order-finding
+    designs that entered {pp, full} as first submissions, and the variant rules below still have to read them."""
+    real = ap.order_finding_axes
+    ap.order_finding_axes = lambda kind: []
+    try:
+        yield
+    finally:
+        ap.order_finding_axes = real
+
+
 #: `write_policy`'s index for one ordinary coherent submission, as it has always written it (git blob 650b2416, submission tree 9f99f79f).
 LEGACY_INDEX = ('{\n "schema": "forshor.policy-archive/v1",\n "policies": [\n  {\n'
                 '   "policy_id": "abababababababababababababababababababab",\n   "digest": "dddddddddddddddd",\n'
@@ -404,8 +418,10 @@ def test_your_own_policy_with_the_other_readout_is_a_full_only_variant(first, se
     # Fails if write_policy refuses a same-participant repeat straight from find_duplicates/DUPLICATE_RULES instead of
     # routing it through plan_readout_variant, which answers with the earlier entry's id: the other readout is a variant of it.
     checkout = plain(tmp_path)
-    assert put(checkout, readout=first) is True
-    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, readout=second) is True
+    with pre_rule():
+        assert put(checkout, readout=first) is True
+    named = {"pp_entry": HEAD} if second == "semiclassical" else {}     # an order-finding design names its PhaseProduct entry
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, readout=second, **named) is True
     earlier, variant = entry_of(checkout, HEAD), entry_of(checkout, HEAD2)
     assert variant["readout"] == second and variant["boards"] == ["full"], "the variant prices the full board; the primitive stays with the earlier entry"
     if first == "coherent":
@@ -420,18 +436,21 @@ def test_the_archive_reports_which_entry_a_variant_derives_from_and_its_boards(f
     # boards as the entry (`primitiveFrom`, boards == ["full"]), and only this return path can tell the caller.
     checkout = plain(tmp_path)
     ours, theirs = {}, {}
-    assert put(checkout, readout=first, variant=ours) is True
+    with pre_rule():
+        assert put(checkout, readout=first, variant=ours) is True
     assert ours == {"boards": ["pp", "full"], "primitiveFrom": None}, "a first copy is its own primitive on both boards"
-    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, readout=second, variant=theirs) is True
+    named = {"pp_entry": HEAD} if second == "semiclassical" else {}
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, readout=second, variant=theirs, **named) is True
     assert theirs == {"boards": ["full"], "primitiveFrom": HEAD}
     again = {}
-    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, readout=second, variant=again) is False
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, readout=second, variant=again, **named) is False
     assert again == theirs, "an archived-already rerun reports the same variant, so a retried publication prices the same boards"
 
 
 def test_archive_policy_returns_the_variant_next_to_the_commit(remote):
     bare, clone = remote
-    first = archive(clone, readout="semiclassical")
+    with pre_rule():
+        first = archive(clone, readout="semiclassical")
     assert first["boards"] == ["pp", "full"] and first["primitiveFrom"] is None
     second = archive(clone, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, published_ids={HEAD})
     assert second["added"] is True and second["boards"] == ["full"] and second["primitiveFrom"] == HEAD
@@ -442,7 +461,8 @@ def test_archive_policy_returns_the_variant_next_to_the_commit(remote):
 def test_the_same_policy_with_the_same_readout_is_still_a_repeat(readout, tmp_path):
     # Fails if the routing only reads plan_readout_variant's return value and swallows its DuplicatePolicy.
     checkout = plain(tmp_path)
-    put(checkout, readout=readout)
+    with pre_rule():
+        put(checkout, readout=readout)
     before = (checkout / ap.INDEX_PATH).read_bytes()
     with pytest.raises(ap.DuplicatePolicy, match="already submitted") as refused:
         put(checkout, verification(SOURCE2), head=HEAD2, source=SOURCE2, readout=readout)
@@ -452,12 +472,14 @@ def test_the_same_policy_with_the_same_readout_is_still_a_repeat(readout, tmp_pa
 
 def test_the_rule_table_still_decides_a_same_readout_repeat(tmp_path, monkeypatch):
     # Fails if the routing calls a same-readout repeat a variant (boards ["full"]) rather than leaving it to DUPLICATE_RULES.
+    # The coherent policy: a same-readout repeat of an order-finding design names a PhaseProduct entry that already holds
+    # it, which is R:pp-input-repeat (test_an_order_finding_design_the_entry_already_holds_is_a_repeat).
     checkout = plain(tmp_path)
-    put(checkout, readout="semiclassical")
+    put(checkout, primitive=B2)
     monkeypatch.setitem(ap.DUPLICATE_RULES, "same_participant", "allow")
     repeats = []
     assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2,
-               readout="semiclassical", duplicates=repeats) is True
+               primitive=B2, duplicates=repeats) is True
     assert [(r["policyId"], r["sameParticipant"]) for r in repeats] == [(HEAD, True)]
     assert entry_of(checkout, HEAD2)["boards"] == ["pp", "full"], "an allowed repeat is not a variant and inherits no primitive"
 
@@ -475,11 +497,16 @@ def test_another_participants_readout_variant_is_still_only_identified(remote):
     # measured submission is its own primitive, not a variant of a policy they do not own.
     bare, clone = remote
     archive(clone)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-missing"):
+        archive(clone, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2,
+                login="other", readout="semiclassical")
     got = archive(clone, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2,
-                  login="other", readout="semiclassical")
-    assert got["added"] is True
-    assert [(d["policyId"], d["sameParticipant"]) for d in got["duplicates"]] == [(HEAD, False)]
-    assert entry_of(clone, HEAD2)["boards"] == ["pp", "full"] and entry_of(clone, HEAD2)["readout"] == "semiclassical"
+                  login="other", readout="semiclassical", pp_entry=HEAD)
+    assert got["added"] is True and got["boards"] == ["full"] and got["primitiveFrom"] == HEAD, \
+        "another participant's PhaseProduct entry is the input: the design enters the full board alone"
+    assert [d["policyId"] for d in got["duplicates"]] == [HEAD], "the entry it takes is identified as another copy, never refused"
+    entry = entry_of(clone, HEAD2)
+    assert entry["boards"] == ["full"] and entry["readout"] == "semiclassical" and entry[ap.PP_ENTRY_KEY] == HEAD
 
 
 def test_the_planner_reads_the_mode_it_is_given(remote):
@@ -592,7 +619,8 @@ def test_a_readout_variant_and_a_primitive_variant_divide_the_boards_the_other_w
     for name, axis, boards in (("readout", {"readout": "semiclassical"}, ["full"]), ("primitive", {"primitive": B2}, ["pp"])):
         checkout = plain(tmp_path, name)
         put(checkout)
-        put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, **axis)
+        put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, **axis,
+            **({"pp_entry": HEAD} if name == "readout" else {}))
         assert entry_of(checkout, HEAD2)["boards"] == boards, name
 
 
@@ -708,10 +736,13 @@ def test_a_design_bearing_entry_names_the_design_because_nothing_else_records_it
     # (`SITE_ROW_FIELDS` in export_v2/pytests/test_design_price_plumbing.py) -- while `mapping.ranked_price_of` now
     # ranks the projection's own T and qubits, so without this key a design-bearing result is recorded nowhere at all.
     checkout = plain(tmp_path)
-    assert put(checkout, design={"work": CATALYTIC["data"], "data": BANDED["data"]}) is True
-    entry = entry_of(checkout, HEAD)
+    put(checkout)
+    # Another participant: this one's own coherent row already holds the coherent design slot (the full-board readout rule).
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, login="other",
+               design={"work": CATALYTIC["data"], "data": BANDED["data"]}, pp_entry=HEAD) is True
+    entry = entry_of(checkout, HEAD2)
     assert list(entry["design"]) == ["data", "work"], "the families are recorded in a stable order"
-    assert entry["design"]["data"] == BANDED["data"] and entry["boards"] == ["pp", "full"]
+    assert entry["design"]["data"] == BANDED["data"] and entry["boards"] == ["full"]
     assert "primitive" not in entry and entry["readout"] == "coherent"
 
 
@@ -721,7 +752,8 @@ def test_your_own_policy_with_another_qft_design_is_refused_next_to_a_same_reado
     # readout on that board, so a second same-readout design is a repeat (the design is still part of the planner's comparison:
     # only the refusal's name tells the two repeats apart).
     checkout = plain(tmp_path)
-    assert put(checkout, design=first) is True
+    with pre_rule():
+        assert put(checkout, design=first) is True
     before = (checkout / ap.INDEX_PATH).read_bytes()
     with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
         put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, design=second)
@@ -738,7 +770,8 @@ def test_a_same_readout_variant_of_your_own_published_full_board_row_is_refused_
     # a different AQFT driver archived as a full-only variant, then "HTTP 400: This participant already has the <readout> design
     # for this policy"). The publisher keeps one coherent and one measured design per participant per policy on the full board.
     checkout = plain(tmp_path)
-    assert put(checkout, readout=readout, aqft=AQFT_47) is True
+    with pre_rule():
+        assert put(checkout, readout=readout, aqft=AQFT_47) is True
     before = (checkout / ap.INDEX_PATH).read_bytes()
     with pytest.raises(ap.DuplicatePolicy, match="already submitted") as refused:
         put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, readout=readout, aqft=AQFT_46)
@@ -750,9 +783,10 @@ def test_a_same_readout_variant_of_your_own_published_full_board_row_is_refused_
 def test_another_readout_with_another_aqft_driver_is_still_a_full_only_variant(tmp_path):
     # The rule is per readout: the other readout's design is the one extra full-board entry the publisher allows.
     checkout = plain(tmp_path)
-    assert put(checkout, readout="semiclassical", aqft=AQFT_47) is True
+    with pre_rule():
+        assert put(checkout, readout="semiclassical", aqft=AQFT_47) is True
     assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2,
-               readout="coherent", aqft=AQFT_46) is True
+               readout="coherent", aqft=AQFT_46, pp_entry=HEAD) is True
     assert entry_of(checkout, HEAD2)["boards"] == ["full"]
 
 
@@ -766,15 +800,17 @@ def test_a_same_readout_primitive_variant_that_claims_only_the_standalone_board_
 
 def test_another_participants_same_readout_variant_is_not_refused_by_this_rule(tmp_path):
     checkout = plain(tmp_path)
-    assert put(checkout, readout="semiclassical", aqft=AQFT_47) is True
+    with pre_rule():
+        assert put(checkout, readout="semiclassical", aqft=AQFT_47) is True
     assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, login="someone-else",
-               readout="semiclassical", aqft=AQFT_46) is True
+               readout="semiclassical", aqft=AQFT_46, pp_entry=HEAD) is True
 
 
 def test_the_same_policy_with_the_same_design_is_still_a_repeat(tmp_path):
     # Fails if the design comparison is by identity or by presence rather than by value.
     checkout = plain(tmp_path)
-    put(checkout, design=BANDED)
+    with pre_rule():
+        put(checkout, design=BANDED)
     before = (checkout / ap.INDEX_PATH).read_bytes()
     with pytest.raises(ap.DuplicatePolicy, match="already submitted"):
         put(checkout, verification(SOURCE2), head=HEAD2, source=SOURCE2, design=dict(BANDED))
@@ -889,7 +925,8 @@ def test_the_archive_synthesis_sites_and_methods_are_the_overlays():
 def test_a_synthesis_entry_records_its_resolution_and_an_expected_t_kind(tmp_path):
     # Fails if write_policy drops the axis, so an expected T would be archived as the default result.
     checkout = plain(tmp_path)
-    assert put(checkout, synthesis=FALLBACK_ALL) is True
+    with pre_rule():
+        assert put(checkout, synthesis=FALLBACK_ALL) is True
     entry = entry_of(checkout, HEAD)
     assert entry["synthesis"] == FALLBACK_ALL and entry["tKind"] == "expected" and entry["boards"] == ["pp", "full"]
     with pytest.raises(ap.ArchiveRefused, match="expected T"):
@@ -900,7 +937,8 @@ def test_another_synthesis_resolution_is_a_same_readout_full_board_repeat_like_t
     # A synthesis resolution re-prices the full run, so a different resolution next to a same-readout full-board row is
     # refused by the full-board readout rule, and the same resolution by the planner's own comparison.
     checkout = plain(tmp_path)
-    put(checkout, synthesis=FALLBACK_ALL)
+    with pre_rule():
+        put(checkout, synthesis=FALLBACK_ALL)
     with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
         put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2,
             synthesis=resolved(step2="direct"))
@@ -914,3 +952,254 @@ def test_a_malformed_or_all_default_synthesis_resolution_is_refused(tmp_path):
     for i, bad in enumerate((resolved(), {**FALLBACK_ALL, "step3": "fallback"}, {**FALLBACK_ALL, "step1": "adaptive_b3"})):
         with pytest.raises(ap.ArchiveRefused, match="unknown synthesis design"):
             put(plain(tmp_path, f"bad{i}"), synthesis=bad)
+
+
+# ---- new order-finding submissions take a PhaseProduct-board entry as their input (`phaseProductEntry`, R:pp-input-*)
+
+SEMI = dict(readout="semiclassical")
+
+
+def of_put(checkout, **kw):
+    """An order-finding design (the semiclassical readout) of the policy at HEAD, by another participant, as HEAD2."""
+    kw.setdefault("login", "other")
+    return put(checkout, kw.pop("v", None) or verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2,
+               **{**SEMI, **kw})
+
+
+def test_the_order_finding_axes_are_the_axes_that_reprice_the_full_board_alone():
+    # Fails if a PhaseProduct-row axis (leaf, full-board primitive, adder, standalone primitive) is read as an
+    # order-finding design, or a full-only axis is missed: the rule would then refuse PhaseProduct submissions or let
+    # order-finding designs in without an input.
+    assert ap.order_finding_axes(dict(ap.KIND_DEFAULT)) == []
+    assert ap.order_finding_axes({**ap.KIND_DEFAULT, "readout": "coherent"}) == []
+    for axis, value in (("leaf", {"schema": ap.LEAF_SCHEMA, "form": "cma"}), ("fullPrimitive", B2), ("adder", "sliced"), ("primitive", B3)):
+        assert ap.order_finding_axes({**ap.KIND_DEFAULT, axis: value}) == [], axis
+    for axis, value in (("readout", "semiclassical"), ("design", BANDED), ("comparator", {"comparator": ap.HYBRID_COMPARATOR}),
+                        ("synthesis", FALLBACK_ALL), ("aqft", AQFT_47)):
+        assert ap.order_finding_axes({**ap.KIND_DEFAULT, axis: value}) == [axis], axis
+    assert sorted(a for a in ap.KIND_DEFAULT if ap.AXIS_BOARD[a] == "full") == ["aqft", "comparator", "design", "readout", "synthesis"]
+
+
+def test_an_order_finding_design_without_a_phase_product_entry_is_refused_and_writes_nothing(tmp_path):
+    for kw in (SEMI, dict(design=BANDED), dict(synthesis=FALLBACK_ALL), dict(readout="semiclassical", aqft=AQFT_47)):
+        checkout = plain(tmp_path, f"missing-{'-'.join(kw)}")
+        with pytest.raises(ap.PPInputRefused, match="R:pp-input-missing"):
+            put(checkout, **kw)
+        assert ap.read_index(checkout)["policies"] == [] and not (checkout / ap.DIR).exists()
+
+
+def test_a_phase_product_submission_needs_no_entry_and_may_not_name_one(tmp_path):
+    checkout = plain(tmp_path)
+    assert put(checkout) is True
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-unused"):
+        put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, login="other", pp_entry=HEAD)
+    for kw in (dict(leaf={"schema": ap.LEAF_SCHEMA, "form": "cma", "max_error": "1e-4"}), dict(adder="sliced"), dict(full_primitive=B2)):
+        assert put(plain(tmp_path, f"pp-{'-'.join(kw)}"), **kw) is True, kw
+
+
+def test_another_participants_phase_product_entry_is_taken_as_the_input(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    planned = {}
+    assert of_put(checkout, pp_entry=HEAD, variant=planned) is True
+    assert planned == {"boards": ["full"], "primitiveFrom": HEAD}
+    entry = entry_of(checkout, HEAD2)
+    assert entry["boards"] == ["full"] and entry[ap.PP_ENTRY_KEY] == HEAD and entry["readout"] == "semiclassical"
+    again = {}
+    assert of_put(checkout, pp_entry=HEAD, variant=again) is False and again == planned, "a retried publication prices the same boards"
+    assert "boards" not in entry_of(checkout, HEAD) and ap.PP_ENTRY_KEY not in entry_of(checkout, HEAD), "the input entry is never rewritten"
+
+
+def test_the_named_entry_must_be_a_published_unretired_phase_product_entry(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-unknown"):
+        of_put(checkout, pp_entry="9" * 40)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-unknown"):
+        of_put(checkout, pp_entry=HEAD, published_ids={"c" * 40})            # archived, never published
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-retired"):
+        of_put(checkout, pp_entry=HEAD, published_ids={HEAD}, retired_ids={HEAD})
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-form"):
+        of_put(checkout, pp_entry=HEAD.upper())
+    assert of_put(checkout, pp_entry=HEAD, published_ids={HEAD}, retired_ids=set()) is True
+
+
+def test_the_named_entry_must_hold_a_phase_product_row_of_the_same_policy(tmp_path):
+    # A PhaseTripleProduct entry, an order-finding variant (no PhaseProduct row), and another policy are refused.
+    checkout = plain(tmp_path, "ptp")
+    put(checkout, ptp())
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-board"):
+        of_put(checkout, pp_entry=HEAD)
+    checkout = plain(tmp_path, "variant")
+    put(checkout)
+    of_put(checkout, pp_entry=HEAD)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-board"):
+        put(checkout, verification(SOURCE3, created="2026-11-10T10:00:00Z"), head=HEAD3, source=SOURCE3, login="third",
+            readout="semiclassical", aqft=AQFT_47, pp_entry=HEAD2)
+    checkout = plain(tmp_path, "other-policy")
+    put(checkout)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-policy"):
+        of_put(checkout, v=verification(SOURCE2, digest="e" * 16, created="2026-11-09T10:00:00Z"), pp_entry=HEAD)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-policy"):
+        of_put(checkout, pp_entry=HEAD, route="tree")
+
+
+def test_the_named_entry_must_be_priced_alike_on_the_phase_product_row(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-kind"):
+        of_put(checkout, pp_entry=HEAD, adder="sliced")
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-kind"):
+        of_put(checkout, pp_entry=HEAD, leaf={"schema": ap.LEAF_SCHEMA, "form": "cma", "max_error": "1e-4"})
+    with pytest.raises(ap.PPInputRefused, match=r"\['primitive'\].*R:pp-input-kind"):
+        of_put(checkout, pp_entry=HEAD, primitive=B3)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-full-primitive"):
+        of_put(checkout, pp_entry=HEAD, full_primitive=B2)
+    leafy = plain(tmp_path, "leaf")
+    put(leafy, leaf={"schema": ap.LEAF_SCHEMA, "form": "cma", "max_error": "250e-6"})
+    assert of_put(leafy, pp_entry=HEAD, leaf={"schema": ap.LEAF_SCHEMA, "form": "cma", "max_error": "25e-5"}) is True, \
+        "one leaf declaration, however its ceiling is written"
+    assert entry_of(leafy, HEAD2)["boards"] == ["full"]
+
+
+def test_an_order_finding_design_the_entry_already_holds_is_a_repeat(tmp_path):
+    checkout = plain(tmp_path)
+    with pre_rule():
+        put(checkout, readout="semiclassical", aqft=AQFT_47)              # a pre-rule design entry, on both boards
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-repeat"):
+        of_put(checkout, pp_entry=HEAD, aqft=dict(AQFT_47))
+    assert of_put(checkout, pp_entry=HEAD, aqft=AQFT_46) is True, "another design on it is its own result"
+
+
+def test_what_the_verification_reused_must_be_the_entrys_archived_evidence(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    v = verification(SOURCE2, created="2026-11-09T10:00:00Z")
+    v["ppEntry"] = {"id": HEAD, "reused": ["mirror"]}
+    assert of_put(checkout, v=dict(v), pp_entry=HEAD) is True, "the archived verification's envelope is the one it reused"
+    other = plain(tmp_path, "forged")
+    put(other)
+    for bad, why in (({**v, "envelope": {"record": {"verdict": "accepted", "x": 1}}}, "is not the one archived"),
+                     ({**v, "ppEntry": {"id": "9" * 40, "reused": ["mirror"]}}, "another PhaseProduct entry"),
+                     ({**v, "ppEntry": {"id": HEAD, "reused": ["kernel"]}}, "nothing reuses")):
+        with pytest.raises(ap.PPInputRefused, match=why):
+            of_put(other, v=bad, pp_entry=HEAD)
+    assert [p["policy_id"] for p in ap.read_index(other)["policies"]] == [HEAD]
+
+
+COHERENT_HYBRID = {"comparator": ap.HYBRID_COMPARATOR, "readout": "coherent", "approx_ct": None, "scaled_route": "A", "design": None}
+
+
+@pytest.mark.parametrize("axis", ["design", "synthesis", "aqft", "comparator"])
+def test_the_owner_of_the_entry_may_add_a_coherent_design_on_it_once(tmp_path, axis):
+    # Fails if the owner's plain row of the policy fills their coherent design slot: with an entry named, only design rows
+    # count toward the one design per readout, so the owner keeps the plain row and adds the design on the full board.
+    value = {"design": BANDED, "synthesis": FALLBACK_ALL, "aqft": AQFT_47, "comparator": COHERENT_HYBRID}[axis]
+    checkout = plain(tmp_path)
+    put(checkout)
+    planned = {}
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, variant=planned,
+               pp_entry=HEAD, **{axis: value}) is True
+    assert planned == {"boards": ["full"], "primitiveFrom": HEAD}
+    assert entry_of(checkout, HEAD2)[ap.PP_ENTRY_KEY] == HEAD and entry_of(checkout, HEAD2)["readout"] == "coherent"
+    assert "boards" not in entry_of(checkout, HEAD), "the plain row keeps both boards"
+    with pytest.raises(ap.DuplicatePolicy, match="readout variant planner"):
+        put(checkout, verification(SOURCE3, created="2026-11-10T10:00:00Z"), head=HEAD3, source=SOURCE3, pp_entry=HEAD,
+            **{axis: json.loads(json.dumps(value))})
+    assert put(checkout, verification(SOURCE3, created="2026-11-10T10:00:00Z"), head=HEAD3, source=SOURCE3, readout="semiclassical",
+               pp_entry=HEAD) is True, "the measured slot is still free"
+
+
+def test_the_owner_still_keeps_one_design_per_readout_among_their_design_rows(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, design=BANDED,
+               pp_entry=HEAD) is True
+    with pytest.raises(ap.DuplicatePolicy, match="full-board readout rule"):
+        put(checkout, verification(SOURCE3, created="2026-11-10T10:00:00Z"), head=HEAD3, source=SOURCE3, aqft=AQFT_47, pp_entry=HEAD)
+    assert [p["policy_id"] for p in ap.read_index(checkout)["policies"]] == [HEAD, HEAD2]
+
+
+def test_a_plain_coherent_policy_beside_a_legacy_measured_entry_is_its_full_only_variant(tmp_path):
+    # Fails if the publish job starts naming an entry for a plain row: the coherent copy of a policy whose first copy was
+    # a measured design on both boards is archived as it was before the rule, a full-only variant of that entry.
+    checkout = plain(tmp_path)
+    with pre_rule():
+        put(checkout, readout="semiclassical")
+    planned = {}
+    assert put(checkout, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, variant=planned) is True
+    assert planned == {"boards": ["full"], "primitiveFrom": HEAD}
+    assert entry_of(checkout, HEAD2)["boards"] == ["full"] and ap.PP_ENTRY_KEY not in entry_of(checkout, HEAD2)
+
+
+def test_a_rerun_checks_the_named_entry_again_and_a_pre_rule_entry_publishes_as_written(tmp_path):
+    # Fails if a re-run of a publication already archived under the rule hands an entry retired since to the publisher.
+    checkout = plain(tmp_path)
+    put(checkout)
+    assert of_put(checkout, pp_entry=HEAD, published_ids={HEAD}, retired_ids=set()) is True
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-retired"):
+        of_put(checkout, pp_entry=HEAD, published_ids={HEAD2}, retired_ids={HEAD}, variant={})
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-unknown"):
+        of_put(checkout, pp_entry=HEAD, published_ids={HEAD2}, retired_ids=set(), variant={})
+    again = {}
+    assert of_put(checkout, pp_entry=HEAD, published_ids={HEAD, HEAD2}, retired_ids=set(), variant=again) is False
+    assert again == {"boards": ["full"], "primitiveFrom": HEAD}
+    old = plain(tmp_path, "pre-rule")
+    put(old)
+    with pre_rule():
+        of_put(old)
+    again = {}
+    assert of_put(old, published_ids={HEAD2}, retired_ids={HEAD}, variant=again) is False, "archived before the rule: names no entry"
+    assert again == {"boards": ["pp", "full"], "primitiveFrom": None}
+
+
+def test_a_retired_entry_is_refused_as_retired_even_when_it_is_no_longer_published(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-retired"):
+        of_put(checkout, pp_entry=HEAD, published_ids={"c" * 40}, retired_ids={HEAD})
+
+
+def test_the_full_board_primitive_beside_a_design_is_refused_with_or_without_an_entry(tmp_path):
+    checkout = plain(tmp_path)
+    put(checkout)
+    for kw in ({}, {"pp_entry": HEAD}):
+        with pytest.raises(ap.PPInputRefused, match="R:pp-input-full-primitive"):
+            of_put(checkout, full_primitive=B2, **kw)
+    assert [p["policy_id"] for p in ap.read_index(checkout)["policies"]] == [HEAD]
+
+
+def test_other_participants_copies_are_identified_and_never_refused_with_an_entry_named(tmp_path, monkeypatch):
+    # Fails if a design on another participant's entry stops being recorded as a copy of the policy, or is refused by the
+    # duplicate rule for other participants: the entry is its input.
+    checkout = plain(tmp_path)
+    put(checkout)
+    monkeypatch.setitem(ap.DUPLICATE_RULES, "other_participant", "refuse")
+    found = []
+    assert of_put(checkout, pp_entry=HEAD, duplicates=found) is True
+    assert [(d["policyId"], d["sameParticipant"]) for d in found] == [(HEAD, False)]
+
+
+def tree_reuse(commit="f" * 40, axioms=None):
+    """The tree records a verification that reused the PhaseProduct entry's qubit proof carries."""
+    proof = {"module": "ForShor.ShorVerification.Submission.TreePolicyQubits", "theorem": "TreePolicyQubits.qubits", "source": "-- q"}
+    return {"qubitsProof": proof, "envelope": {"record": {"verdict": "accepted", "kernel": {"forshorCommit": commit}}},
+            "axioms": axioms if axioms is not None else {"TreePolicyQubits.peakAt": ["propext"], "TreePolicyQubits.qubits": ["propext"],
+                                                         "TreePolicyAudit.docBinding": ["Quot.sound"]}}
+
+
+def test_reused_tree_proofs_carry_the_entrys_axiom_reports_and_forshor_commit(tmp_path):
+    # Fails if a receipt that says it reused a proof may carry another axiom report for its obligations, or a kernel record
+    # at another ForShor commit than the one the entry's proofs were checked at.
+    child = dict(verification(SOURCE2, created="2026-11-09T10:00:00Z"), ppEntry={"id": HEAD, "reused": ["qubits"]})
+    checkout = plain(tmp_path)
+    put(checkout, dict(verification(), **tree_reuse()))
+    assert of_put(checkout, v=dict(child, **tree_reuse(axioms={**tree_reuse()["axioms"], "TreePolicyAudit.docBinding": []})),
+                  pp_entry=HEAD) is True, "an obligation this run checked itself may differ"
+    for name, bad, why in (("axioms", tree_reuse(axioms={**tree_reuse()["axioms"], "TreePolicyQubits.peakAt": []}), "axiom report"),
+                           ("missing", tree_reuse(axioms={"TreePolicyAudit.docBinding": ["Quot.sound"]}), "axiom report"),
+                           ("commit", tree_reuse(commit="0" * 40), "another ForShor commit")):
+        other = plain(tmp_path, name)
+        put(other, dict(verification(), **tree_reuse()))
+        with pytest.raises(ap.PPInputRefused, match=why):
+            of_put(other, v=dict(child, **bad), pp_entry=HEAD)
