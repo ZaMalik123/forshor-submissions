@@ -877,7 +877,11 @@ def test_an_entry_that_is_not_this_policy_or_not_on_the_board_is_refused_before_
             ("ptp", lambda d: pp_bundle(d, parent, entry={"policy_id": PARENT, "digest": parent["digest"], "mode": parent["mode"], "board": "ptp"}),
              "R:pp-input-board"),
             ("variant", lambda d: pp_bundle(d, parent, entry={"policy_id": PARENT, "digest": parent["digest"], "mode": parent["mode"], "board": "pp",
-                                                              "boards": ["full"], "readout": "semiclassical"}), "R:pp-input-board")):
+                                                              "boards": ["full"], "readout": "semiclassical"}), "R:pp-input-board"),
+            ("adder", lambda d: pp_bundle(d, parent, entry={"policy_id": PARENT, "digest": parent["digest"], "mode": parent["mode"], "board": "pp",
+                                                            "adder": "sliced"}), r"\['adder'\].*R:pp-input-kind"),
+            ("b2", lambda d: pp_bundle(d, parent, entry={"policy_id": PARENT, "digest": parent["digest"], "mode": parent["mode"], "board": "pp",
+                                                         "fullPrimitive": "catalyticB2", "primitive": "catalyticB2"}), "R:pp-input-kind")):
         calls = []
         with pytest.raises(intake_v2.Refused, match=anchor) as refused:
             intake_v2.verify_submission(None, lean_policy=LEAN_OF, login="other", tree=tmp_path, workdir=tmp_path / name, forshor_tree=tmp_path / "f",

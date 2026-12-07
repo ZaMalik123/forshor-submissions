@@ -111,8 +111,34 @@ def test_an_entry_with_the_same_proofs_is_taken_instead_of_proving_again(tmp_pat
         assert result[key] == record[key], key
     assert all(result["stages"][stage] == 0.0 for stage in PROOFS) and set(result["telemetry"]["stages"]) == set(EARLY)
     assert result["axioms"] == record["axioms"] and result["obligations"] == record["obligations"]
-    assert result["digest"] == record["digest"] and result["claim"] == record["claim"]
+    assert result["digest"] == record["digest"]
+    assert {k: v for k, v in result["claim"].items() if k != "assurance"} == {k: v for k, v in record["claim"].items() if k != "assurance"}
     assert not (tmp_path / "child" / "tree" / verify.FULL_QUBITS).exists()
+
+
+def test_the_claim_names_the_reused_proofs_and_the_entry(tmp_path, monkeypatch, parent):
+    # Fails if the claim says a reused proof was kernel-checked at this submission: it names the entry it was checked at.
+    record, doc, source = parent
+    assert ENTRY[:12] not in record["claim"]["assurance"]
+    result, _ = run(tmp_path / "child", monkeypatch, doc, with_entry(source), bundle(tmp_path / "bundle", record))
+    assurance = result["claim"]["assurance"]
+    assert assurance.startswith(record["claim"]["assurance"].split("; evaluated")[0])
+    taken = f"TreePolicyQubits.qubits, TreePolicyWidths.widths, TreePolicyFullQubits.fullQubits kernel-checked at PhaseProduct entry {ENTRY[:12]}"
+    assert taken in assurance and "not checked again at this submission" in assurance
+    other = stored(record)
+    other["widthsProof"] = dict(other["widthsProof"], source=other["widthsProof"]["source"] + "\n")
+    proved, _ = run(tmp_path / "again", monkeypatch, doc, with_entry(source), bundle(tmp_path / "b2", record, verification=other))
+    assert "TreePolicyQubits.qubits, TreePolicyFullQubits.fullQubits kernel-checked at" in proved["claim"]["assurance"]
+
+
+def test_the_obligations_of_each_reused_proof_are_in_its_theorems_namespace():
+    # The publish side (`archive_policy.check_pp_reuse`) compares the copied axiom reports by the namespace of each proof's theorem.
+    from tree_route import lean_modules
+    for namespace, obligations in ((lean_modules.QUBITS_NAMESPACE, lean_modules.QUBIT_OBLIGATIONS),
+                                   (lean_modules.WIDTHS_NAMESPACE, lean_modules.WIDTH_OBLIGATIONS),
+                                   (lean_modules.FULL_QUBITS_NAMESPACE, lean_modules.FULL_QUBIT_OBLIGATIONS)):
+        assert all(name.startswith(f"{namespace}.") for name in obligations), namespace
+        assert not any(name.startswith(f"{namespace}.") for name in (*lean_modules.OBLIGATIONS, *lean_modules.CHECK_OBLIGATIONS))
 
 
 def test_the_publish_side_accepts_what_was_taken(tmp_path, monkeypatch, parent):
@@ -226,6 +252,15 @@ def test_an_entry_the_archive_does_not_have_is_refused_before_any_lean(tmp_path,
     result = run(tmp_path / "c", monkeypatch, doc, with_entry(source), bundle(tmp_path / "b", record, found=False))
     assert (result[0]["status"], result[0]["phase"]) == ("refused", "pp-input") and "R:pp-input-unknown" in result[0]["detail"]
     assert result[1].calls == [] and "ppEntry" not in result[0], "no entry was loaded"
+
+
+@pytest.mark.parametrize("entry", [{"fullPrimitive": "catalyticB2", "fullPrimitiveTKind": "deterministic", "primitive": "catalyticB2"},
+                                   {"leaf": {"schema": "forshor.phase-leaf/v1", "form": "rotations", "method": "fallback"}}])
+def test_an_entry_priced_otherwise_on_the_phase_product_row_is_refused(tmp_path, monkeypatch, parent, entry):
+    # Fails if the verify side accepts an entry the publish job then refuses (R:pp-input-kind): the full-board primitive
+    # and the leaf are compared, as the archive compares them.
+    record, doc, source = parent
+    refused(*run(tmp_path / "c", monkeypatch, doc, with_entry(source), bundle(tmp_path / "b", record, entry=entry)), "R:pp-input-kind", EARLY)
 
 
 @pytest.mark.parametrize("entry", [{"board": "ptp", "boards": ["ptp"]}, {"boards": ["full"]}])

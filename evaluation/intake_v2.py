@@ -1944,6 +1944,20 @@ def pp_entry_bundle(lean_policy: Optional[str], pp_entry_dir: Optional[Path]) ->
         raise Incomplete("tool", str(error)) from None
 
 
+def pp_row_kind(source: str) -> Dict[str, Any]:
+    """The PhaseProduct-row axes of the result `source` declares, read lexically as `publish_verification` archives them:
+    the sliced adder, the leaf in lowest terms, and catalyticB2 (declared, or the uniform leaf) as both the full-board
+    and the standalone primitive. The verify side's half of `R:pp-input-kind` (`export_v2.pp_input.check_parent`).
+    Raises `Refused` for a declaration the source gate refuses."""
+    sys.path.insert(0, str(HERE.parent))
+    from scripts.ci.policy_source import declared_full_board_primitive
+    leaf = _leaf_of_declaration(leaf_declared(source))
+    b2 = "catalyticB2" if (leaf is not None and leaf.form == "uniform") or declared_full_board_primitive(source) == "catalyticB2" else None
+    return {"adder": "sliced" if sliced_declared(source) else None,
+            "leaf": leaf.canonical().selection() if leaf is not None and leaf.printed else None,
+            "fullPrimitive": b2, "primitive": b2}
+
+
 def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree, workdir, forshor_tree,
                        stage_timeout, mirror_timeout, run_mirror_fn, python, qualify_readout, qualify_primitive,
                        publishing, log, deadline=None, pp_entry_dir=None):
@@ -1990,7 +2004,8 @@ def _verify_submission(policy_doc, lean_policy, summary, login, url, token, tree
     if pp_bundle is not None:
         from export_v2 import pp_input
         try:
-            pp_input.check_parent(pp_bundle, digest=digest, mode=policy_json["mode"], route="policy")
+            pp_input.check_parent(pp_bundle, digest=digest, mode=policy_json["mode"], route="policy",
+                                  kind=None if qualify_primitive else pp_row_kind(lean_policy))
         except pp_input.PPInputRefused as refusal:
             raise Refused(refusal.stage, refusal.reason) from None
     P = eng.tables.Policy.from_json(policy_json)

@@ -310,11 +310,16 @@ def _pp_bundle(source: str, pp_entry_dir: Optional[Path]) -> Optional[Dict[str, 
         raise Stop("tool-failure", "pp-input", str(error)) from None
 
 
-def _check_pp_parent(bundle: Dict[str, Any], *, digest: str, mode: str, raw: dict) -> None:
-    """The entry is on the PhaseProduct board and holds this very policy (`pp_input.check_parent`), and its archived verification is a tree's whose
-    printed raw is this run's. Raises `PPInputRefused`."""
+def _check_pp_parent(bundle: Dict[str, Any], *, digest: str, mode: str, raw: dict, source: str) -> None:
+    """The entry is on the PhaseProduct board and holds this very policy, priced alike on the PhaseProduct row (`pp_input.check_parent`), and its
+    archived verification is a tree's whose printed raw is this run's. Raises `PPInputRefused`."""
+    import intake_v2
     from export_v2 import pp_input
-    pp_input.check_parent(bundle, digest=digest, mode=mode, route="tree")
+    try:
+        kind = intake_v2.pp_row_kind(source)
+    except intake_v2.Refused as refusal:
+        raise pp_input.PPInputRefused(refusal.reason) from None
+    pp_input.check_parent(bundle, digest=digest, mode=mode, route="tree", kind=kind)
     v = bundle.get("verification")
     printed = v.get("printed") if isinstance(v, dict) else None
     if not isinstance(v, dict) or v.get("route") != "tree" or not isinstance(printed, dict) or printed.get("raw") != raw:
@@ -624,7 +629,7 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
         if bundle is not None:
             from export_v2 import pp_input
             try:
-                _py("pp-input", _check_pp_parent, bundle, digest=record["digest"], mode=policy_json["mode"], raw=raw,
+                _py("pp-input", _check_pp_parent, bundle, digest=record["digest"], mode=policy_json["mode"], raw=raw, source=source,
                     expected=(pp_input.PPInputRefused,))
             except pp_input.PPInputRefused as refusal:
                 raise Stop("refused", "pp-input", refusal.reason) from None
@@ -766,6 +771,8 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
                 raise Stop("refused", "axioms", "; ".join(problems))
             raise Stop("tool-failure", "axioms", "; ".join(problems), deterministic=True)       # a missing axiom report is the platform's, not the submission's
 
+        proofs_taken = [proof["theorem"] for stage, proof in (("qubits", qubit_proof), ("widths", widths_proof), ("full-qubits", full_proof))
+                        if stage in reused]
         claim = {"kind": "tree", "board": board, "n": rules["n"], "model": priced["model"], "rule": priced["rule"],
                  "qubits": priced["qubits"], "qubitsProved": qubit_proof is not None,
                  "leaves": priced["leaf_calls"], "tWithoutRotations": priced["t_without_rotations"],
@@ -781,6 +788,9 @@ def verify(source_bytes: bytes, *, forshor_tree: Optional[Path], workdir: Path, 
                                  if qubit_proof else "")
                               + "; the full board's balanced circuit, its certificate and its qubit count "
                                 "(TreePolicyFullQubits.fullQubits)"
+                              + (f"; {', '.join(proofs_taken)} kernel-checked at PhaseProduct entry {bundle['id'][:12]} (the same "
+                                 "module text at the same ForShor commit) and reused here, not checked again at this submission"
+                                 if proofs_taken else "")
                               + "; evaluated, not proved: the T count"
                               + ("" if qubit_proof else " and the qubit count")}
         record["publishable"] = bool(record.get("envelope")) and board == "pp"
