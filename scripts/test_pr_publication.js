@@ -442,7 +442,7 @@ test('the pull request author and the run link come from the API and the event, 
   await f.report('failure', { inspect: 'failure' });
   assert.equal(f.comments.length, 1);
   assert.match(f.comments[0].body, new RegExp(`forshor-notify:${HEAD}:incomplete`));
-  assert.match(f.comments[0].body, /actions\/runs\/456\/attempts\/1/);
+  assert.match(f.comments[0].body, new RegExp(`actions/runs/456/attempts/${Number(process.env.GITHUB_RUN_ATTEMPT || 1)}`));
 }));
 
 test('report is finalize once the check exists', () => fixture(async f => {
