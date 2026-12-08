@@ -30,8 +30,10 @@ INPUTS = ["TableGeneration", "TableGeneration.lean", "scripts/verifier.py",
 # under them keeps its verification (its marker, receipt and ciVerification stamp). It applies only while main's
 # fingerprint is exactly the key: the next change to any input ends it, and that change re-verifies as before.
 # This file is not an input, so writing the table does not move the fingerprint it names: the key is the fingerprint of
-# the change's own tree and each value the fingerprint of its merge base, and both are recomputed whenever the change is
-# rebased (one entry at a time, so a stale entry is never re-keyed across a later input change). A re-run of a failed
+# the change's own tree and the values the fingerprints main had since the last change it did not carry (its merge
+# base first), and both are recomputed whenever the change is
+# rebased (one key at a time; a change that keeps the earlier ones carried lists them again under its own key, so an
+# entry is never re-keyed across an input change nobody looked at). A re-run of a failed
 # verification (restart_submission.js) still compares the run's base with main on INPUTS: a failed run was never
 # verified, so there is nothing to carry, and a maintainer can allow a stale base there.
 CARRIED = {
@@ -39,8 +41,11 @@ CARRIED = {
     # receipt-origin comparison named that as a difference, so every tree publication that carries a readout
     # qualification was refused at stage origin. The change only stops treating that one key as a difference for a tree
     # record; it adds no verdict and removes none, so a head verified under the earlier inputs keeps its verification.
+    # The fingerprint before it was carried by the change before (an order-finding design takes a PhaseProduct-board
+    # entry), so it stays carried: a head verified under either keeps its verification.
     "2f565cd4817fdb18f58ce729ced82b4078aafdef36c67fb97e935f11eb2cc74d":
-        ("bce7e3cc798aad663c870c1d6b8dce450b61135fc3d22de03234903b444f4dc5",),
+        ("bce7e3cc798aad663c870c1d6b8dce450b61135fc3d22de03234903b444f4dc5",
+         "795009f05b1bbe3d6d09b46c523bcf8e60e4ac6109ff0d62fc2e80120629ffb1"),
 }
 
 
