@@ -35,14 +35,12 @@ INPUTS = ["TableGeneration", "TableGeneration.lean", "scripts/verifier.py",
 # verification (restart_submission.js) still compares the run's base with main on INPUTS: a failed run was never
 # verified, so there is nothing to carry, and a maintainer can allow a stale base there.
 CARRIED = {
-    # An order-finding design takes a PhaseProduct-board entry (`phaseProductEntry`). The rule is enforced at publish by
-    # evaluation/archive_policy.py, which is not an input, so a head verified under the earlier inputs and not yet
-    # archived is still held to it when it publishes (a design without an entry is refused there by name). An entry
-    # the earlier inputs already archived but never published is written as it was archived, so the change lands only
-    # once no such order-finding design is left. For a head that declares no `phaseProductEntry`, the verifier's other
-    # changes only add refusals; the receipt-origin check accepts the carried stamps this table names.
-    "bce7e3cc798aad663c870c1d6b8dce450b61135fc3d22de03234903b444f4dc5":
-        ("795009f05b1bbe3d6d09b46c523bcf8e60e4ac6109ff0d62fc2e80120629ffb1",),
+    # A tree record's verifier artifact carries no `login` (the trusted publish step binds the PR author to it), and the
+    # receipt-origin comparison named that as a difference, so every tree publication that carries a readout
+    # qualification was refused at stage origin. The change only stops treating that one key as a difference for a tree
+    # record; it adds no verdict and removes none, so a head verified under the earlier inputs keeps its verification.
+    "2f565cd4817fdb18f58ce729ced82b4078aafdef36c67fb97e935f11eb2cc74d":
+        ("bce7e3cc798aad663c870c1d6b8dce450b61135fc3d22de03234903b444f4dc5",),
 }
 
 
