@@ -121,9 +121,23 @@ def _body(receipt: Dict[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in receipt.items() if key != STAMP}
 
 
+TREE_SCHEMA = "forshor.tree-policy-verification/v1"
+
+
+def _bound_by_publisher(key: str, fetched: Dict[str, Any]) -> bool:
+    """A tree's record is made for the repository, not for a handle, so the verifier's artifact carries no `login`.
+    `scripts/ci/policy_publication.js` binds the PR author to the tree record at the trusted publish step (never from
+    the artifact), so `login` is the one key the receipt may hold that the artifact does not. Only for a tree record
+    that has no `login` of its own; a band policy's artifact carries `login` and is compared like any other key."""
+    return (key == "login" and "login" not in fetched
+            and fetched.get("schema") == TREE_SCHEMA and fetched.get("route") == "tree")
+
+
 def _differences(receipt_body: Dict[str, Any], fetched: Dict[str, Any]) -> Iterable[str]:
     for key in sorted(set(receipt_body) | set(fetched)):
         if key not in fetched:
+            if _bound_by_publisher(key, fetched):
+                continue
             yield f"{key} (not in the artifact)"
         elif key not in receipt_body:
             yield f"{key} (only in the artifact)"

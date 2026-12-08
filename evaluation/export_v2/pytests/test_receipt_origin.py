@@ -468,3 +468,16 @@ def test_a_receipt_above_the_old_eight_mebibyte_bound_is_read():
     """A catalytic full-run design receipt is about 9.6 MB; the origin proof must still read it."""
     body = b"x" * (9 * 1024 * 1024)
     assert receipt_origin.read_member(_zip("verification.json", body)) == body
+
+
+def test_a_tree_record_may_carry_the_login_the_trusted_publish_step_bound_to_it():
+    """A tree's artifact has no `login`; the trusted publish step binds the PR author to it. That key alone is not a
+    difference, for a tree record only; any other key, a changed login, or a band record without login still is."""
+    tree = {"schema": receipt_origin.TREE_SCHEMA, "route": "tree", "digest": "d"}
+    assert list(receipt_origin._differences({**tree, "login": "tester"}, tree)) == []
+    assert list(receipt_origin._differences({**tree, "login": "tester", "digest": "e"}, tree)) == ["digest"]
+    assert list(receipt_origin._differences({**tree, "login": "tester"}, {**tree, "login": "other"})) == ["login"]
+    band = {"schema": "forshor.policy-verification/v1", "digest": "d"}
+    assert list(receipt_origin._differences({**band, "login": "tester"}, band)) == ["login (not in the artifact)"]
+    other = {"schema": receipt_origin.TREE_SCHEMA, "route": "band", "digest": "d"}
+    assert list(receipt_origin._differences({**other, "login": "tester"}, other)) == ["login (not in the artifact)"]
