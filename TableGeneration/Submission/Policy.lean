@@ -2,6 +2,8 @@ import ForShor.ShorVerification.Framework.ToomCookTable
 import ForShor.ShorVerification.Framework.Policy
 import ForShor.ShorVerification.Submission.Decide
 import ForShor.ShorVerification.Framework.PhaseLeaf
+import ForShor.ShorVerification.Framework.FullRunDesign
+import ForShor.ShorVerification.Framework.ComparatorChoice
 
 namespace TreePolicySubmission
 
@@ -351,5 +353,16 @@ def policy : ShorTreeSubmission where
   wellFormed := by decide +kernel
 
 def submittedPhaseLeaf : Shor.PhaseLeaf := .rotations .mixedFallback
+
+def phaseProductEntry : String := "36c68fed1c64eb68e54c3e8386b1c1ccd9128a4c"
+
+def submittedDesign : Shor.SubmissionDesign := { readout := .semiclassical }
+def submittedComparator : Shor.ComparatorChoice := .hrsPPHybrid
+def submittedHybridStep3 : Shor.HybridStep3 := .flagCarry
+def submittedHybridApproxCT : Shor.HybridApproxCT := { wide := some 33, carry := some 33, accum := some 33, low := some 33 }
+def submittedFullRunDesign : Shor.FullRunDesign :=
+  { data := some ⟨.catalytic, .approximate ⟨188050233047022327466493808, 30, by decide, by decide, by decide⟩⟩,
+    work := some ⟨.catalytic, .approximate ⟨215944194942499009191240027, 30, by decide, by decide, by decide⟩⟩,
+    synthesis := some .mixedFallback }
 
 end TreePolicySubmission
