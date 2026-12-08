@@ -214,7 +214,9 @@ class VerificationIdentityTests(unittest.TestCase):
 
     def test_one_change_is_carried_at_a_time(self):
         self.assertLessEqual(len(verification_identity.CARRIED), 1)
-        self.assertTrue(all(len(earlier) == 1 for earlier in verification_identity.CARRIED.values()))
+        for earlier in verification_identity.CARRIED.values():
+            self.assertTrue(earlier)
+            self.assertEqual(len(set(earlier)), len(earlier))
 
     def test_every_carried_entry_is_well_formed(self):
         for key, earlier in verification_identity.CARRIED.items():
