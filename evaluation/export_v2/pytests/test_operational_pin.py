@@ -27,10 +27,10 @@ EPOCH = "ab1f8887b1b50e56"
 MODEL_PIN = "21e129aeefc0fd1bbb8fa63402f5799af2490788"
 #: The OPERATIONAL pin: the ForShor commit the verifier checkout is provisioned at. It is also the readout
 #: verifier pin (`export_v2/readout_overlay.py` -> VERIFIER_PIN); the two are one checkout and must not diverge.
-OPERATIONAL_PIN = "99f671f8f1d08b25c78e2b51b736c3524e3f9998"
+OPERATIONAL_PIN = "624ea86ce73cf508fa0906be05190beb9d5f8570"
 #: `sha256` of `export_v2/readout_overlay.py`, which is the `ruleSha256` every measured row carries and which the
 #: published contract pins as a literal on the publisher side. One byte of drift in that file rejects every readout panel.
-READOUT_RULE_SHA256 = "bce6ca07cc9388898f047ec62a42df3ab3abcb5862a74548274a97908d119994"
+READOUT_RULE_SHA256 = "85b9e94cc62b15e6c1e135d0556bff4844347ab5998529d6469c4d323abd734f"
 
 
 def operational_pin() -> str:
@@ -45,7 +45,7 @@ def model_pin() -> str:
 
 
 def test_operational_pin_is_the_released_verifier():
-    # FAILS IF: `evaluation/policy-trees.json` `forshor.ref` (82e2274... -> 80d7b6b... -> 3a2b878... -> 99f671f...) is reverted or
+    # FAILS IF: `evaluation/policy-trees.json` `forshor.ref` (82e2274... -> 80d7b6b... -> 3a2b878... -> 99f671f... -> 624ea86...) is reverted or
     # moved on again without this literal. This is the pin the policy verifier compiles a submission in.
     assert operational_pin() == OPERATIONAL_PIN
 
