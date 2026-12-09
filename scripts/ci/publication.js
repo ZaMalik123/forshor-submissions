@@ -164,7 +164,7 @@ async function archive({ github: client, context, core, identitiesOf = acceptedI
     if (!identity) {
       // The PR notice (pr_publication.js) reads this to say that a re-run of the verification reuses the old base and cannot clear it.
       fs.writeFileSync('publication-stale.json', JSON.stringify({ schema: 'forshor.publication-stale/v1' }));
-      throw new Error('Verification configuration changed on main since this verification started; a new commit starts a new check against current main');
+      throw new Error('Verification configuration changed on main since this verification started; open a new submission pull request from the current main (a new commit on the old pull request keeps its original base)');
     }
     const result = JSON.parse(fs.readFileSync('artifacts/table-generation-submission-result.json', 'utf8'));
     if (result.phase !== 'full' || result.status !== 'success'

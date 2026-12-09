@@ -153,8 +153,8 @@ checked the file (tree, band or PhaseTripleProduct policy). Only the class decid
 | Class | What it means | What you see | What to do |
 | --- | --- | --- | --- |
 | Rejection | The check shows the submission invalid: Lean reports an error in your file, or a check on your own content fails (a rule on the source, the widths, the board, the axioms, the summary file). | **Rejected: proof check failed** or **Rejected: submission not accepted**, with the reason. | Change the policy (or the file) and push a new commit, or run `./forshor submit` again. `./forshor check` runs the same checks locally. |
-| Limit | A memory or time limit was reached, or the job ran out of time. | **Stopped: memory limit reached.** or **Stopped: time limit reached.** and **This is not a verdict on your policy.** | You do not need to rewrite the policy because of this message. A maintainer can re-run the verification when more capacity is available; to verify again yourself, push a new commit. |
-| Tool stop | A tool or the runner failed: the toolchain or setup, a Lean or lake process that died, an internal error of the verifier, a lost runner. | **Verification could not complete (not a verdict on your policy)** and what happened. | Nothing in the policy needs to change. A re-run may help: ask a maintainer to re-run the run, or push a new commit. If it stops the same way again, open an issue. |
+| Limit | A memory or time limit was reached, or the job ran out of time. | **Stopped: memory limit reached.** or **Stopped: time limit reached.** and **This is not a verdict on your policy.** | You do not need to rewrite the policy because of this message. A maintainer can re-run the verification when more capacity is available; to verify again yourself, push a new commit if your pull request's base is still the tip of `main`, and otherwise open a new submission pull request from the current `main`. |
+| Tool stop | A tool or the runner failed: the toolchain or setup, a Lean or lake process that died, an internal error of the verifier, a lost runner. | **Verification could not complete (not a verdict on your policy)** and what happened. | Nothing in the policy needs to change. A re-run may help: ask a maintainer to re-run the run (or push a new commit while your pull request's base is still the tip of `main`), or open a new submission pull request from the current `main`. If it stops the same way again, open an issue. |
 | Deterministic stop | The verifier cannot finish on this submission and running it again gives the same stop (for example Lean reaches its recursion or heartbeat limit on a stage of the tree route). | **Verification stopped (deterministic)** and what stopped. | Do not re-run it unchanged: a re-run changes nothing and uses one of your admission slots. Change the policy if the detail says what to change; otherwise report it to the maintainers. |
 
 A memory stop also says **We're working towards supporting submissions that need more memory.** The detail never replaces the class: only the check's own name or the verifier's first sentence makes a
@@ -162,7 +162,7 @@ stop, so text that your policy makes Lean print cannot turn a rejection into a s
 start) reads as **Verification could not complete**; an absent result is not enough to diagnose memory exhaustion.
 
 A re-run of a verification keeps the workflow file and the verifier checkout the run started with, and a maintainer's re-run is refused once the verification rules on `main` have changed since your pull request's base.
-The comment therefore offers a maintainer's re-run only while the pull request's base is still the tip of `main`; otherwise it tells you to push a new commit, which starts a new check against the current `main`.
+The comment therefore offers a maintainer's re-run only while the pull request's base is still the tip of `main`; otherwise it tells you to open a new submission pull request from the current `main`. A new commit on an existing pull request keeps the base the pull request was opened from, so it is checked with the verification rules of that `main`, which may be older.
 A re-run of **publication** is different: it reuses the accepted verification, so Lean does not run again (see below).
 
 The publisher posts its own **accepted and published** comment with the row name and a "Cite this submission" section:
@@ -178,8 +178,8 @@ you have nothing to change. Participants do not need or receive upstream Write a
 Follow recovery with `./forshor status --watch`. Do not repeat Lean just to retry publication.
 Already published replay receipts are treated as success without inventing a new snapshot.
 If the verification rules on `main` changed while your submission was being verified, the comment
-**Verification out of date** says so: push a new commit, which starts a new check against the current `main`
-(a re-run cannot clear it).
+**Verification out of date** says so: open a new submission pull request from the current `main`
+(neither a re-run nor a new commit on the old pull request clears it, because both keep its original base).
 
 If a queue is slow or the watcher times out, jobs continue. Resume with `status
 --watch`. GitHub API/authentication failures return an error, not an empty success.

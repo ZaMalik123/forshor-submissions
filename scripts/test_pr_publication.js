@@ -207,7 +207,7 @@ test('a publisher refusal shows its reason, says it is not a verdict on the proo
   assert.match(body, /^<!-- forshor-notify:a{40}:incomplete -->\n### Publication refused/);
   assert.match(body, /@contributor, /); assert.match(body, /not a verdict on your proofs/);
   assert.match(body, /```text\nR:budget: the allowances 0\.0022 leave no synthesis budget/);
-  assert.match(body, /\(stage: format\)/); assert.match(body, /push a new commit/);
+  assert.match(body, /\(stage: format\)/); assert.match(body, /open a new submission pull request from the current `main`/);
   assert.doesNotMatch(body, /You do not need to change anything|ended without a result/);
   assert.equal(f.checks[0].conclusion, 'failure'); assert.equal(f.checks[0].output.title, 'Publication refused');
   assert.equal(f.pr.state, 'open'); assert.deepEqual(f.errors, []);
@@ -241,7 +241,7 @@ test('a verification made under older rules tells the author to push an update t
   const body = f.comments[0].body;
   assert.match(body, /^<!-- forshor-notify:a{40}:incomplete -->\n### Verification out of date/);
   assert.match(body, /@contributor, /); assert.match(body, /not a verdict on your policy/);
-  assert.match(body, /push a new commit/i); assert.doesNotMatch(body, /re-run/i);
+  assert.match(body, /open a new submission pull request/i); assert.doesNotMatch(body, /re-run/i);
   assert.doesNotMatch(body, /You do not need to change anything|by a maintainer/);
   assert.equal(f.checks[0].conclusion, 'failure'); assert.equal(f.checks[0].output.title, 'Verification out of date');
   assert.equal(f.pr.state, 'open'); assert.deepEqual(f.errors, []);

@@ -118,15 +118,16 @@ test('could not complete: says it is not a verdict, blames nothing, shows tool d
 // ---- a re-run is offered only while the pull request's base is still the tip of `main`; otherwise the author is told to push an update
 const STOPS = ['timed_out', 'tool', 'limits', 'memory', 'quota', 'admission', 'cancelled', 'startup', 'no_result'];
 const stop = (cause, over = {}) => notify.buildComment({ outcome: 'incomplete', cause, login: 'contributor', headSha: HEAD, runUrl: RUN_URL, reason: 'x', stage: 'unavailable', ...over });
-test('a stopped run whose base moved, or is unknown, says nothing about a maintainer re-running it and tells the author to push an update', () => {
+test('a stopped run whose base moved, or is unknown, says nothing about a maintainer re-running it and tells the author to open a new submission from the current main', () => {
   for (const staleBase of [true, undefined]) for (const cause of STOPS) {
     const b = stop(cause, { staleBase });
     assert.doesNotMatch(b, /re-run|retry verification|maintainer can/i, `${cause} ${staleBase}`);
-    assert.match(b, /push a new commit to this pull request \(a new commit starts a new check against the current `main`\)/, `${cause} ${staleBase}`);
+    assert.match(b, /open a new submission pull request from the current `main` \(a new commit on this pull request is checked with the rules of the `main` it was opened from, which may be older\)/, `${cause} ${staleBase}`);
+    assert.doesNotMatch(b, /starts a new check against the current/, `${cause} ${staleBase}`);
     assert.ok(b.includes(`(${RUN_URL})`) || cause === 'admission' || cause === 'cancelled' || cause === 'startup' || cause === 'no_result' || cause === 'quota', `${cause} links the run`);
   }
   const refused = stop('refused', { staleBase: true });
-  assert.doesNotMatch(refused, /re-run/i); assert.match(refused, /push a new commit to this pull request to publish again/);
+  assert.doesNotMatch(refused, /re-run/i); assert.match(refused, /open a new submission pull request from the current `main` to publish again/); assert.doesNotMatch(refused, /push a new commit/);
 });
 test('a stopped run whose base is still main may be re-run by a maintainer, and the push is offered too', () => {
   for (const cause of ['tool', 'cancelled', 'startup', 'no_result', 'quota', 'admission', 'refused']) {
@@ -568,7 +569,7 @@ test('quota: the comment says nothing was checked, it is not a verdict, and what
   const b = notify.buildComment({ outcome: 'incomplete', login: 'contributor', headSha: HEAD, runUrl: RUN_URL, cause: 'quota' });
   assert.ok(b.startsWith(`<!-- forshor-notify:${HEAD}:incomplete -->\n### Not started: submission limit reached`));
   assert.match(b, /@contributor, commit `aaaaaaa` was not checked/); assert.match(b, /not a verdict on your policy/);
-  assert.match(b, /wait for .*earlier verification/i); assert.match(b, /push a new commit/);
+  assert.match(b, /wait for .*earlier verification/i); assert.match(b, /open a new submission pull request from the current `main`/);
   assert.doesNotMatch(b, /You do not need to change anything|ended without a result|by a maintainer/);
   assert.ok(b.includes(`(${RUN_URL})`));
 });
