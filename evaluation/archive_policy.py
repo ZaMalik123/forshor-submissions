@@ -1040,7 +1040,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
             if not boards:                          # e.g. a readout on PhaseTripleProduct: the axis re-prices a board this policy does not enter
                 raise ArchiveRefused(f"this result re-prices no board of a {entry['board']!r} policy")
         if negation is not None:
-            # freeing:audit-fix B2 -- a scratch negation is priced on the standalone board alone (RULE-032, `R:negation-full`): the request it is
+            # freeing:audit-fix B2 -- a scratch negation is priced on the standalone board alone (RULE-032): the request it is
             # archived beside carries that one board, so the entry occupies it and no other
             boards = [b for b in boards if b != "full"]
             if not boards:
