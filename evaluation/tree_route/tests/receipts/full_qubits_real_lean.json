@@ -7,7 +7,7 @@
  "extra": 416,
  "roots": 64,
  "lean": "leanprover/lean4:v4.36.0-rc1",
- "forshorPin": "99f671f8f1d08b25c78e2b51b736c3524e3f9998",
+ "forshorPin": "624ea86ce73cf508fa0906be05190beb9d5f8570",
  "exitCode": 0,
  "errors": 0,
  "axioms": {
@@ -27,5 +27,5 @@
    "propext"
   ]
  },
- "date": "2026-12-06"
+ "date": "2026-12-09"
 }
