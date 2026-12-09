@@ -155,11 +155,14 @@ const CAUSES = {
 
 // A re-run keeps the platform rules the run started with (its workflow file and verifier checkout), and a maintainer's re-run is refused once `main`'s verification
 // rules have changed since the pull request's base. So a re-run is offered only when the pull request's base is still `main`'s tip (`staleBase === false`); otherwise
-// the author is told to push an update, which starts a new check against the current `main`. An unknown base counts as stale.
-const PUSH = 'push a new commit to this pull request (a new commit starts a new check against the current `main`)';
+// the author is told to open a new submission pull request from the current `main`. A push to an existing pull request keeps the base commit the pull request
+// recorded when it was opened, and the verifier is checked out at that base, so a push is checked with the rules of the `main` it was opened from. An unknown
+// base counts as stale.
+const PUSH = 'push a new commit to this pull request';
+const NEW_PR = 'open a new submission pull request from the current `main` (a new commit on this pull request is checked with the rules of the `main` it was opened from, which may be older)';
 const again = (staleBase, runUrl) => (staleBase === false
   ? `ask a maintainer to re-run [this run](${runUrl}), or ${PUSH}`
-  : PUSH);
+  : NEW_PR);
 const markerOf = (headSha, outcome) => `<!-- forshor-notify:${headSha}:${outcome} -->`;
 const statusMarkerOf = headSha => `<!-- forshor-status:${headSha} -->`;
 
@@ -266,7 +269,7 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, s
       + `${hello}verification for commit \`${sha7(headSha)}\` reached ${what}. **This is not a verdict on your policy.**\n\n`
       + (cause === 'memory' ? "We're working towards supporting submissions that need more memory.\n" : '')
       + `${fenced}\nYou do not need to rewrite your policy solely because of this message. `
-      + (staleBase === false ? `A maintainer can retry verification when more capacity is available. To verify again now, ${PUSH}.` : `To verify again, ${PUSH}.`)
+      + (staleBase === false ? `A maintainer can retry verification when more capacity is available. To verify again now, ${PUSH}.` : `To verify again, ${NEW_PR}.`)
       + `\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'approval') {
@@ -297,9 +300,9 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, s
     return `${marker}\n### Publication refused\n\n`
       + `${hello}Lean verification passed for commit \`${sha7(headSha)}\`, but the publisher refused to publish it${label === 'unknown' ? '' : ` (stage: ${label})`}. `
       + '**This is not a verdict on your proofs.**\n'
-      + `${fenced}\nIf the reason names something in your policy, such as its error budget or format, fix it and push a new commit to this pull request. `
+      + `${fenced}\nIf the reason names something in your policy, such as its error budget or format, fix it and ${staleBase === false ? PUSH : NEW_PR}. `
       + 'If it names the platform (a pin, evidence or the publisher), there is nothing for you to change; '
-      + (staleBase === false ? `a maintainer can re-run [the run](${runUrl}) once that is fixed. ` : 'once that is fixed, push a new commit to this pull request to publish again. ')
+      + (staleBase === false ? `a maintainer can re-run [the run](${runUrl}) once that is fixed. ` : 'once that is fixed, open a new submission pull request from the current `main` to publish again. ')
       + `Published results are unchanged.\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'publication') {
@@ -312,7 +315,7 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, s
     return `${marker}\n### Verification out of date\n\n`
       + `${hello}commit \`${sha7(headSha)}\` passed Lean verification, but the platform's verification rules changed on \`main\` while it was being checked, `
       + 'so the result cannot be published as it stands. **This is not a verdict on your policy.**\n\n'
-      + `To verify against the current \`main\`, ${PUSH}. `
+      + 'To verify against the current `main`, open a new submission pull request (a new commit on this pull request keeps the base it was opened from, so it would be out of date again). '
       + `Nothing in your policy needs to change. Published results are unchanged.\n\n[Publication run](${runUrl})\n`;
   }
   if (cause === 'deterministic') {
