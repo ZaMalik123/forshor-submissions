@@ -157,6 +157,65 @@ test('a measured document with a compiled design passes the ordinary-export gate
   await assert.rejects(accepted({ schema: 'forshor.policy-submission-semiclassical/v1', submitted_readout: 'coherent', submitted_full_run: design }), /submitted_full_run/);
 }));
 
+const COHERENT = 'forshor.policy-submission/v1';
+const MEASURED = 'forshor.policy-submission-semiclassical/v1';
+const DESIGN = { schema: 'forshor.full-run-selection/v1', design: { schema: 'forshor.design-local/v1', qft: { exponent: {} } } };
+
+test('a coherent document that names the coherent readout passes the ordinary-export gate with a compiled design', () => fixture(async f => {
+  const receipt = { ...f.input.identity, runId: '123', runAttempt: 2, pullRequest: 12 };
+  const base = `results/policy-submissions/${HEAD}`;
+  const entry = { policy_id: HEAD, path: base, source: { repository: 'zapatacomputing/forshor-submissions', run_id: '123', pr_number: 12 } };
+  const accepted = printed => { f.verification.printed = printed;
+    const readJson = async (g, c, name) => name.startsWith('leaderboard/') ? { schema: 'forshor.policy-archive/v1', policies: [entry] }
+      : { ...f.verification, ciVerification: receipt };
+    return policy.accepted({ ...f.input, readJson }); };
+  // accepted: the coherent schema with its own readout marker and an object selection; the measured one as before
+  await assert.doesNotReject(accepted({ schema: COHERENT, submitted_readout: 'coherent', submitted_full_run: DESIGN }));
+  await assert.doesNotReject(accepted({ schema: COHERENT, submitted_readout: 'coherent', submitted_full_run: { schema: 'forshor.full-run-selection/v1' } }));
+  await assert.doesNotReject(accepted({ schema: MEASURED, submitted_readout: 'semiclassical', submitted_full_run: DESIGN }));
+  // a document without a compiled selection passes whatever its schema or marker
+  for (const printed of [{ schema: COHERENT, submitted_readout: 'coherent' }, { schema: COHERENT }, { schema: MEASURED, submitted_readout: 'semiclassical' }, {}])
+    await assert.doesNotReject(accepted(printed));
+  // still refused: an unknown schema, a schema paired with the other schema's marker, a missing, malformed or foreign marker
+  const refused = [
+    { schema: 'forshor.other-submission/v1', submitted_readout: 'coherent' },
+    { schema: 'forshor.other-submission/v1', submitted_readout: 'semiclassical' },
+    { schema: 'forshor.ptp-policy-submission/v1', submitted_readout: 'coherent' },
+    { schema: 'forshor.tree-policy-submission/v1', submitted_readout: 'coherent' },
+    { schema: undefined, submitted_readout: 'coherent' },
+    { schema: MEASURED, submitted_readout: 'coherent' },
+    { schema: MEASURED, submitted_readout: 'foreign' },
+    { schema: MEASURED },
+    { schema: COHERENT, submitted_readout: 'semiclassical' },
+    { schema: COHERENT, submitted_readout: 'Coherent' },
+    { schema: COHERENT, submitted_readout: 'foreign' },
+    { schema: COHERENT, submitted_readout: null },
+    { schema: COHERENT, submitted_readout: 7 },
+    { schema: COHERENT, submitted_readout: ['coherent'] },
+    { schema: COHERENT },
+  ];
+  for (const doc of refused)
+    await assert.rejects(accepted({ ...doc, submitted_full_run: DESIGN }), /Compiled submitted_full_run is accepted only on the semiclassical readout document or the coherent readout document/, JSON.stringify(doc));
+  // the selection of a coherent document is an object
+  for (const submitted_full_run of [null, 'malformed', 7, [DESIGN], true])
+    await assert.rejects(accepted({ schema: COHERENT, submitted_readout: 'coherent', submitted_full_run }), /submitted_full_run/);
+}));
+
+for (const reused of [false, true]) test(`a ${reused ? 'reused receipt' : 'fresh artifact'} with a coherent design prepares publication; a foreign marker does not`, () => fixture(async f => {
+  const receipt = { ...f.input.identity, runId: '123', runAttempt: 2, pullRequest: 12 };
+  const attempt = async printed => {
+    f.verification.printed = printed;
+    f.write();
+    if (reused) f.input.recovered = { verification: f.verification, receipt, base: `results/policy-submissions/${HEAD}` };
+    return policy.prepare(f.input);
+  };
+  await assert.rejects(attempt({ schema: COHERENT, submitted_readout: 'semiclassical', submitted_full_run: DESIGN }), /submitted_full_run/);
+  assert.ok(!fs.existsSync('evaluation-metadata.json'));
+  await assert.doesNotReject(attempt({ schema: COHERENT, submitted_readout: 'coherent', submitted_full_run: DESIGN }));
+  assert.equal(JSON.parse(fs.readFileSync('evaluation-metadata.json')).kind, 'policy');
+  assert.deepEqual(JSON.parse(fs.readFileSync('artifacts/verification.json')).printed.submitted_full_run, DESIGN);
+}));
+
 for (const field of ['login', 'leanSource', 'leanSha256', 'digest']) {
   test(`a forged policy ${field} cannot reach publication`, () => fixture(async f => {
     f.verification[field] = 'forged'; f.write();
