@@ -45,14 +45,29 @@ prices by default -- so every row already on the branch keeps exactly the keys i
                 catalyticB2 `fullPrimitive` axis) or the compiled `forshor.phase-leaf/v1` object that was priced -- the
                 publish request's `archive.leaf` (`export_v2.pp_leaf_overlay` on the PhaseProduct board and
                 `export_v2.full_leaf_overlay` on the full board: the leaf re-prices BOTH boards, so a leaf version of the
-                same tables is a variant row of its own, keyed by participant, policy digest and leaf)
+                same tables is a variant row of its own, keyed by participant, policy digest and leaf). A
+                PhaseTripleProduct policy may carry a leaf too: its entry names the board `ptp` alone, and a participant's
+                plain entry and leaf entries of one policy coexist (a leaf declared twice is a repeat)
     adder       absent (the legacy price of a shifted add) or `"sliced"`: the policy declared the bit-sliced adder
                 (`def slicedAdd : Bool := true`, `scripts/ci/policy_source.py`) and every panel was priced with it -- the
                 publish request's `archive.adder` (`export_v2.sliced_add_overlay`, PhaseProduct only, the pp and full boards,
                 all four deltas). A participant may hold a legacy row AND a sliced row of one policy and readout: the adder
                 style is part of what a repeat is, so the second price of a policy is not a repeat, and the variant rules
                 below apply among rows of one adder style only (the sliced price re-prices BOTH boards, so a sliced row
-                shares no board with a legacy one)
+                shares no board with a legacy one). The sliced adder is archived beside a comparator selection, an aqft
+                driver, a full-board primitive or a standalone primitive as well as beside a readout and a QFT design (not
+                beside a synthesis method), and for a PhaseTripleProduct policy as an entry of its own board
+    negation    absent (the default price of a negation) or `"scratch"`: the policy declared the one-qubit scratch negation.
+                Recorded only when set (`KIND_DEFAULT_EXT`, `AXIS_BOARD_EXT`: tables of their own, so the three tables above
+                keep their contents); it prices every board, so a participant may hold a default row and a scratch-negation
+                row of one policy and the variant rules apply among rows of one negation style only, as for the adder
+    steps       absent, or the catalytic phase-product steps a COMPOSED row was priced with (freeing:A1/C2/C3/H7/E1,
+                `export_v2.steps_compose`): `{step: {"backend": "catalytic", "max_error": <the declared ceiling>}}` for each of
+                Steps 1, 2, 4, 5 that is catalytic. Recorded only when set (`KIND_DEFAULT_EXT`): the steps are priced on the
+                full order-finding run alone (`AXIS_BOARD_EXT`: "full"), and the request names them nowhere but in its panels, so
+                a hybrid, a driver, a catalyticB2 or an expected price with steps was the same archive key as the one
+                without. The plain measured reference run's own steps (`readout_qft_overlay`, before the composer) record nothing,
+                as they never did. `steps_of_request` reads the key off the request's panels.
 
 `intake_v2.publish_verification` passes all three at the archive call site, `comparator` when, and only when, it
 publishes a hybrid, and `aqft` when, and only when, it publishes a driver (so every other call is the one it has always been). Before that it passed none, so a published MEASURED
@@ -89,7 +104,7 @@ An entry says WHICH result was archived; it has never carried the number, and `c
 uncollapsible -- no bare `T` field, `tKind` plus exactly one of `tDeterministic` / `tExpectedAdaptive` (`primitive_overlay.py:212-217`). A bare `T` on an index
 entry would undo that here, in the one place the result is kept forever. So a primitive-bearing entry records `tKind` -- the overlay's own per-site axis, under
 the overlay's own name (the per-site axis keeps the short key because it is the one that is structurally enforced and reaches
-production) -- and no number at all. `write_policy` admits the four axes above and nothing else.
+production) -- and no number at all. `write_policy` admits the axes above and nothing else.
 """
 from __future__ import annotations
 
@@ -134,6 +149,15 @@ KIND_DEFAULT = {"readout": "coherent", "primitive": None, "design": None, "compa
 #: `"sliced"` (`export_v2.request.SLICED_ADDER`, the publish request's `archive.adder`).
 ADDER_SLICED = "sliced"
 ADDERS = (None, ADDER_SLICED)
+#: The negation styles an entry may record (the `negation` axis, `KIND_DEFAULT_EXT`): the default price is the absence of
+#: the key, the one-qubit scratch negation is `"scratch"`.
+NEGATION_SCRATCH = "scratch"
+NEGATIONS = (None, NEGATION_SCRATCH)
+# freeing:steps begin
+#: The catalytic phase-product steps an entry may record (the `steps` axis, `KIND_DEFAULT_EXT`): each catalytic step of Steps 1, 2, 4, 5 with
+#: its declared ceiling. The default is no key at all.
+STEP_NAMES = ("step1", "step2", "step4", "step5")
+# freeing:steps end
 READOUTS = ("coherent", "semiclassical")
 #: The synthesis primitives `export_v2.primitive_overlay` prices standalone, and WHICH KIND OF NUMBER each one's T is:
 #: catalyticB2 charges every phase site the worst-case full-width carry path, so its T is DETERMINISTIC; adaptiveB3
@@ -142,6 +166,11 @@ READOUTS = ("coherent", "semiclassical")
 #: document and is priced by the engine itself. Pinned against the overlay's own `PRIMITIVE_OF` and the `kind` its
 #: `project` returns, so the two cannot drift.
 PRIMITIVE_T_SITE_KIND = {"catalyticB2": "deterministic", "adaptiveB3": "expectedAdaptive"}
+#: The kind of T of an entry that records BOTH a `catalyticB2` primitive and a synthesis method (freeing:audit-fix B3): the primitive prices a
+#: deterministic base (`fullRun.expected.baseT`) and the method's terms add an expectation to it (`expected.terms`), so the entry's T is neither
+#: the primitive's `deterministic` nor the method's `expected` alone. It is its own value, never one of the other two, so no entry already
+#: archived (each records a primitive or a synthesis, never both) can carry it, and the one durable record never says the pair is either claim.
+MIXED_T_KIND = "deterministicPlusExpected"
 #: The boards a submission's rows occupy, by the board its policy is priced on: a PhaseProduct policy enters its own
 #: standalone board and the full order-finding board, a PhaseTripleProduct policy only its own (AGENTS.md, "A
 #: submission"). An index entry written before `board` was recorded falls back to the PhaseProduct pair, which is what
@@ -157,6 +186,11 @@ BOARD_SETS = (["full", "pp"], ["full"], ["pp"], ["ptp"])
 #: re-price carry the same rows under either result, which is exactly why a variant surrenders them to the earlier entry.
 AXIS_BOARD = {"readout": "full", "design": "full", "primitive": "standalone", "comparator": "full", "synthesis": "full",
               "fullPrimitive": "both", "aqft": "full", "leaf": "both", "adder": "all"}
+#: Axes added after `KIND_DEFAULT`, `AXIS_BOARD` and `AXIS_BOARDS` were fixed: their own tables, so those three (and the
+#: `entry_kind` of every entry written before) stay as they were. An entry names such an axis only when it declares it;
+#: `entry_kind` returns the key only for an entry that has it. `axis_board` reads both tables.
+KIND_DEFAULT_EXT = {"negation": None, "steps": None}      # freeing:steps
+AXIS_BOARD_EXT = {"negation": "all", "steps": "full"}
 #: The boards an `AXIS_BOARD` value re-prices: the PhaseProduct leaf, and the full-board primitive (catalyticB2 re-prices
 #: the PhaseProduct row at every delta as well as the full run), re-price the standalone row and the full run alike, and
 #: `"all"` (the adder style) does too, because a shifted add is priced on both.
@@ -166,12 +200,23 @@ AXIS_BOARDS = {"full": ("full",), "standalone": ("standalone",), "both": ("full"
 #: the intake (`phase_leaf.leaf_of_selection`) and re-derived by the request (`request.archive_leaf_of`).
 LEAF_SCHEMA = "forshor.phase-leaf/v1"
 LEAF_FORMS = ("rotations", "cma")
+#: The boards whose policies may carry a compiled leaf: the PhaseProduct board and the PhaseTripleProduct board.
+LEAF_BOARDS = ("pp", "ptp")
+#: The boards whose policies may declare the bit-sliced adder, and the axes a PhaseTripleProduct entry that declares a leaf,
+#: the sliced adder or the scratch negation may also differ on (those three only: the other axes re-price the full run
+#: or are priced on the PhaseProduct board).
+ADDER_BOARDS = ("pp", "ptp")
+PTP_OPTION_AXES = ("leaf", "adder", "negation")
 #: The synthesis methods (`export_v2.fallback_overlay.METHODS`) and the sites a synthesis result is keyed by: its
 #: RESOLVED per-site methods (`fallback_overlay.duplicate_key`), so a global method and the same method named at every
 #: site are one result, and a selection that resolves to Ross-Selinger everywhere is no result at all.
 SYNTHESIS_METHODS = ("ross_selinger", "fallback", "mixed_fallback", "direct")
 SYNTHESIS_SITES = {"reference": ("data", "work", "scratch", "step1", "step2", "step4", "step5", "rest"),
                    "hybrid": ("data", "work", "comparator", "step1", "step2", "step4", "step5", "rest")}
+#: The one site a coherent route adds (the exponent register's inverse QFT). A coherent-route key names it only when the design does
+#: (`export_v2.coherent_synthesis.duplicate_key`), so every key written before is still a key of `SYNTHESIS_SITES` alone; the
+#: archive accepts either spelling of a route's sites (freeing:G2).
+SYNTHESIS_EXPONENT_SITE = "exponent"
 #: The primitive priced on the FULL board (`export_v2.full_board_primitive`, the publish request's
 #: `archive.primitive`), a different axis from the standalone `primitive` above: it re-prices the full run and leaves the
 #: standalone row alone. Recorded with the kind of number its T is, as the standalone axis is (`fullPrimitiveTKind`).
@@ -188,6 +233,13 @@ HYBRID_COMPARATOR = "HRS-PP-hybrid"
 COMPARATOR_SELECTION_KEYS = ("comparator", "readout", "approx_ct", "scaled_route", "design")
 #: The optional key of a selection that declared the flag-carry Step 3, and its one value.
 COMPARATOR_STEP3_KEY, COMPARATOR_STEP3_FLAG = "step3", "flag_carry"
+#: The optional keys a comparator selection may carry besides `COMPARATOR_SELECTION_KEYS`, each with the predicate its value
+#: must satisfy. This registry is the one list the shape check (`_comparator_shape`) and the writer (`write_policy`) read: a
+#: key registered here is accepted, stored with the selection and returned by `entry_kind`; a key that is registered
+#: nowhere is refused by both. Registration order is the order of the keys inside a stored selection, after the required ones.
+COMPARATOR_OPTIONAL_KEYS: Dict[str, Callable[[Any], bool]] = {
+    COMPARATOR_STEP3_KEY: lambda value: value == COMPARATOR_STEP3_FLAG,
+}
 SCALED_ROUTES = ("A", "B-Y", "B-ext", "B-pp")
 #: Price fields an index entry must never carry. `T` / `rankedT` because `primitive_overlay` makes deterministic and
 #: expected-adaptive T structurally uncollapsible and a bare field would undo it here; `ranked_upper_T` because an
@@ -293,13 +345,14 @@ def _design_shape(design: Optional[Dict[str, Any]]) -> bool:
 
 def _comparator_shape(selection: Optional[Dict[str, Any]], readout: Optional[str] = None) -> bool:
     """Shape only, as `_design_shape`: None (the scratch comparator) or the hybrid's selection with exactly its keys, whose
-    readout is the entry's own readout axis. The VALUES were bound by `comparator_overlay.bind_compiled_hybrid`."""
+    readout is the entry's own readout axis. The VALUES were bound by `comparator_overlay.bind_compiled_hybrid`. The keys are the
+    required ones plus those of `COMPARATOR_OPTIONAL_KEYS` that the selection carries, each holding a value its predicate accepts."""
     if selection is None:
         return True
-    step3 = isinstance(selection, dict) and COMPARATOR_STEP3_KEY in selection
-    keys = COMPARATOR_SELECTION_KEYS + ((COMPARATOR_STEP3_KEY,) if step3 else ())
+    optional = tuple(key for key in COMPARATOR_OPTIONAL_KEYS if isinstance(selection, dict) and key in selection)
+    keys = COMPARATOR_SELECTION_KEYS + optional
     return (isinstance(selection, dict) and tuple(sorted(selection)) == tuple(sorted(keys))
-            and (not step3 or selection[COMPARATOR_STEP3_KEY] == COMPARATOR_STEP3_FLAG)
+            and all(COMPARATOR_OPTIONAL_KEYS[key](selection[key]) for key in optional)
             and selection["comparator"] == HYBRID_COMPARATOR and selection["readout"] in READOUTS
             and (readout is None or selection["readout"] == readout)
             and selection["scaled_route"] in SCALED_ROUTES
@@ -324,10 +377,10 @@ def _aqft_shape(driver: Optional[Dict[str, Any]]) -> bool:
 
 
 def _kind_text(kind: Dict[str, Any]) -> str:
-    """A result kind as the refusals have always printed it: the comparator, synthesis, full-board primitive, aqft and adder
+    """A result kind as the refusals have always printed it: the comparator, synthesis, full-board primitive, aqft, leaf, adder and negation
     axes are named only when they are not the default, so a refusal on every other entry reads exactly as before."""
     return str({k: v for k, v in kind.items() if k not in ("comparator", "synthesis", "fullPrimitive", "aqft", "leaf",
-                                                       "adder")
+                                                       "adder", "negation", "steps")
                 or v is not None})
 
 
@@ -353,16 +406,138 @@ def _leaf_shape(leaf: Optional[Dict[str, Any]]) -> bool:
 
 def _synthesis_shape(synthesis: Optional[Dict[str, Any]]) -> bool:
     """Shape only: None (every site Ross-Selinger) or one route's sites each mapped to a method, not all Ross-Selinger."""
-    return synthesis is None or (isinstance(synthesis, dict) and any(set(synthesis) == set(v) for v in SYNTHESIS_SITES.values())
+    return synthesis is None or (isinstance(synthesis, dict)
+                                 and any(set(synthesis) in (set(v), set(v) | {SYNTHESIS_EXPONENT_SITE}) for v in SYNTHESIS_SITES.values())
                                  and all(m in SYNTHESIS_METHODS for m in synthesis.values())
                                  and any(m != "ross_selinger" for m in synthesis.values()))
+
+
+def _steps_shape(steps: Optional[Dict[str, Any]]) -> bool:       # freeing:steps
+    """Shape only: None or a non-empty mapping of some of `STEP_NAMES` to `{"backend": "catalytic", "max_error": <ceiling text>}`."""
+    return steps is None or (isinstance(steps, dict) and bool(steps) and set(steps) <= set(STEP_NAMES)
+                             and all(isinstance(v, dict) and set(v) == {"backend", "max_error"} and v["backend"] == "catalytic"
+                                     and isinstance(v["max_error"], str) and bool(v["max_error"]) for v in steps.values()))
+
+
+# freeing:steps begin
+#: The delta every full-run option is priced at (`export_v2.mapping.DESIGN_DELTA`): the full-board panels of the other deltas carry the design-free
+#: substitute price, so the options are read off this one panel.
+DESIGN_DELTA = "1e-2"
+
+
+def _full_run_blocks(request: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The `fullRun` block of the full-board panel at `DESIGN_DELTA` of a publish request (`export_v2.request`'s dict, the publisher's input)."""
+    return [(p.get("panel") or {}).get("fullRun") or {} for p in request.get("priced", []) if p.get("board") == "full" and p.get("delta") == DESIGN_DELTA]
+
+
+def _one_of(values: List[Any], what: str) -> Any:
+    """The one value every panel of a request states (a request prices one result on all its panels), or a refusal."""
+    first = values[0] if values else None
+    if any(v != first for v in values):
+        raise ArchiveRefused(f"the panels of one request disagree on {what}")
+    return first
+
+
+def steps_of_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The `steps` axis of a publish request, read off its full-board panels: the catalytic phase-product steps of a COMPOSED price --
+    a hybrid's (`fullRun.hybrid.phaseSteps`), a driver's (`fullRun.aqft.design.phaseSteps`), or the measured reference run's beside
+    catalyticB2 or an expected price (`fullRun.readoutQft.phaseSteps` with `fullRun.primitive` / `fullRun.expected`) -- or None. The
+    measured reference run's own steps without either (the price that existed before the composer) record nothing, as they never did."""
+    found = []
+    for run in _full_run_blocks(request):
+        block = ((run.get("hybrid") or {}).get("phaseSteps") or ((run.get("aqft") or {}).get("design") or {}).get("phaseSteps")
+                 or ((run.get("readoutQft") or {}).get("phaseSteps") if (run.get("primitive") or run.get("expected")) else None))
+        steps = {name: {"backend": x["backend"], "max_error": x["maxError"]} for name, x in ((block or {}).get("steps") or {}).items()
+                 if x.get("backend") == "catalytic" and x.get("maxError")}
+        found.append({n: steps[n] for n in STEP_NAMES if n in steps} or None)
+    return _one_of(found, "its catalytic steps")
+
+
+def synthesis_of_request(request: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The `synthesis` axis (`fallback_overlay.duplicate_key`): the RESOLVED method of every site the route offers, from the full panel's
+    declared fields (`fullRun.synthesis.design`: a global method and per-site overrides), or None for Ross-Selinger everywhere."""
+    found = []
+    for run in _full_run_blocks(request):
+        design = (run.get("synthesis") or {}).get("design")
+        if design is None:
+            found.append(None)
+            continue
+        route = "hybrid" if run.get("hybrid") else "reference"
+        sites = SYNTHESIS_SITES[route] + ((SYNTHESIS_EXPONENT_SITE,) if SYNTHESIS_EXPONENT_SITE in (design.get("sites") or {}) else ())
+        glob = design.get("global") or "ross_selinger"
+        resolved = {site: (design.get("sites") or {}).get(site, glob) for site in sites}
+        found.append(None if all(m == "ross_selinger" for m in resolved.values()) else dict(sorted(resolved.items())))
+    return _one_of(found, "its synthesis methods")
+
+
+def design_of_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The QFT `design` axis (`full_run_design.design_of`: the touched families, and the catalytic steps joined flat beside them) of a request that
+    prices a design on the reference run: off the families of the measured, coherent or driver block at `DESIGN_DELTA`. A hybrid's design is the
+    comparator selection's (`archive.comparator.design`), so it returns None there."""
+    found = []
+    for run in _full_run_blocks(request):
+        block = None if run.get("hybrid") else (run.get("readoutQft") or run.get("qft") or (run.get("aqft") or {}).get("design"))
+        design: Dict[str, Any] = {}
+        for family, x in ((block or {}).get("families") or {}).items():
+            if x.get("backend") == "catalytic" or x.get("target") == "approximate":
+                design[family] = {"backend": x["backend"], "target": x["target"], **({"max_error": x["maxError"]} if x.get("maxError") else {})}
+        for step, x in (((block or {}).get("phaseSteps") or {}).get("steps") or {}).items():
+            if x.get("backend") == "catalytic" and x.get("maxError"):
+                design[step] = {"backend": "catalytic", "max_error": x["maxError"]}
+        found.append(dict(sorted(design.items())) or None)
+    return _one_of(found, "its QFT design")
+
+
+def leaf_of_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The `leaf` axis: the declaration a leaf price names (the compiled `forshor.phase-leaf/v1` object), from the first panel that has one."""
+    for p in request.get("priced", []):
+        panel = p.get("panel") or {}
+        block = (panel.get("fullRun") or {}).get("leaf") if p.get("board") == "full" else panel.get("leaf")
+        if block:
+            params = block.get("params") or {}
+            if block["form"] == "rotations":
+                return {"schema": LEAF_SCHEMA, "form": "rotations", "method": block["method"]}
+            return {"schema": LEAF_SCHEMA, "form": "cma", "max_error": params["maxError"],
+                    **({"max_leaf_bits": params["maxLeafBits"]} if params.get("maxLeafBits") is not None else {}),
+                    **({"rest": params["rest"]} if params.get("rest") is not None else {})}
+    return None
+
+
+def axes_of_request(request: Dict[str, Any]) -> Dict[str, Any]:
+    """The `write_policy` / `plan_readout_variant` keywords a publish request determines, so an archive entry can be written from the very request
+    the publisher is sent: `readout`, `comparator`, `full_primitive`, `aqft`, `adder`, `negation`, `steps`, `synthesis`, `leaf` and `design` (a key is
+    present only when the request sets it). `design` and `synthesis` are read back off the priced panels as `full_run_design.design_of` and
+    `fallback_overlay.duplicate_key` produce them from the declaration; the intake passes the declaration's own, which these are checked against."""
+    archive = request.get("archive") or {}
+    out: Dict[str, Any] = {"readout": "semiclassical" if (request.get("submission") or {}).get("verification", {}).get("readout") else "coherent"}
+    if archive.get("comparator") is not None:
+        out["comparator"] = archive["comparator"]
+    if archive.get("primitive") is not None:
+        out["full_primitive"] = {"catalytic-b2": "catalyticB2"}[archive["primitive"]["backend"]]
+    for key, name in (("aqft", "aqft"), ("adder", "adder"), ("negation", "negation")):
+        if archive.get(key) is not None:
+            out[name] = archive[key]
+    for name, value in (("steps", steps_of_request(request)), ("synthesis", synthesis_of_request(request)), ("leaf", leaf_of_request(request)),
+                        ("design", design_of_request(request))):
+        if value is not None:
+            out[name] = value
+    return out
+# freeing:steps end
 
 
 def entry_kind(entry: Dict[str, Any]) -> Dict[str, Any]:
     """Which result an archived entry records, on every axis the archive admits (`KIND_DEFAULT`). A legacy entry names
     none of them and means the coherent readout, the default `rossSelinger` primitive and no QFT design -- which is what
-    every row already on the branch is -- so reading one never needs a backfill."""
-    return {axis: entry.get(axis, default) for axis, default in KIND_DEFAULT.items()}
+    every row already on the branch is -- so reading one never needs a backfill. An axis of `KIND_DEFAULT_EXT` is part of the
+    result only for an entry that records it, so the dict of every other entry is the one above and nothing more."""
+    kind = {axis: entry.get(axis, default) for axis, default in KIND_DEFAULT.items()}
+    kind.update({axis: entry[axis] for axis in KIND_DEFAULT_EXT if axis in entry})
+    return kind
+
+
+def axis_board(axis: str) -> str:
+    """The `AXIS_BOARD` value of a result axis, from `AXIS_BOARD` or, for an axis added later, `AXIS_BOARD_EXT`."""
+    return AXIS_BOARD[axis] if axis in AXIS_BOARD else AXIS_BOARD_EXT[axis]
 
 
 def entry_boards(entry: Dict[str, Any]) -> List[str]:
@@ -374,12 +549,13 @@ def entry_boards(entry: Dict[str, Any]) -> List[str]:
 def variant_boards(board: str, asked: Dict[str, Any], other: Dict[str, Any]) -> List[str]:
     """The boards of a `board` policy whose rows DIFFER between result kinds `asked` and `other`, in board order.
 
-    Read off `AXIS_BOARD` rather than hard-coded, so each axis surrenders the right half: a readout or a QFT design
+    Read off `AXIS_BOARD` (and `AXIS_BOARD_EXT`) rather than hard-coded, so each axis surrenders the right half: a readout or a QFT design
     re-prices the full run and leaves the standalone row alone (the readout variant rule), while a synthesis primitive re-prices
     the standalone row and leaves the full run alone -- the same rule with the two boards exchanged, because the full
     order-finding board takes no primitive. The boards NOT in this list carry the same rows under both kinds, so the
     earlier entry keeps them and the later one is a variant of it."""
-    where = {b for axis in KIND_DEFAULT if asked.get(axis) != other.get(axis) for b in AXIS_BOARDS[AXIS_BOARD[axis]]}
+    where = {b for axis in (*KIND_DEFAULT, *KIND_DEFAULT_EXT) if asked.get(axis) != other.get(axis)
+             for b in AXIS_BOARDS[axis_board(axis)]}
     return [b for b in BOARDS_OF.get(board, ["pp", "full"]) if ("full" if b == "full" else "standalone") in where]
 
 
@@ -407,14 +583,27 @@ def check_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
         raise ArchiveRefused(f"unknown route {entry['route']!r}: an entry records `route` only for {list(ROUTES[1:])}, "
                              f"and a {ROUTE_DEFAULT} as no key at all")
     primitive = entry.get("primitive")
-    if primitive is not None and entry.get("tKind") != PRIMITIVE_T_SITE_KIND.get(primitive):
+    synthesis = entry.get("synthesis")
+    if primitive is not None and synthesis is not None:
+        if primitive != "catalyticB2" or entry.get("tKind") != MIXED_T_KIND:
+            raise ArchiveRefused(f"a synthesis result beside {primitive} is a {MIXED_T_KIND!r} T (the primitive's deterministic base plus the "
+                                 "method's expectation) and only `catalyticB2` has such a base: it records that kind and nothing else")
+    elif primitive is not None and entry.get("tKind") != PRIMITIVE_T_SITE_KIND.get(primitive):
         raise ArchiveRefused(f"{primitive} prices a {PRIMITIVE_T_SITE_KIND.get(primitive)!r} T, not a "
                              f"{entry.get('tKind')!r} one; a deterministic and an expected T are never the same claim")
-    if entry.get("synthesis") is not None and (primitive is not None or entry.get("tKind") != "expected"):
+    elif synthesis is not None and entry.get("tKind") != "expected":
         raise ArchiveRefused("a synthesis result is an expected T: it records tKind 'expected' and no primitive")
+    if primitive is None and entry.get("tKind") == MIXED_T_KIND:
+        raise ArchiveRefused(f"tKind {MIXED_T_KIND!r} belongs to an entry that records both a primitive and a synthesis method")
     if "adder" in entry and entry["adder"] != ADDER_SLICED:
         raise ArchiveRefused(f"unknown adder style {entry['adder']!r}: an entry records `adder` only as {ADDER_SLICED!r}, "
                              "and the legacy price as no key at all")
+    if "negation" in entry and entry["negation"] != NEGATION_SCRATCH:
+        raise ArchiveRefused(f"unknown negation style {entry['negation']!r}: an entry records `negation` only as {NEGATION_SCRATCH!r}, "
+                             "and the default as no key at all")
+    if "steps" in entry and not _steps_shape(entry["steps"]):       # freeing:steps
+        raise ArchiveRefused(f"unknown catalytic steps {entry['steps']!r}: an entry records `steps` only as the catalytic steps that were priced "
+                             f"({list(STEP_NAMES)} with their ceilings), and the plain run as no key at all")
     return entry
 
 
@@ -427,7 +616,10 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
                          full_primitive: Optional[str] = None,
                          aqft: Optional[Dict[str, Any]] = None,
                          leaf: Optional[Dict[str, Any]] = None,
-                         adder: Optional[str] = None, designs_only: bool = False) -> Optional[str]:
+                         adder: Optional[str] = None,
+                         negation: Optional[str] = None,
+                         steps: Optional[Dict[str, Any]] = None,      # freeing:steps
+                         designs_only: bool = False) -> Optional[str]:
     """How this participant's own earlier archived copies of this policy bear on it. Return a prior primitive ID, if any.
 
     `designs_only`: the result names a PhaseProduct-board entry (`phaseProductEntry`), and only this participant's
@@ -455,21 +647,44 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
 
     TWO SENSES OF "PRIMITIVE" MEET HERE and they are different things: the earlier entry a variant derives from,
     which is what this function RETURNS; and the synthesis primitive, which is now one of the axes it compares on
-    and is the `primitive` PARAMETER. The return value is the former."""
+    and is the `primitive` PARAMETER. The return value is the former.
+
+    `leaf` and `adder` are accepted for a PhaseProduct policy and for a PhaseTripleProduct one (`LEAF_BOARDS`, `ADDER_BOARDS`); on a
+    PhaseTripleProduct policy they, and `negation`, are the only axes an entry may differ on (`PTP_OPTION_AXES`). A participant's plain
+    entry and its leaf, sliced-adder or scratch-negation entries of one policy are separate results, as they are on the PhaseProduct
+    board, and a repeat of one declaration is a repeat. `negation` (None or `"scratch"`) is the scratch-negation axis (`KIND_DEFAULT_EXT`):
+    like the adder style it prices every board, so only rows of one negation style are planned among each other.
+    On a PhaseProduct policy the sliced adder composes with every axis except a synthesis method."""
     asked = {"readout": readout, "primitive": primitive, "design": design, "comparator": comparator, "synthesis": synthesis,
              "fullPrimitive": full_primitive, "aqft": aqft, "leaf": leaf, "adder": adder}
+    if negation is not None:
+        asked["negation"] = negation
+    if steps is not None:       # freeing:steps
+        asked["steps"] = steps
+    if not _steps_shape(steps) or (steps is not None and board != "pp"):
+        raise ArchiveRefused(f"unknown catalytic steps: expected the catalytic steps that were priced on a PhaseProduct policy, not {steps!r}")
     if not _leaf_shape(leaf):
         raise ArchiveRefused(f"unknown PhaseProduct leaf: expected the {LEAF_SCHEMA} object that was priced, not {leaf!r}")
-    if leaf is not None and board != "pp":
+    if leaf is not None and board not in LEAF_BOARDS:
         raise ArchiveRefused(f"R:leaf-ptp: a PhaseProduct leaf cannot be archived for the {board!r} board")
     if adder not in ADDERS:
         raise ArchiveRefused(f"unknown adder style {adder!r}: the archive admits {ADDER_SLICED!r} and records the legacy price as no key at all")
-    if adder is not None and (board != "pp" or primitive is not None or comparator is not None or synthesis is not None
-                              or full_primitive is not None or aqft is not None):
-        # The sliced price is a PhaseProduct, pp-and-full option that composes with the readout and a QFT design only
-        # (`R:sliced-*`): the intake refuses the rest, and no such entry is ever written.
+    if negation not in NEGATIONS:
+        raise ArchiveRefused(f"unknown negation style {negation!r}: the archive admits {NEGATION_SCRATCH!r} and records the default as no key at all")
+    if adder is not None and board not in ADDER_BOARDS:
         raise ArchiveRefused("a sliced-adder result is a PhaseProduct entry with no primitive, comparator, synthesis method or aqft driver "
                              "(refused by R:sliced-*); it cannot be archived beside one")
+    if adder is not None and board == "pp" and synthesis is not None:
+        # The sliced price composes with every other PhaseProduct axis; a synthesis method is priced by its own overlay
+        # (`R:sliced-*`), so the pair is not archived.
+        raise ArchiveRefused("a sliced-adder result is a PhaseProduct entry with no synthesis method "
+                             "(refused by R:sliced-*); it cannot be archived beside one")
+    if board == "ptp" and any(asked.get(axis) is not None for axis in PTP_OPTION_AXES) \
+            and any(asked[axis] != KIND_DEFAULT[axis] for axis in KIND_DEFAULT if axis not in PTP_OPTION_AXES):
+        # A PhaseTripleProduct leaf, sliced adder or scratch negation re-prices that board's own rows; the readout design, QFT
+        # design, comparator, synthesis method, primitives and aqft driver are the PhaseProduct board's and the full run's.
+        raise ArchiveRefused(f"a {board!r} entry that declares a leaf, a sliced adder or a scratch negation carries no readout design, primitive, "
+                             "QFT design, comparator, synthesis method, full-board primitive or aqft driver")
     if full_primitive is not None and full_primitive not in FULL_PRIMITIVE_T_KIND:
         raise ArchiveRefused(f"unknown full-board primitive {full_primitive!r}: expected one of {sorted(FULL_PRIMITIVE_T_KIND)}")
     if not _aqft_shape(aqft):
@@ -508,12 +723,14 @@ def plan_readout_variant(index: Dict[str, Any], *, digest: str, login: str, head
                 or not _synthesis_shape(chosen["synthesis"]) \
                 or (chosen["fullPrimitive"] is not None and chosen["fullPrimitive"] not in FULL_PRIMITIVE_T_KIND) \
                 or not _aqft_shape(chosen["aqft"]) or not _leaf_shape(chosen["leaf"]) or chosen["adder"] not in ADDERS \
-                or sorted(boards) not in BOARD_SETS:
+                or chosen.get("negation") not in NEGATIONS or not _steps_shape(chosen.get("steps")) or sorted(boards) not in BOARD_SETS:
             raise ArchiveRefused("unrecognized circuit or boards in published archive entry")
-        if chosen["adder"] != asked["adder"]:
+        if chosen["adder"] != asked["adder"] or chosen.get("negation") != asked.get("negation"):
             # A legacy row and a sliced row of one policy are two prices of it, both of them allowed to a participant: the
             # second is not a repeat, and the two share no board (a shifted add is priced on every board), so each style is
             # planned among its own rows only. The publisher's one-full-board-design-per-readout rule is read per adder style.
+            # The negation style is read the same way: it prices every board, so a scratch-negation row and a default one
+            # are two prices of the policy.
             continue
         # The publisher keys a participant's entries for one policy by their declared leaf as well: a leaf version of
         # the same tables (or another leaf) is its own row on both boards, never a repeat or a variant of this entry, and
@@ -691,7 +908,8 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
                  synthesis: Optional[Dict[str, Any]] = None,
                  full_primitive: Optional[str] = None,
                  aqft: Optional[Dict[str, Any]] = None, route: str = ROUTE_DEFAULT,
-                 leaf: Optional[Dict[str, Any]] = None, adder: Optional[str] = None,
+                 leaf: Optional[Dict[str, Any]] = None, adder: Optional[str] = None, negation: Optional[str] = None,
+                 steps: Optional[Dict[str, Any]] = None,      # freeing:steps
                  check: Optional[Callable[[Dict[str, Any]], None]] = None, pp_entry: Optional[str] = None,
                  retired_ids: Optional[Collection[str]] = None) -> bool:
     """Write the files and the index entry into the checkout. `check`, when given, is called with the planned variant
@@ -707,7 +925,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
 
     `primitive` is the declared synthesis primitive (`PRIMITIVE_T_SITE_KIND`; None is the default `rossSelinger`, which stamps nothing and is recorded as no key) and
     `design` the QFT design that was priced (None is no design). They are the same arrangement as `readout`, one axis each, and the planner now compares on all three:
-    a repeat is the same policy priced the same way throughout. A primitive-bearing entry also records `tKind` -- the overlay's per-site axis, under its own name -- so the one durable record of an `adaptiveB3` price says it is an expectation; it records no number at all, and `check_entry` refuses an entry that would."""
+    a repeat is the same policy priced the same way throughout. `negation` (None or `"scratch"`) is recorded as the key `negation` only when it is set. A primitive-bearing entry also records `tKind` -- the overlay's per-site axis, under its own name -- so the one durable record of an `adaptiveB3` price says it is an expectation; it records no number at all, and `check_entry` refuses an entry that would."""
     if not HEAD.fullmatch(head_sha):
         raise ArchiveRefused("the head commit is not a 40-hex sha")
     if not source.strip():
@@ -726,6 +944,10 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
         entry["route"] = route
     kind = {"readout": readout, "primitive": primitive, "design": design, "comparator": comparator, "synthesis": synthesis,
             "fullPrimitive": full_primitive, "aqft": aqft, "leaf": leaf, "adder": adder}
+    if negation is not None:
+        kind["negation"] = negation
+    if steps is not None:       # freeing:steps
+        kind["steps"] = steps
     index = read_index(checkout)
     old = next((p for p in index["policies"] if p["policy_id"] == head_sha), None)
     if old is not None:
@@ -755,7 +977,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
                                                                     published_ids=published_ids, primitive=primitive, design=design, board=old["board"],
                                                                     comparator=comparator, synthesis=synthesis,
                                                                     full_primitive=full_primitive, aqft=aqft, leaf=leaf,
-                                                                    adder=adder)
+                                                                    adder=adder, negation=negation, steps=steps)
                 except DuplicatePolicy:
                     pass
             if check is not None:
@@ -769,7 +991,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
                                               readout=readout, published_ids=published_ids, primitive=primitive,
                                               design=design, board=entry["board"], comparator=comparator,
                                               synthesis=synthesis, full_primitive=full_primitive, aqft=aqft, leaf=leaf,
-                                              adder=adder, designs_only=pp_entry is not None)
+                                              adder=adder, negation=negation, steps=steps, designs_only=pp_entry is not None)
     except DuplicatePolicy:
         if DUPLICATE_RULES["same_participant"] == "refuse":     # the same readout: the repeat the rules have always refused
             raise
@@ -817,6 +1039,12 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
             boards = variant_boards(entry["board"], kind, {**earlier, "leaf": kind["leaf"]} if parent is not None else earlier)
             if not boards:                          # e.g. a readout on PhaseTripleProduct: the axis re-prices a board this policy does not enter
                 raise ArchiveRefused(f"this result re-prices no board of a {entry['board']!r} policy")
+        if negation is not None:
+            # freeing:audit-fix B2 -- a scratch negation is priced on the standalone board alone (RULE-032): the request it is
+            # archived beside carries that one board, so the entry occupies it and no other
+            boards = [b for b in boards if b != "full"]
+            if not boards:
+                raise ArchiveRefused("a scratch negation is priced on the standalone board alone, and this result enters no such board")
         entry["readout"] = readout
         entry["boards"] = boards
         if primitive is not None:
@@ -825,11 +1053,17 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
         if design is not None:
             entry["design"] = {family: design[family] for family in sorted(design)}
         if comparator is not None:
+            # Every key of the selection is stored: the required ones, then the registered optional ones the selection carries. A
+            # key that is neither is refused, never dropped, so no entry is written without something the submission declared.
+            unknown = sorted(set(comparator) - set(COMPARATOR_SELECTION_KEYS) - set(COMPARATOR_OPTIONAL_KEYS))
+            if unknown:
+                raise ArchiveRefused(f"unknown comparator selection key(s) {unknown}: the archive stores {list(COMPARATOR_SELECTION_KEYS)} "
+                                     f"and the registered optional keys {list(COMPARATOR_OPTIONAL_KEYS)}")
             entry["comparator"] = {key: comparator[key] for key in COMPARATOR_SELECTION_KEYS
-                                   + ((COMPARATOR_STEP3_KEY,) if COMPARATOR_STEP3_KEY in comparator else ())}
+                                   + tuple(key for key in COMPARATOR_OPTIONAL_KEYS if key in comparator)}
         if synthesis is not None:
             entry["synthesis"] = {site: synthesis[site] for site in sorted(synthesis)}
-            entry["tKind"] = "expected"
+            entry["tKind"] = MIXED_T_KIND if primitive is not None else "expected"     # freeing:audit-fix B3
         if full_primitive is not None:
             entry["fullPrimitive"] = full_primitive
             entry["fullPrimitiveTKind"] = FULL_PRIMITIVE_T_KIND[full_primitive]
@@ -839,6 +1073,10 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
             entry["leaf"] = json.loads(json.dumps(leaf))
         if adder is not None:
             entry["adder"] = adder
+        if negation is not None:
+            entry["negation"] = negation
+        if steps is not None:       # freeing:steps
+            entry["steps"] = {step: dict(steps[step]) for step in STEP_NAMES if step in steps}
         if parent is not None:
             entry[PP_ENTRY_KEY] = pp_entry
     check_entry(entry)
@@ -880,6 +1118,7 @@ def archive_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, 
                    full_primitive: Optional[str] = None,
                    aqft: Optional[Dict[str, Any]] = None,
                    route: str = ROUTE_DEFAULT, leaf: Optional[Dict[str, Any]] = None, adder: Optional[str] = None,
+                   negation: Optional[str] = None, steps: Optional[Dict[str, Any]] = None,      # freeing:steps
                    check: Optional[Callable[[Dict[str, Any]], None]] = None, pp_entry: Optional[str] = None,
                    retired_ids: Optional[Collection[str]] = None) -> Dict[str, Any]:
     """Add the policy to `BRANCH` and push, starting each attempt from the branch's current tip (a competing archive push is retried, not merged).
@@ -901,6 +1140,8 @@ def archive_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, 
                             **({"route": route} if route != ROUTE_DEFAULT else {}),
                             **({"leaf": leaf} if leaf is not None else {}),
                             **({"adder": adder} if adder is not None else {}),
+                            **({"negation": negation} if negation is not None else {}),
+                            **({"steps": steps} if steps is not None else {}),      # freeing:steps
                             **({"check": check} if check is not None else {}),
                             **({"pp_entry": pp_entry} if pp_entry is not None else {}),
                             **({"retired_ids": retired_ids} if retired_ids is not None else {})):

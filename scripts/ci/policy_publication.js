@@ -22,13 +22,21 @@ const POLICY_SCHEMA = 'forshor.policy-verification/v1';
 const TREE_SCHEMA = 'forshor.tree-policy-verification/v1';
 const isTreeRecord = verification => verification.schema === TREE_SCHEMA && verification.route === 'tree';
 
-// A compiled per-family QFT design rides only on the semiclassical (measured) document; intake's check_full_run_binding
-// is the real gate for what it may contain. Anywhere else the key means a coherent export carrying a design.
+const COHERENT_SCHEMA = 'forshor.policy-submission/v1';
+
+// A compiled full-run selection (a QFT design, with its comparator and synthesis choices) rides on one of two documents: the
+// semiclassical (measured) one, which names `submitted_readout: "semiclassical"`, and the coherent one (schema
+// `forshor.policy-submission/v1`), which names `submitted_readout: "coherent"`. Each schema is paired with its own readout marker,
+// and the selection itself must be an object. Intake's check_full_run_binding is the gate for what the selection may contain.
+// Any other document that carries the key is refused.
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function requireOrdinaryExport(verification) {
   const printed = verification.printed ?? {};
-  if (Object.hasOwn(printed, 'submitted_full_run')
-      && !(printed.schema === MEASURED_SCHEMA && printed.submitted_readout === 'semiclassical'))
-    throw new Error('Compiled submitted_full_run is accepted only on the semiclassical readout document');
+  if (!Object.hasOwn(printed, 'submitted_full_run')) return;
+  const measured = printed.schema === MEASURED_SCHEMA && printed.submitted_readout === 'semiclassical';
+  const coherent = printed.schema === COHERENT_SCHEMA && printed.submitted_readout === 'coherent' && isPlainObject(printed.submitted_full_run);
+  if (!measured && !coherent)
+    throw new Error('Compiled submitted_full_run is accepted only on the semiclassical readout document or the coherent readout document');
 }
 
 async function content(github, context, path, ref, { strict = false } = {}) {

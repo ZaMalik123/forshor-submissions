@@ -442,15 +442,21 @@ def test_the_same_style_is_still_a_repeat_and_the_variant_rules_hold_within_a_st
 
 def test_the_archive_axis_is_refused_beside_what_the_sliced_price_does_not_compose_with(tmp_path):
     checkout = plain(tmp_path)
-    for kw in ({"primitive": "catalyticB2"}, {"comparator": {"comparator": "x"}}, {"aqft": {"schema": ap.AQFT_SCHEMA}},
-               {"full_primitive": "catalyticB2"}, {"synthesis": {"data": "fallback"}}):
+    for kw in ({"comparator": {"comparator": "x"}}, {"aqft": {"schema": ap.AQFT_SCHEMA}}, {"synthesis": {"data": "fallback"}}):
         with pytest.raises(ap.ArchiveRefused):
             put(checkout, HEAD_A, SRC_A, "08", adder="sliced", **kw)
     with pytest.raises(ap.ArchiveRefused, match="unknown adder style"):
         put(checkout, HEAD_A, SRC_A, "08", adder="legacy")
     assert ap.read_index(checkout)["policies"] == []
+    # the sliced adder is a PhaseProduct and PhaseTripleProduct option; the archive records it beside a primitive too
+    for board in ("pp", "ptp"):
+        assert ap.plan_readout_variant({"policies": []}, digest="d", login="t", head_sha=HEAD_A, readout="coherent", adder="sliced", board=board) is None
     with pytest.raises(ap.ArchiveRefused, match="PhaseProduct entry"):
-        ap.plan_readout_variant({"policies": []}, digest="d", login="t", head_sha=HEAD_A, readout="coherent", adder="sliced", board="ptp")
+        ap.plan_readout_variant({"policies": []}, digest="d", login="t", head_sha=HEAD_A, readout="coherent", adder="sliced", board="full")
+    # freeing:D4 -- beside anything else than the PhaseTripleProduct options (an aqft driver here) a ptp entry is still refused
+    with pytest.raises(ap.ArchiveRefused):
+        ap.plan_readout_variant({"policies": []}, digest="d", login="t", head_sha=HEAD_A, readout="coherent", adder="sliced", board="ptp",
+                                aqft={"schema": ap.AQFT_SCHEMA})
 
 
 def test_an_archived_sliced_entry_reruns_as_the_same_result_and_refuses_another(tmp_path):
