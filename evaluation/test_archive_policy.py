@@ -933,6 +933,48 @@ def test_a_synthesis_entry_records_its_resolution_and_an_expected_t_kind(tmp_pat
         ap.check_entry({"policy_id": HEAD, "synthesis": FALLBACK_ALL, "tKind": "deterministic"})
 
 
+# freeing:audit-fix B3 -- catalyticB2 beside a synthesis method: one mixed T kind, its own key, no existing entry moves
+def test_catalytic_b2_beside_a_synthesis_method_is_archived_with_the_mixed_t_kind_and_nothing_else_moves(tmp_path):
+    """Fails if the pair is refused, is recorded as a deterministic or an expected T alone, or if the primitive-only and the synthesis-only
+    entries stop recording the kinds they have always recorded (an entry already archived keeps its key)."""
+    checkout = plain(tmp_path)
+    with pre_rule():       # the key mechanics of the pair; the entry rule refuses a design beside catalyticB2 (R:pp-input-full-primitive)
+        assert put(checkout, primitive=B2, full_primitive=B2, synthesis=FALLBACK_ALL) is True
+    pair = entry_of(checkout, HEAD)
+    assert pair["primitive"] == B2 and pair["fullPrimitive"] == B2 and pair["synthesis"] == FALLBACK_ALL
+    assert pair["tKind"] == ap.MIXED_T_KIND == "deterministicPlusExpected" and pair["fullPrimitiveTKind"] == "deterministic"
+    assert ap.MIXED_T_KIND not in (*ap.PRIMITIVE_T_SITE_KIND.values(), "expected"), "the mixed kind is distinct from every kind already archived"
+    assert not [k for k in ap.BARE_PRICE_KEYS if k in pair]
+    alone = plain(tmp_path, "alone")
+    put(alone, primitive=B2, full_primitive=B2)
+    assert entry_of(alone, HEAD)["tKind"] == "deterministic"
+    only = plain(tmp_path, "only")
+    with pre_rule():
+        put(only, synthesis=FALLBACK_ALL)
+    assert entry_of(only, HEAD)["tKind"] == "expected"
+
+
+def test_the_mixed_t_kind_is_for_the_pair_alone_and_the_other_primitive_keeps_its_refusal():
+    pair = {"policy_id": HEAD, "primitive": B2, "synthesis": FALLBACK_ALL}
+    assert ap.check_entry({**pair, "tKind": ap.MIXED_T_KIND})["tKind"] == ap.MIXED_T_KIND
+    for kind in ("deterministic", "expected", "expectedAdaptive", None):
+        with pytest.raises(ap.ArchiveRefused, match="deterministicPlusExpected"):
+            ap.check_entry({**pair, **({"tKind": kind} if kind else {})})
+    with pytest.raises(ap.ArchiveRefused, match="only `catalyticB2` has such a base"):
+        ap.check_entry({**pair, "primitive": B3, "tKind": ap.MIXED_T_KIND})
+    for alone in ({"policy_id": HEAD, "primitive": B2}, {"policy_id": HEAD, "synthesis": FALLBACK_ALL}, {"policy_id": HEAD}):
+        with pytest.raises(ap.ArchiveRefused):
+            ap.check_entry({**alone, "tKind": ap.MIXED_T_KIND})
+
+
+def test_the_pair_is_a_repeat_like_any_other_same_readout_result(tmp_path):
+    checkout = plain(tmp_path)
+    with pre_rule():
+        put(checkout, primitive=B2, full_primitive=B2, synthesis=FALLBACK_ALL)
+        with pytest.raises(ap.DuplicatePolicy):
+            put(checkout, verification(SOURCE2), head=HEAD2, source=SOURCE2, primitive=B2, full_primitive=B2, synthesis=dict(FALLBACK_ALL))
+
+
 def test_another_synthesis_resolution_is_a_same_readout_full_board_repeat_like_the_same_one(tmp_path):
     # A synthesis resolution re-prices the full run, so a different resolution next to a same-readout full-board row is
     # refused by the full-board readout rule, and the same resolution by the planner's own comparison.
@@ -1203,3 +1245,52 @@ def test_reused_tree_proofs_carry_the_entrys_axiom_reports_and_forshor_commit(tm
         put(other, dict(verification(), **tree_reuse()))
         with pytest.raises(ap.PPInputRefused, match=why):
             of_put(other, v=dict(child, **bad), pp_entry=HEAD)
+
+
+# ---- the rule-freeing axes beside the PhaseProduct-entry rule (R:pp-input-*)
+
+STEPS_1_5 = {"step1": {"backend": "catalytic", "max_error": "1e-3"}, "step5": {"backend": "catalytic", "max_error": "1e-3"}}
+HYBRID = {"comparator": {"comparator": ap.HYBRID_COMPARATOR, "readout": "semiclassical", "approx_ct": None, "scaled_route": "A", "design": None}}
+
+
+def test_catalytic_steps_beside_the_comparator_are_an_order_finding_design_that_names_its_entry(tmp_path):
+    """Fails if a freed row's design (the comparator carries the steps) is archived without the entry, or if the `steps` key is lost
+    when the design names one: it is recorded on the full-board variant, which `primitiveFrom` points back to the entry."""
+    checkout = plain(tmp_path)
+    put(checkout)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-missing"):
+        of_put(checkout, comparator=HYBRID["comparator"], steps=STEPS_1_5)
+    planned = {}
+    assert of_put(checkout, comparator=HYBRID["comparator"], steps=STEPS_1_5, pp_entry=HEAD, variant=planned) is True
+    assert planned == {"boards": ["full"], "primitiveFrom": HEAD}
+    entry = entry_of(checkout, HEAD2)
+    assert entry["steps"] == STEPS_1_5 and entry[ap.PP_ENTRY_KEY] == HEAD and entry["boards"] == ["full"]
+    assert ap.order_finding_axes(ap.entry_kind(entry)) == ["readout", "comparator"] and entry["readout"] == "semiclassical"
+
+
+def test_scratch_negation_and_the_sliced_adder_are_not_designs_and_take_no_entry(tmp_path):
+    """The `negation` axis re-prices the PhaseProduct row (`AXIS_BOARD_EXT` "all"), so a file with it is a PhaseProduct submission: no entry
+    is needed, and naming one is R:pp-input-unused."""
+    assert ap.order_finding_axes({**ap.KIND_DEFAULT, **{"negation": "scratch"}}) == []
+    assert ap.order_finding_axes({**ap.KIND_DEFAULT, "adder": "sliced"}) == []
+    checkout = plain(tmp_path)
+    assert put(checkout, negation="scratch") is True
+    assert entry_of(checkout, HEAD)["negation"] == "scratch" and ap.PP_ENTRY_KEY not in entry_of(checkout, HEAD)
+    other = plain(tmp_path, "named")
+    put(other)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-input-unused"):
+        put(other, verification(SOURCE2, created="2026-11-09T10:00:00Z"), head=HEAD2, source=SOURCE2, login="other", negation="scratch", pp_entry=HEAD)
+
+
+def test_a_design_beside_the_full_board_primitive_is_refused_at_the_archive_with_or_without_an_entry(tmp_path):
+    """The pair of catalyticB2 and a synthesis method (the mixed T kind), catalyticB2 beside a catalytic step, and the primitive beside the
+    comparator are designs with the full-board primitive: the archive refuses them (R:pp-input-full-primitive) even with the entry named."""
+    for name, kw in (("pair", dict(full_primitive=B2, primitive=B2, synthesis=FALLBACK_ALL)),
+                     ("step", dict(full_primitive=B2, primitive=B2, comparator=COHERENT_HYBRID, steps=STEPS_1_5)),
+                     ("cmp", dict(full_primitive=B2, primitive=B2, comparator=COHERENT_HYBRID))):
+        checkout = plain(tmp_path, name)
+        put(checkout)
+        for extra in ({}, {"pp_entry": HEAD}):
+            with pytest.raises(ap.PPInputRefused, match="R:pp-input-full-primitive"):
+                of_put(checkout, readout="coherent", **kw, **extra)
+        assert [p["policy_id"] for p in ap.read_index(checkout)["policies"]] == [HEAD], name

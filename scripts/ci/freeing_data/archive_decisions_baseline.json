@@ -1,0 +1,4473 @@
+{
+ "entries": 120,
+ "fakeHead": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+ "outcomes": {
+  "0082340d98c63b49dd367d5cf047dbcacbbe831c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "message": "you already submitted this exact policy as pull request #152 (commit 5fd97dc, 2026-11-25); each policy can be published once per participant (refused by the readout variant planner)",
+    "raised": "DuplicatePolicy"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "1e-4",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "5e-4",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "25e-5",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "0247719dfaf028d1f25cd84122b4557fce191539": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "0370117e0109e17b5926fe5476c3f5556f1fd235": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "06ed954dd84d9a20f6824d29fbe6f672bfabc61c": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "0a4507a158ef7ada097b671c679ffaaefe106641": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "0c66da0ff1b4052a8492fbd70cf149614050be3d": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "0e578e269f7594dcc78b9040aa4e1ba793e2557c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "188050233047022327466493808e-30",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "815851583493203885613718281e-30",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "215944194942499009191240027e-30",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "11300256892d90ec30785d6f49bc59a3dc25bf21": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "150b4f2a2ad989704336d1a5a5646ccf40e29c42": {
+   "boards": [
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": "41f1d7e4fe496665c8cc4259f0f1bab0fd207f6a"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "172d62cbc9585fca7228c26b09c39094046701a4": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "18098dbdf599ea0e4ca59d7482c057ff1932025c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "18174ab4049a1d03d412bf240f39f88c4221182d": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "1f05d77cfbd3406be8d3547e9b6b1a7bb8faa360": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "23b412bba70f2ade71f899243b0fc08273dd38ca": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "25b65f77e14b8ca3f9c401a512de52b40fcba05b": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "26a0299e434d946833396099d5082af4202cb0d0": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "291c76c81bb75fe732a970854028f98fb928d8e5": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "29662f5325a21a90d3a7cb468fb6d5b903f4dbde": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": {
+     "dataCarry": {
+      "choice": "arithmeticCT",
+      "t": 46
+     },
+     "schema": "forshor.aqft-driver/v1",
+     "scratch": {
+      "choice": "arithmeticCT",
+      "t": 45
+     },
+     "work": {
+      "choice": "arithmeticCT",
+      "t": 46
+     }
+    },
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "2b3f93c325221baea21cecfb3657e8261c0ca14c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "2f4202db806920722fbbc2b0a02fafae4da7c72b": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": {
+     "dataCarry": {
+      "choice": "arithmeticCT",
+      "t": 47
+     },
+     "schema": "forshor.aqft-driver/v1",
+     "scratch": {
+      "choice": "arithmeticCT",
+      "t": 47
+     },
+     "work": {
+      "choice": "arithmeticCT",
+      "t": 47
+     }
+    },
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "32c5b0ff16102ef19ec971479688f9b9e48cf659": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "333f22039cb0362baf84e230e70fda1592e9f0ad": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "189e-6",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "216e-6",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "349540770ee30bdaafd501e4d8a6fdf128698518": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "36c68fed1c64eb68e54c3e8386b1c1ccd9128a4c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "39313564f0ff1c08cb5919d70fd96659f7cb0c7f": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "39ed6e5cb5fa931bb8948ced4d669e9ac3f5f33c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "3a6dbfc30c04a7ba5c602f33f78112fa877d3a03": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "376287673892000874273422154e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "432075597682954237722914592e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "3e7e0da94aa210bed63fc3160b56422da63de846": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "3ea8d21bdf225a7f457f8a26151a9e43fba02cab": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "41f1d7e4fe496665c8cc4259f0f1bab0fd207f6a": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "478d40b1e174f1c144ce4aa439113aaac12727b3": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "4d960e0bb9df0b35e1ad533304e35e06c3a7c14c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "4e47de24e90bdf4d14b9e101e35f7a10c3ed5236": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "50094d6b834c687a3fba9905b6695a62332669cc": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "516b7cb67a7df85e841af8a473efcaf11671ca2d": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "56012e5de09bbd5a41f5bb9f572284177be2cb48": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "5aa754573ff3a73fa843c3fb4eb6440a1ba7af8a": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "5e80c115160cd03f2b0eba7ea2efa1a4972ee292": {
+   "boards": [
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": "2b3f93c325221baea21cecfb3657e8261c0ca14c"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "5ed7f5ff394da1b9d103e9553821801b976741bf": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "5fd97dc2a202c448460a106c12cae3f9aba0b2a9": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "message": "you already submitted this exact policy as pull request #159 (commit 0082340, 2026-11-25); each policy can be published once per participant (refused by the readout variant planner)",
+    "raised": "DuplicatePolicy"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "1e-4",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "5e-4",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "25e-5",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "5ffcee408e7769a9e7a9d70c5a236c06db20a1e4": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "6069fe4a93cb11b10d6b133af1d58c8203782082": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "62552e72dec9c816f69d70a9008000748e867547": {
+   "boards": [
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "message": "you already submitted this exact policy as pull request #211 (commit f14e9b3, 2026-12-03); each policy can be published once per participant (refused by the full-board readout rule)",
+    "raised": "DuplicatePolicy"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": {
+     "dataCarry": {
+      "choice": "arithmeticCT",
+      "t": 47
+     },
+     "schema": "forshor.aqft-driver/v1",
+     "scratch": {
+      "choice": "arithmeticCT",
+      "t": 47
+     },
+     "work": {
+      "choice": "arithmeticCT",
+      "t": 47
+     }
+    },
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "635593a38df34249cf093c4d0866f342bffb3638": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "6e02e89ea580bb25a0aab78469ec0fe4e502039f": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": {
+     "dataCarry": {
+      "choice": "arithmeticCT",
+      "t": 47
+     },
+     "schema": "forshor.aqft-driver/v1",
+     "scratch": {
+      "choice": "arithmeticCT",
+      "t": 47
+     },
+     "work": {
+      "choice": "arithmeticCT",
+      "t": 47
+     }
+    },
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "70db0e1331d628eb578bae8baafffa2e0a68f39e": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "71e4a21cf752c42e7ec6e9db00444be7718bc7a3": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "720b3c4f49abee180432ce542d560cf4cf442d3a": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "7584483bdb7dfcfbf70fc14ae53a4462279f0f69": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "76657005369e55bec0ff534e93b4963c6060d221": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "76e4e8c5d73211740dad1008dc5e282d00aeb882": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "783c92bc5cf7888301bb8d4649153e401b2afb29": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "7ad16dbe4eaf2a4751d40aa2a966631e727812ba": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "1e-4",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "5e-4",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "25e-5",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "7c2b30ccaf3a3722e31671af97ec2827bcca8071": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "7c66de5758a690edb5e8cd2f47131ada7f659303": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "7ddd6d07de6eb3e0d6b9b0fecbe0c6c0172126a4": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "7f68c3612c35a988e94bc7f3e096ccd642b27eff": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "820fad6d926efa3aa2ccb437598fa960788fb5f1": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "834611b8235e5258a67ebf848c0cabae2c057522": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "8a4415f5d4cdf7d6a6f6cf537ab30084704f2671": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "8b148c44cfb775e85a647be93f7337ebad78d9cc": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "8d6eefe5c92e7250365fd6036ddebf9bd0138645": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "8dd15ffee5db7e3ff2bf27ea13caf65d0a14e154": {
+   "boards": [
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "message": "you already submitted this exact policy as pull request #194 (commit e9e5a0e, 2026-12-03); each policy can be published once per participant (refused by the full-board readout rule)",
+    "raised": "DuplicatePolicy"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": {
+     "dataCarry": {
+      "choice": "arithmeticCT",
+      "t": 46
+     },
+     "schema": "forshor.aqft-driver/v1",
+     "scratch": {
+      "choice": "arithmeticCT",
+      "t": 45
+     },
+     "work": {
+      "choice": "arithmeticCT",
+      "t": 46
+     }
+    },
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "8fbb233ad1a3efcd6f5b7cc11af7399a7706e527": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "91b589f941da28c0b31143096ee8f8194644df8c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "a3df25ec2ea17063f26bcbb05732f08b8fc0e32d": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "a5596dec3a90a69214e3318a824a8d3c7daa635b": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "a91ca5b3b0025d2744eed0a9f006bcee8434f1dd": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "a9585a93fbe76a355a69da85e9bfd0a545584198": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "ae4764955c891dcd79de2a5b88c73fc231aace86": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "188050234e-12",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "815851584e-12",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "215944195e-12",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "b003e2b007375320c435c1b1f9b7d726b8f66baf": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "b008b4bbaad06bcf41d93068985ad775a9d400db": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "b0e25da72356b6cbf6f178a7b2ce38dace2ae66e": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": {
+     "dataCarry": {
+      "choice": "arithmeticCT",
+      "t": 46
+     },
+     "schema": "forshor.aqft-driver/v1",
+     "scratch": {
+      "choice": "arithmeticCT",
+      "t": 45
+     },
+     "work": {
+      "choice": "arithmeticCT",
+      "t": 46
+     }
+    },
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "b2e54f5756e1986faa39dc8c8c5afb5f5ea9092c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "b3438c236c9f17d164f221cfde4b0814a4cb374f": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "b633ebb72eb37c58e32f13bd1e77aa2786c5ad8f": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "b78334be1c9470a4dcce64acb069c3f386c085cc": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "b8691648fe8ee2afdd8d6ea6cbc9b5550729401a": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "ba60020e8b9c7fcf5b44fcf00d37899ea09a501d": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "ba90d15e3f26f98450fdfbf451761fce5cbcddd7": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "ba92dd9d7e4bffeb72cc149faf6f9063b971e0b3": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "baa810f1f05156bf045f99fa27ded531db1d026a": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "bb7209477dcc1e74b1f3f8aaa8d4442564fea6a7": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "bc17694908daf3f5e000b7ae64eaa9604ee38798": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "bcea0edb57ae79a78dbdb5715641fe84a6bf6c07": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188216841486128810900892069e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "217687074829931972789115646e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "bd8e837d5561b38d1b4ad1e9d6b69e183d8e686a": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "c08f4080a71814974706662d6b3c239c6d7cc924": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "c1c4539ed2171057d582db100104fa606070f490": {
+   "boards": [
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": "f5b56256aacbf0e1d9d10822ed3af083d8a318b2"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "c479c1f7db7988dd7ada43f758747a2751b7997f": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": "e06d4b69047bfc3a1afca019d3739cbb7931dc80"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "188050233047022327466493808e-30",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "815851583493203885613718281e-30",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "215944194942499009191240027e-30",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "c80acfd41e018a18bd8a7533dfc111b6734bbae9": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "cc26966daf5061e4865d8a0fcb1ad66359d0a10f": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "cd3ffdde32512de671da2a14a1ea9d05396ee21f": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "d01d17ec1080697ee21af91b00c300495567723c": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "d19275a105b53608a1fbcbdb59733c75d1c4c1af": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "188050233047022327466493808e-30",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "815851583493203885613718281e-30",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "215944194942499009191240027e-30",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "d39799f3076c7b969330f0253bb562113327d8a0": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "d3f7998f3fa27a60536fccd60ab693b03b1a0894": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "d7a8c7d6515b52d56a0ec481cf5ce054788f43f4": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "dac385b71c868364dc2dbfbbd8d60bde7b706089": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "db8bddb0dbb9146dc79630ec5ca3760c6b4b067b": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "188050233047022327466493808e-30",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "815851583493203885613718281e-30",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "215944194942499009191240027e-30",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "dc6829bf9ef6bc2934f62de5f6188b831aa1b0c0": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "dd7a24351c86571d42682fa14282880ab53256e7": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "dde7adf13a8f628182e7bc4cbf196a9ad73231a5": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "e06d4b69047bfc3a1afca019d3739cbb7931dc80": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": "c479c1f7db7988dd7ada43f758747a2751b7997f"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "e1b0d058f0dd79261a7fa4a055395d16faf116ed": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "e1ed3aeb15d8f1be7147ff0068437d4a03c84550": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "e9e5a0e0a203baefbebfae6568ff2f78104b82ae": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "message": "you already submitted this exact policy as pull request #195 (commit 8dd15ff, 2026-12-03); each policy can be published once per participant (refused by the full-board readout rule)",
+    "raised": "DuplicatePolicy"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": {
+     "dataCarry": {
+      "choice": "arithmeticCT",
+      "t": 47
+     },
+     "schema": "forshor.aqft-driver/v1",
+     "scratch": {
+      "choice": "arithmeticCT",
+      "t": 47
+     },
+     "work": {
+      "choice": "arithmeticCT",
+      "t": 47
+     }
+    },
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "ea6334360fd34d54ea0cf70154c3fd6c40dfdfa2": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 34
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "edca8a3c3bf4b6bfc1a687ae54607802d9596149": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "eed3c29977378386f93fcae1c46dcd31a4328fb4": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": {
+     "form": "rotations",
+     "method": "mixed_fallback",
+     "schema": "forshor.phase-leaf/v1"
+    },
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "f00353fd7fa1a4dbb59d0cb17724c27f51d9167a": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "25e-5",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "25e-5",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "25e-5",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "f14e9b392bf82c260e509cdc012e78558cfe490d": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "message": "you already submitted this exact policy as pull request #213 (commit 62552e7, 2026-12-03); each policy can be published once per participant (refused by the full-board readout rule)",
+    "raised": "DuplicatePolicy"
+   },
+   "kind": {
+    "adder": null,
+    "aqft": {
+     "dataCarry": {
+      "choice": "arithmeticCT",
+      "t": 46
+     },
+     "schema": "forshor.aqft-driver/v1",
+     "scratch": {
+      "choice": "arithmeticCT",
+      "t": 45
+     },
+     "work": {
+      "choice": "arithmeticCT",
+      "t": 46
+     }
+    },
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "f1b4b437627fd452022a347880682c3ad9b64304": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "tree"
+  },
+  "f5b56256aacbf0e1d9d10822ed3af083d8a318b2": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "f5c648f51086323b3f2d3255529883e126d18ceb": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "f82ac900e99358dc0a6644df990becce1985799e": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "f9addc6ff541f711eb35fbeaeb98b0b64469c19e": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "fa406b34121205825a458894e419adf2899fae9e": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": {
+     "data": {
+      "backend": "catalytic",
+      "max_error": "188050233047022327466493808e-30",
+      "target": "approximate"
+     },
+     "scratch": {
+      "backend": "catalytic",
+      "max_error": "815851583493203885613718281e-30",
+      "target": "approximate"
+     },
+     "work": {
+      "backend": "catalytic",
+      "max_error": "215944194942499009191240027e-30",
+      "target": "approximate"
+     }
+    },
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "fd5ac8e7927cdb50b6bf020e84ee0ae705b9de53": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  },
+  "fed00ee0367c478ef0482ba64de5f2a733ec8c40": {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": {
+     "approx_ct": {
+      "accum": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "carry": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "low": {
+       "cut": "truncated",
+       "t": 33
+      },
+      "wide": {
+       "cut": "truncated",
+       "t": 33
+      }
+     },
+     "comparator": "HRS-PP-hybrid",
+     "design": {
+      "data": {
+       "backend": "catalytic",
+       "max_error": "188050233047022327466493808e-30",
+       "target": "approximate"
+      },
+      "work": {
+       "backend": "catalytic",
+       "max_error": "215944194942499009191240027e-30",
+       "target": "approximate"
+      }
+     },
+     "readout": "semiclassical",
+     "scaled_route": "A",
+     "step3": "flag_carry"
+    },
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "semiclassical",
+    "synthesis": {
+     "comparator": "mixed_fallback",
+     "data": "mixed_fallback",
+     "rest": "mixed_fallback",
+     "step1": "mixed_fallback",
+     "step2": "mixed_fallback",
+     "step4": "mixed_fallback",
+     "step5": "mixed_fallback",
+     "work": "mixed_fallback"
+    }
+   },
+   "route": "policy"
+  },
+  "ffda30a0db672f00f4e36e4a1b3f54480054083d": {
+   "boards": [
+    "ptp"
+   ],
+   "check_entry": {
+    "accepted": true
+   },
+   "decision": {
+    "returned": null
+   },
+   "kind": {
+    "adder": null,
+    "aqft": null,
+    "comparator": null,
+    "design": null,
+    "fullPrimitive": null,
+    "leaf": null,
+    "primitive": null,
+    "readout": "coherent",
+    "synthesis": null
+   },
+   "route": "policy"
+  }
+ },
+ "schema": "freeing.archive-decisions/v1",
+ "snapshotSha256": "c979fc1c6eeb44cced188403071d68f29b07b94c73f9b8ec21d674221c604dcd"
+}
