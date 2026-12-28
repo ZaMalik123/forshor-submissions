@@ -35,7 +35,8 @@ def _peak_body(inputs, outputs, children, fragments):
     return inputs, outputs, peak
 
 
-def phase_workspace(source):
+def phase_workspaces(source):
+    """Helper peaks of the U1, U2 and U5 roots of the reviewed phase-site DAGs."""
     parts = {}
     rows = []
     for line in source.splitlines():
@@ -63,7 +64,11 @@ def phase_workspace(source):
                                    [parts[n] for n in names.split(' ++ ')]))
     if len(rows) != 764:
         raise ValueError('incomplete phase workspace DAG')
-    return max(rows[i][2] - rows[i][0] for i in (260, 503, 763))
+    return tuple(rows[i][2] - rows[i][0] for i in (260, 503, 763))
+
+
+def phase_workspace(source):
+    return max(phase_workspaces(source))
 
 
 def phase_t(source):
