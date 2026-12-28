@@ -35,10 +35,10 @@ BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".olean", ".
 
 #: Internal audit codes that must never reach a participant: finding ids (F-02), check ids (L1-C04, L1-H05, CL-13, L-16), gate ids (G1..G6),
 #: negative-control ids (NC-Q2-5), combined forms (B9/F-02, B2/L-16), bridge labels (Verus B2, Verus CL-05), a bare B<n> used as a code
-#: (before " violation" / " refusal" or a slash), work-stream names (wave1) and the old product name. `wave`/`forshor2` ignore case; the codes do not.
+#: (before " violation" / " refusal" or a slash), a work-stream tag `W<n> `, work-stream names (wave1) and the old product name. `wave`/`forshor2` ignore case; the codes do not.
 AUDIT_CODE = re.compile(
     r"\b(?:F-0[0-9]|L[0-9]-[A-Z][0-9]+|CL-[0-9]+|L-[0-9]+|G[1-6]|NC-Q2-[0-9]+|Verus [BC][0-9L-]+)\b"
-    r"|\bB[0-9]+(?=/|\s+(?:violation|refusal|bridge)\b)|(?<![A-Za-z])(?i:wave)[0-9]|(?i:forshor2)")
+    r"|\bB[0-9]+(?=/|\s+(?:violation|refusal|bridge)\b)|(?<![A-Za-z])W[0-9]+ |(?<![A-Za-z])(?i:wave)[0-9]|(?i:forshor2)")
 PACK = ROOT / "evaluation" / "starter" / "pack"
 PACK_SKIPPED_SUFFIXES = {".zip", ".pyc", ".gz", ".png", ".jpg", ".pdf"}
 
@@ -189,7 +189,7 @@ class Docs(unittest.TestCase):
         """Negative control: synthetic internal strings, one per code family, must all be flagged, and a clean sentence must not be."""
         for literal in ("F-02 violation: a rule was broken", "NC-Q2-5 refusal: something", "G5 invariant: a value is too small",
                         "uses wave1 helpers", "see forshor2/v1", "CL-13 violation: x", "B2/L-16 violation: y", "L1-H05 refusal: z",
-                        "Verus CL-06 refusal: w", "B9 violation: v"):
+                        "Verus CL-06 refusal: w", "B9 violation: v", "W1 policy requires at least one band"):
             self.assertIsNotNone(AUDIT_CODE.search(literal), literal)
         self.assertIsNone(AUDIT_CODE.search("Set fresh_rng to true and give an rng_stream_id."))
 
