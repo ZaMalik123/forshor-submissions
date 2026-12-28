@@ -39,6 +39,8 @@ BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".olean", ".
 AUDIT_CODE = re.compile(
     r"\b(?:F-0[0-9]|L[0-9]-[A-Z][0-9]+|CL-[0-9]+|L-[0-9]+|G[1-6]|NC-Q2-[0-9]+|Verus [BC][0-9L-]+)\b"
     r"|\bB[0-9]+(?=/|\s+(?:violation|refusal|bridge)\b)|(?<![A-Za-z])W[0-9]+ |(?<![A-Za-z])(?i:wave)[0-9]|(?i:forshor2)")
+#: A rule number in a code comment of the pack is a private coordinate; the pack's own documents cite rule numbers as part of their text, so this applies to `.py` files only.
+PACK_CODE_ONLY = re.compile(r"\bRULE-[0-9]+\b")
 PACK = ROOT / "evaluation" / "starter" / "pack"
 PACK_SKIPPED_SUFFIXES = {".zip", ".pyc", ".gz", ".png", ".jpg", ".pdf"}
 
@@ -51,7 +53,7 @@ def audit_code_hits(pack):
             continue
         rel = str(f.relative_to(pack))
         for where in (rel, f.read_text(encoding="utf-8", errors="ignore")):
-            m = AUDIT_CODE.search(where)
+            m = AUDIT_CODE.search(where) or (PACK_CODE_ONLY.search(where) if f.suffix == ".py" else None)
             if m:
                 hits.append((rel, m.group(0)))
                 break
@@ -191,6 +193,10 @@ class Docs(unittest.TestCase):
                         "uses wave1 helpers", "see forshor2/v1", "CL-13 violation: x", "B2/L-16 violation: y", "L1-H05 refusal: z",
                         "Verus CL-06 refusal: w", "B9 violation: v", "W1 policy requires at least one band"):
             self.assertIsNotNone(AUDIT_CODE.search(literal), literal)
+        with __import__("tempfile").TemporaryDirectory() as tmp:
+            (Path(tmp) / "tool.py").write_text("# priced as before (RULE-282)\n")
+            (Path(tmp) / "doc.md").write_text("see RULE-282 in the table\n")
+            self.assertEqual([n for n, _ in audit_code_hits(tmp)], ["tool.py"])
         self.assertIsNone(AUDIT_CODE.search("Set fresh_rng to true and give an rng_stream_id."))
 
     def test_pack_docs_and_templates_carry_no_audit_code(self):

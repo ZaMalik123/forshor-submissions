@@ -265,7 +265,7 @@ QUOTIENT_STREAM_REFUSAL = (
 )
 
 # The split_step_compare multiplier topology and its split-* profiles are priced outside ForShor-Rust's refinement check,
-# so they are not offered on any board (RULE-283). The intake (`intake_rust.SPLIT_STEP_COMPARE_REFUSAL`) refuses them
+# so they are not offered on any board. The intake (`intake_rust.SPLIT_STEP_COMPARE_REFUSAL`) refuses them
 # with this sentence.
 SPLIT_STEP_COMPARE_REFUSAL = (
     "split_step_compare_not_offered: the split_step_compare multiplier topology and its split-* profiles are not offered on any board "
@@ -311,7 +311,7 @@ SHAVE_ADDER_REFUSAL = (
 # Merged controlled taps are not offered (`intake_rust.TAP_MERGE_REFUSAL`).
 # An ancilla-free design priced through the composed wire format publishes the ancilla-free census ForShor-Rust prices it
 # by (`composeSpec.ancillaFree`, one site per ledger part), for the options measured to price every product site by the
-# ancilla-free kernel (RULE-282); every other option beside overflow "shave" there is refused with this sentence.
+# ancilla-free kernel; every other option beside overflow "shave" there is refused with this sentence.
 COMPOSE_ANCILLA_FREE_REFUSAL = (
     "compose_ancilla_free_not_offered: an ancilla-free design (overflow \"shave\") priced through the composed wire format "
     "(board \"compose\", or a board \"full\" design with compose-only options) runs every module at overflow \"shave\" with the "
@@ -331,7 +331,7 @@ _AF_MODULE_KEYS = frozenset({"mode", "bands", "exact_widths", "overflow", "scrat
 _AF_TRANSFORM_KEYS = frozenset({"modulus", "selective_kick", "catalytic"})
 _AF_UNCONTROLLED_STEPS = frozenset({"step2", "step4"})
 # The multipliers an ancilla-free composed design may name, by topology alone (no profile): the reference multiplier and
-# quotient_stream, whose Steps 3/4 the W1 census prices on the same ancilla-free product sites (RULE-282).
+# quotient_stream, whose Steps 3/4 the census prices on the same ancilla-free product sites.
 _AF_MULTIPLIERS = frozenset({"reference", "quotient_stream", "quotientStream"})
 TAP_MERGE_REFUSAL = (
     'tap_merge_not_offered: merged controlled taps (tap_merge or u4_merge set to true) are not offered on any board; the '
