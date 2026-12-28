@@ -33,11 +33,29 @@ UNSWEPT_PREFIXES = ("evaluation/engine/",)
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".olean", ".ico", ".woff", ".woff2"}
 
 
-#: Internal audit codes that must never reach a participant: finding ids (F-02), check ids (L1-C04), gate ids (G1..G6), the combined forms (B9/F-02),
-#: negative-control ids (NC-Q2-5), work-stream names (wave1) and the old product name. `wave`/`forshor2` are matched without regard to case; the codes are not.
-AUDIT_CODE = re.compile(r"\b(?:F-0[0-9]|L[0-9]-C[0-9]+|G[1-6]|B[0-9]+/F-0[0-9]|NC-Q2-[0-9]+)\b|\b(?i:wave)[0-9]|(?i:forshor2)")
+#: Internal audit codes that must never reach a participant: finding ids (F-02), check ids (L1-C04, L1-H05, CL-13, L-16), gate ids (G1..G6),
+#: negative-control ids (NC-Q2-5), combined forms (B9/F-02, B2/L-16), bridge labels (Verus B2, Verus CL-05), a bare B<n> used as a code
+#: (before " violation" / " refusal" or a slash), work-stream names (wave1) and the old product name. `wave`/`forshor2` ignore case; the codes do not.
+AUDIT_CODE = re.compile(
+    r"\b(?:F-0[0-9]|L[0-9]-[A-Z][0-9]+|CL-[0-9]+|L-[0-9]+|G[1-6]|NC-Q2-[0-9]+|Verus [BC][0-9L-]+)\b"
+    r"|\bB[0-9]+(?=/|\s+(?:violation|refusal|bridge)\b)|(?<![A-Za-z])(?i:wave)[0-9]|(?i:forshor2)")
 PACK = ROOT / "evaluation" / "starter" / "pack"
 PACK_SKIPPED_SUFFIXES = {".zip", ".pyc", ".gz", ".png", ".jpg", ".pdf"}
+
+
+def audit_code_hits(pack):
+    """The files of `pack` whose name or text matches AUDIT_CODE, as (relative name, matched text) pairs."""
+    hits = []
+    for f in sorted(Path(pack).rglob("*")):
+        if not f.is_file() or f.suffix in PACK_SKIPPED_SUFFIXES:
+            continue
+        rel = str(f.relative_to(pack))
+        for where in (rel, f.read_text(encoding="utf-8", errors="ignore")):
+            m = AUDIT_CODE.search(where)
+            if m:
+                hits.append((rel, m.group(0)))
+                break
+    return hits
 
 
 def read(path):
@@ -170,20 +188,26 @@ class Docs(unittest.TestCase):
     def test_audit_code_matcher_flags_internal_literals(self):
         """Negative control: synthetic internal strings, one per code family, must all be flagged, and a clean sentence must not be."""
         for literal in ("F-02 violation: a rule was broken", "NC-Q2-5 refusal: something", "G5 invariant: a value is too small",
-                        "uses wave1 helpers", "see forshor2/v1"):
+                        "uses wave1 helpers", "see forshor2/v1", "CL-13 violation: x", "B2/L-16 violation: y", "L1-H05 refusal: z",
+                        "Verus CL-06 refusal: w", "B9 violation: v"):
             self.assertIsNotNone(AUDIT_CODE.search(literal), literal)
         self.assertIsNone(AUDIT_CODE.search("Set fresh_rng to true and give an rng_stream_id."))
 
     def test_pack_docs_and_templates_carry_no_audit_code(self):
         """Every text file of the participant pack (documents, templates, examples, harness) matches no audit-code pattern; file names are checked too."""
-        files = [f for f in sorted(PACK.rglob("*")) if f.is_file() and f.suffix not in PACK_SKIPPED_SUFFIXES]
-        self.assertGreater(len(files), 20, "the sweep read almost nothing, so it proves almost nothing")
-        for f in files:
-            rel = f.relative_to(ROOT)
-            hit = AUDIT_CODE.search(str(f.relative_to(PACK)))
-            self.assertIsNone(hit, f"the file name {rel} carries an audit code: {hit and hit.group(0)!r}")
-            hit = AUDIT_CODE.search(f.read_text(encoding="utf-8", errors="ignore"))
-            self.assertIsNone(hit, f"{rel} carries an audit code: {hit and hit.group(0)!r}")
+        self.assertGreater(len([f for f in PACK.rglob("*") if f.is_file()]), 20, "the sweep read almost nothing, so it proves almost nothing")
+        self.assertEqual(audit_code_hits(PACK), [])
+
+    def test_the_sweep_itself_fails_on_an_internally_named_file(self):
+        """Negative control for the sweep, not only the matcher: a planted file with an internal name, and one with an internal line, are both reported."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = Path(tmp)
+            (pack / "NOTE_wave1.md").write_text("clean text\n")
+            (pack / "clean_name.md").write_text("see CL-13 for details\n")
+            (pack / "fine.md").write_text("nothing here\n")
+            flagged = [name for name, _ in audit_code_hits(pack)]
+        self.assertEqual(flagged, ["NOTE_wave1.md", "clean_name.md"])
 
     def test_operations_has_the_queue_and_recovery_text_that_left_the_readme(self):
         text = read(ROOT / "docs/OPERATIONS.md")
