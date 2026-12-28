@@ -3821,7 +3821,8 @@ def _run_args(a, ap, verification_path):
         # A RuntimeError subclass, but raised by our own code on the policy it was given: the same policy raises it again.
         result, code = {"failed": True, "deterministic": True, "error": f"{DETERMINISTIC_NOTE} {type(e).__name__}: {e}"[:600]}, 2
     except (RetryPublication, RuntimeError, subprocess.SubprocessError, OSError) as e:
-        result, code = {"failed": True, "error": f"{type(e).__name__}: {e}"[:600]}, 2
+        obj = getattr(e, "refusal_object", None)          # a publisher rejection keeps its object for the notice
+        result, code = {"failed": True, "error": f"{type(e).__name__}: {e}"[:600], **({"refusal_object": obj} if obj else {})}, 2
     except Exception as e:
         # An exception of our own code on the policy it was given (a bad value, a missing key, a recursion): running the same policy again raises it again.
         # Never a refusal of the policy, and never "nothing to change": the stop says it is deterministic.

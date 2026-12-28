@@ -865,3 +865,62 @@ test('a passed ForShor-Rust run says what ran (no Lean); a passed Lean run keeps
     assert.match(b, /\(ForShor-Rust\)/, cause);
   }
 }));
+
+// ---- the rule table's messages
+const refused = (cls, extra = {}) => ({ code: 'X', class: cls, rule_id: 'X', message: 'M', fix: 'F', ...extra });
+
+test('rule_class_says_rejected_with_fix', () => {
+  const text = notify.renderRefusal({ class: 'rule', message: 'M', fix: 'F' });
+  assert.ok(text.includes('Rejected: M. Fix: F'), text);
+  assert.doesNotMatch(text, /not a verdict/);
+  assert.equal(notify.renderRefusal(refused('rule', { message: 'M.', fix: 'F.' })), 'Rejected: M. Fix: F.');
+});
+
+test('fault_class_says_platform', () => {
+  const text = notify.renderRefusal(refused('fault'));
+  assert.match(text, /not a verdict on your policy/);
+  assert.match(text, /nothing for you to change/i);
+  assert.doesNotMatch(text, /Fix:|Rejected/);
+});
+
+test('wait_class_names_entry', () => {
+  assert.match(notify.renderRefusal(refused('wait', { facts: { entry: 'abc1234' } })), /waits for the publication of PhaseProduct entry abc1234/);
+  assert.match(notify.renderRefusal(refused('wait'), 'd'.repeat(40)), /waits for the publication of PhaseProduct entry ddddddd\./);
+  assert.match(notify.renderRefusal(refused('wait', { facts: { entry: '@victim' } })), /waits for the publication of the PhaseProduct entry/);
+});
+
+test('limit_class', () => {
+  const text = notify.renderRefusal(refused('limit', { fix: 'Use a smaller width.' }));
+  assert.match(text, /Rejected:/);
+  assert.match(text, /Fix: Use a smaller width\./);
+});
+
+test('an unusable refusal object renders nothing, and its text cannot ping or break a fence', () => {
+  for (const bad of [null, 'x', {}, { class: 'other', message: 'M', fix: 'F' }, { class: 'rule' }, { class: 'rule', message: 1, fix: 'F' }])
+    assert.equal(notify.renderRefusal(bad), '', JSON.stringify(bad));
+  const text = notify.renderRefusal(refused('rule', { message: '``` @victim', fix: 'F' }));
+  assert.doesNotMatch(text, /`|@(?!\u200b)/);
+});
+
+test('a refused publication with an object says Rejected with its fix, and a fault says platform', () => {
+  const comment = refusal => notify.buildComment({ outcome: 'incomplete', cause: 'refused', stage: 'publisher', reason: 'today sentence', login: 'a', headSha: HEAD, runUrl: RUN_URL, refusal });
+  assert.match(comment(refused('rule')), /```text\nRejected: M\. Fix: F\n```/);
+  assert.doesNotMatch(comment(refused('rule')), /not a verdict/i);
+  assert.match(comment(refused('fault')), /not a verdict on your policy/);
+  assert.doesNotMatch(comment(refused('fault')), /Fix:/);
+  assert.match(comment(refused('wait', { facts: { entry: 'abc1234' } })), /waits for the publication of PhaseProduct entry abc1234/);
+  assert.match(comment(undefined), /### Publication refused[\s\S]*not a verdict on your proofs[\s\S]*today sentence/);
+});
+
+test('a rejected verification with a top-level refusal object shows Rejected and Fix', () => {
+  const source = { pr: { number: 1, headSha: HEAD }, run: { id: 123, run_attempt: 1, conclusion: 'failure' }, author: null };
+  const body = notify.compose({ source, result: result(failed('rust-policy', 'Rejected: M. Fix: F'), { refusal_object: refused('rule') }) });
+  assert.match(body, /```text\nRejected: M\. Fix: F\n```/);
+});
+
+test('no_internal_ids_in_templates', () => {
+  for (const file of ['ci/notify_submitters.js', 'ci/pr_publication.js', '../evaluation/rust_v2/rules_v1.json']) {
+    const hits = fs.readFileSync(path.join(__dirname, file), 'utf8').match(/\b(L[0-9]+-[0-9]+|WS[0-9]|wave|phase ?[0-9]+)\b/gi);
+    assert.equal(hits, null, file);
+  }
+});

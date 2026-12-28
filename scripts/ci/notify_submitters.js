@@ -85,6 +85,22 @@ const STAGES = {
 
 const sha7 = value => String(value).slice(0, 7);
 
+/**
+ * The participant's message for a `refusal_object` (class rule | limit | fault | wait), as plain text for a fenced block; '' when it is
+ * unusable. `entry` is the PhaseProduct entry a waiting design names, used when the object's own facts carry none.
+ */
+function renderRefusal(refusal, entry) {
+  const cls = refusal?.class;
+  if (cls === 'fault') return 'The platform could not complete this step. This is not a verdict on your policy, and there is nothing for you to change.';
+  if (cls === 'wait') {
+    const id = [refusal.facts?.entry, entry].find(v => /^[a-f0-9]{7}/.test(v ?? ''));
+    return `This submission waits for the publication of ${id ? `PhaseProduct entry ${sha7(id)}` : 'the PhaseProduct entry it names'}. This is not a verdict on your policy.`;
+  }
+  if ((cls !== 'rule' && cls !== 'limit') || typeof refusal.message !== 'string' || typeof refusal.fix !== 'string') return '';
+  const plain = text => neutralize(text, { chars: 600, lines: 4 });
+  return `Rejected: ${plain(refusal.message).replace(/[. ]+$/, '')}. Fix: ${plain(refusal.fix)}`;
+}
+
 /** The author's login as a mention, or null when it is not a plain GitHub user login (a bot, an empty or odd value). */
 function mention(login) {
   return typeof login === 'string' && LOGIN.test(login) ? `@${login}` : null;
@@ -273,13 +289,15 @@ const PASSED_LOWER = { lean: 'passed Lean verification', rust: 'passed verificat
 const NOT_AGAIN = { lean: 'Lean does not run again', rust: 'the ForShor-Rust verification does not run again' };
 const routeName = route => (route === 'rust' ? 'rust' : 'lean');
 
-function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, staleBase, route }) {
+function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, staleBase, route, refusal }) {
   const how = routeName(route);
   const who = mention(login);
   const hello = who ? `${who}, ` : '';
   const marker = markerOf(headSha, outcome);
   const text = reason ? neutralize(outcome === 'rejected' ? withoutVerdictPrefix(String(reason)) : reason) : '';
-  const fenced = text ? `\n\`\`\`text\n${text}\n\`\`\`\n` : '';
+  const fence = value => (value ? `\n\`\`\`text\n${value}\n\`\`\`\n` : '');
+  const table = renderRefusal(refusal);
+  const fenced = fence(table && (outcome === 'rejected' || cause === 'refused') ? table : text);
   const issue = `open an [issue](https://github.com/${REPOSITORY}/issues)`;
   if (['queued', 'verifying', 'verified'].includes(outcome)) {
     const titles = { queued: 'Queued — waiting for verification', verifying: 'Verifying', verified: 'Verification passed' };
@@ -334,6 +352,17 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, s
         ? "Either this account is at a submission limit (the run's error message says so) or the platform's admission check failed.\n\n"
         : 'This is a fault in the platform\'s admission check, not a sign that your account is at a submission limit, and it should not count against your submission limits.\n\n')
       + `You do not need to change anything: ${again(staleBase, runUrl)}.\n\n[Verification run](${runUrl})\n`;
+  }
+  if (cause === 'refused' && table) {
+    const [title, what] = {
+      rule: ['Rejected: publication refused', `${PASSED[how]} for commit \`${sha7(headSha)}\`, but the publisher refused to publish it.`],
+      limit: ['Rejected: publication refused', `${PASSED[how]} for commit \`${sha7(headSha)}\`, but the publisher refused to publish it.`],
+      fault: ['Publication could not complete (not a verdict on your policy)', `commit \`${sha7(headSha)}\` ${PASSED_LOWER[how]}, but publishing the result did not finish.`],
+      wait: ['Waiting for the PhaseProduct entry to be published', `commit \`${sha7(headSha)}\` ${PASSED_LOWER[how]}.`],
+    }[refusal.class];
+    return `${marker}\n### ${title}\n\n${hello}${what}\n${fenced}\n`
+      + (refusal.class === 'rule' || refusal.class === 'limit' ? `After the fix, ${staleBase === false ? PUSH : NEW_PR}. ` : '')
+      + `Published results are unchanged.\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'refused') {
     const label = cleanName(stage);
@@ -502,7 +531,7 @@ function compose({ source, result }) {
     return buildComment({ ...base, outcome: 'incomplete', cause, stage: source.admission });
   }
   const verdict = classify({ conclusion: source.run.conclusion, result });
-  return buildComment({ ...base, ...verdict });
+  return buildComment({ ...base, ...verdict, refusal: result?.refusal_object });
 }
 
 async function post({ github: client, context, core }) {
@@ -558,4 +587,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = { routeOf, PASSED, mention, neutralize, cleanName, classify, NOT_A_VERDICT_TEXT, buildComment, markerOf, statusMarkerOf, progressOf, upsert, inspect, post, compose, attemptUrl, REPORTED };
+module.exports = { renderRefusal, routeOf, PASSED, mention, neutralize, cleanName, classify, NOT_A_VERDICT_TEXT, buildComment, markerOf, statusMarkerOf, progressOf, upsert, inspect, post, compose, attemptUrl, REPORTED };

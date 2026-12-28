@@ -47,14 +47,15 @@ def main():
         outcome = preflight_outcome(metadata, url, os.environ["PUBLISHER_TOKEN"], verification=Path("artifacts/verification.json").resolve(),
                                     archive=Path("archive").resolve(), binary=Path(os.environ["FORSHOR_RUST_BIN"]), reverify=reverify)
         if outcome is not None:
-            if outcome["kind"] == "verdict":
-                Path("publication-result.json").write_text(json.dumps({"refused": True, "stage": "publisher", "reason": outcome["reason"]}))
+            obj = {"refusal_object": outcome["refusal_object"]} if outcome.get("refusal_object") else {}
+            if outcome["kind"] in ("rule", "limit"):
+                Path("publication-result.json").write_text(json.dumps({"refused": True, "stage": "publisher", "reason": outcome["reason"], **obj}))
                 print(f"Rejected before archiving: {outcome['reason']}", file=sys.stderr)
             else:
                 # Not a verdict: nothing is archived and the submission stays recoverable (a waiting design resumes by itself once its
                 # entry is published, pr_publication.js `resumeWaiting`; anything else is re-run by a maintainer).
-                deferred = {"failed": True, "stage": "publisher", "deferred": "dependency" if outcome["kind"] == "dependency" else "contract",
-                            "error": outcome["reason"]}
+                deferred = {"failed": True, "stage": "publisher", "deferred": "dependency" if outcome["kind"] == "wait" else "contract",
+                            "error": outcome["reason"], **obj}
                 if outcome.get("waitsFor"):
                     deferred["waitsFor"] = outcome["waitsFor"]
                 Path("publication-result.json").write_text(json.dumps(deferred))
@@ -163,14 +164,17 @@ REJECTED = re.compile(r"^PublisherRejected: Publisher rejected the request: HTTP
 
 
 def surface_publisher_rejection(path):
-    """Rewrite a publisher rejection that carries a reason as a refusal at stage `publisher`; leave every other result alone."""
+    """Rewrite a publisher rejection that carries a reason as a refusal at stage `publisher`; leave every other result alone.
+    A `refusal_object` of class `fault` or `wait` is no refusal: the result stays a failure and the notice reads the object."""
     try:
         result = json.loads(path.read_text())
     except (OSError, ValueError):
         return
     match = REJECTED.match(result.get("error", "")) if isinstance(result, dict) and result.get("failed") is True else None
-    if match:
-        path.write_text(json.dumps({"refused": True, "stage": "publisher", "reason": match["reason"].strip()}))
+    obj = result.get("refusal_object") if match else None
+    if match and (not obj or obj.get("class") in ("rule", "limit")):
+        path.write_text(json.dumps({"refused": True, "stage": "publisher", "reason": match["reason"].strip(),
+                                    **({"refusal_object": obj} if obj else {})}))
 
 
 if __name__ == "__main__":

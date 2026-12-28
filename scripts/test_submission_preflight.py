@@ -11,6 +11,7 @@ builds at submission time and then breaks -- or silently mis-installs -- at
 promotion. The checks move that failure to the pull request.
 """
 import importlib.util
+import sys
 import tempfile
 from pathlib import Path
 
@@ -161,6 +162,90 @@ def test_sections_do_not_unbalance_the_namespace_stack():
         "end TableGeneration.Submission.Policy\n"
     )
     assert verifier.verify_namespace_prefix(_repo(policy))["status"] == "success"
+
+
+# --- publisher refusals and the verifier's refusal object ----------------------
+
+SCRIPTS = Path(__file__).resolve().parent
+for _dir in (SCRIPTS, SCRIPTS / "ci"):
+    sys.path.insert(0, str(_dir))
+
+
+def _classify(code, body):
+    import rust_preflight
+    return rust_preflight.classify_rejection(code, body)
+
+
+def test_classify_uses_body_class():
+    assert _classify(400, {"refusal_object": {"class": "wait"}}) == "wait"
+    # the object decides even where the sentence would have said otherwise
+    assert _classify(400, {"reason": "Unexpected Error", "refusal_object": {"class": "rule"}}) == "rule"
+    assert _classify(400, {"reason": "x (R:pp-input-unknown)", "refusal_object": {"class": "limit"}}) == "limit"
+    # an unreadable class is never a verdict
+    assert _classify(400, {"reason": "x", "refusal_object": {"class": "nonsense"}}) == "fault"
+
+
+def test_classify_falls_back_to_prefix():
+    assert _classify(400, "Unexpected TypeError") == "fault"
+    assert _classify(400, {"reason": "Request failed validation: x"}) == "fault"
+    assert _classify(400, None) == "fault"
+    assert _classify(413, "Publication too large") == "fault"
+    assert _classify(400, {"reason": "x (R:pp-input-unknown)"}) == "wait"
+    assert _classify(400, {"reason": "x (R:pp-input-policy)"}) == "rule"
+    assert _classify(400, {"error": "Publication failed"}) == "fault"
+
+
+def test_the_publisher_error_body_carries_a_cleaned_refusal_object():
+    import io
+    import json
+    import urllib.error
+    from unittest import mock
+    sys.path.insert(0, str(SCRIPTS.parent / "evaluation"))
+    import publish
+
+    def rejected(body):
+        error = urllib.error.HTTPError("https://p.example/v2/check", 400, "x", {}, io.BytesIO(json.dumps(body).encode()))
+        with mock.patch("urllib.request.urlopen", side_effect=error):
+            try:
+                publish.request_json("https://p.example/v2/check", "t", {"a": 1})
+            except publish.PublisherRejected as caught:
+                return caught
+        raise AssertionError("not rejected")
+
+    obj = {"code": "R:x", "class": "rule", "rule_id": "R:x", "message": "M\u0007.", "fix": "F.", "facts": {"entry": "abc1234", "n": 3}}
+    got = rejected({"error": "e", "reason": "r", "refusal_object": obj})
+    assert got.reason == "r"
+    assert got.refusal_object == {"code": "R:x", "class": "rule", "rule_id": "R:x", "message": "M .", "fix": "F.", "facts": {"entry": "abc1234"}}
+    for body in ({"reason": "r"}, {"reason": "r", "refusal_object": "text"}, {"reason": "r", "refusal_object": {"class": "other"}}):
+        assert rejected(body).refusal_object is None
+
+
+def _verify(got):
+    """rust_verifier.run with a stand-in intake that writes `got`; the source check is not under test."""
+    import json
+    from unittest import mock
+    import rust_verifier
+    root = Path(tempfile.mkdtemp())
+    (root / "Submission").mkdir()
+    (root / "Submission/policy.json").write_text("{}")
+    intake = [sys.executable, "-c",
+              "import sys,pathlib; pathlib.Path(sys.argv[sys.argv.index('--out')+1]).write_text(%r); sys.exit(1)" % json.dumps(got)]
+    with mock.patch.object(rust_verifier, "_check_source_preflight", return_value=({"name": "policy-source", "status": "success", "details": "ok"}, {})), \
+            mock.patch.object(rust_verifier, "entry_catalog", return_value=None):
+        rust_verifier.run(root, root / "out", get_changed_files=lambda repo: (True, ["Submission/policy.json"], "ok"), intake=intake)
+    return json.loads((root / "out/table-generation-submission-result.json").read_text())
+
+
+def test_verifier_surfaces_the_refusal_object():
+    obj = {"code": "R:x", "class": "rule", "rule_id": "R:x", "message": "M.", "fix": "F."}
+    result = _verify({"refused": True, "stage": "rust-policy", "reason": "Rejected: binary text", "refusal_object": obj})
+    assert result["refusal_object"] == obj
+    assert result["checks"][-1]["details"] == "Rejected: M. Fix: F."
+    fault = _verify({"refused": True, "stage": "rust-policy", "reason": "x", "refusal_object": {**obj, "class": "fault"}})
+    assert fault["checks"][-1]["details"].startswith("the verification could not complete (a tool failed, not a verdict")
+    plain = _verify({"refused": True, "stage": "rust-policy", "reason": "Rejected: binary text"})
+    assert "refusal_object" not in plain
+    assert plain["checks"][-1]["details"] == "Rejected: binary text"
 
 
 if __name__ == "__main__":

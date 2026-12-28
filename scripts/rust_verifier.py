@@ -284,6 +284,7 @@ def run(
     checks: List[Dict[str, str]] = [first]
     policy_summary: Optional[Dict[str, Any]] = None
     summary_data: Optional[bytes] = None
+    refusal_object: Optional[Dict[str, Any]] = None
 
     if first["status"] == "success":
         found, summary_data = summary_check(repo, files, legacy_compat=legacy_compat)
@@ -350,13 +351,22 @@ def run(
                 if carried != summary_tex.sha256(summary_data):
                     got = {"failed": True, "error": "verification does not carry the summary that was checked"}
 
+            if isinstance(got.get("refusal_object"), dict):
+                refusal_object = got["refusal_object"]
+            cls = (refusal_object or {}).get("class")
+
             if got.get("verified"):
                 policy_summary = got["policy"]
                 detail = (f"ForShor-Rust Verus + Qualtran check accepted ({policy_summary['mode']}, "
                           f"{policy_summary['bands']} band(s), assurance {policy_summary.get('assuranceGrade', 'S5')})")
                 checks.append(check("rust-policy", True, detail + unpublished_rows(policy_summary)))
+            elif got.get("refused") and cls in ("fault", "wait"):    # the object says this is no verdict on the policy
+                checks.append(check("verification", False, stop_detail("tool", str(got.get("reason") or "could not complete"))))
             elif got.get("refused"):
                 reason = str(got.get("reason") or "refused")
+                message, fix = (refusal_object or {}).get("message"), (refusal_object or {}).get("fix")
+                if cls in ("rule", "limit") and isinstance(message, str) and isinstance(fix, str):
+                    reason = f"{message.rstrip('. ')}. Fix: {fix}"
                 if reason.startswith(VERDICT_PREFIX):
                     reason = reason[len(VERDICT_PREFIX):]
                 checks.append(check(str(got.get("stage") or "rust-intake"), False, VERDICT_PREFIX + reason[:DETAIL_CHARS]))
@@ -379,6 +389,7 @@ def run(
         "phase": "preflight" if preflight else "full",
         "status": "success" if ok else "failure",
         "checks": checks,
+        **({"refusal_object": refusal_object} if refusal_object else {}),
         "policy": policy_summary,
         "verification": "verification.json" if (ok and not preflight) else None,
         "summary": (

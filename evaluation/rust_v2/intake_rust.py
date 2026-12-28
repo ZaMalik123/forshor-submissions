@@ -3653,7 +3653,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     except Exception as err:  # noqa: BLE001
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps({"failed": True, "stage": "rust-intake", "error": f"{type(err).__name__}: {err}"}, indent=2) + "\n", encoding="utf-8")
+        obj = getattr(err, "refusal_object", None)       # a publisher rejection keeps its object for the notice
+        args.out.write_text(json.dumps({"failed": True, "stage": "rust-intake", "error": f"{type(err).__name__}: {err}",
+                                        **({"refusal_object": obj} if obj else {})}, indent=2) + "\n", encoding="utf-8")
         print(f"{type(err).__name__}: {err}", file=sys.stderr)
         return 2
 

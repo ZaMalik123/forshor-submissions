@@ -23,21 +23,47 @@ class PublisherRejected(RuntimeError):
     """The publisher refused the request outright: a 4xx that is not a conflict or a throttle, so retrying cannot change it.
     `reason` is the typed reason the publisher sent (its own fixed check message, never request content), or None when it sent none."""
 
-    def __init__(self, code, reason=None):
+    def __init__(self, code, reason=None, refusal_object=None):
         super().__init__(f'Publisher rejected the request: HTTP {code}' + (f': {reason}' if reason else '; inspect the publisher logs'))
-        self.code, self.reason = code, reason
+        self.code, self.reason, self.refusal_object = code, reason, refusal_object
 
 
-def rejection_reason(error):
-    """The plain-text `reason` of a publisher error body, at most 300 characters; None unless it is a non-empty string."""
+#: The classes of a publisher `refusal_object`: only `rule` and `limit` refuse the submission.
+REFUSAL_CLASSES = ('rule', 'limit', 'fault', 'wait')
+
+
+def error_body(error):
+    """The JSON object of a publisher error body; {} when it is not one."""
     try:
-        reason = json.load(error).get('reason')
-    except (ValueError, AttributeError, OSError):
+        body = json.load(error)
+    except (ValueError, OSError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _plain(value, limit=300):
+    if not isinstance(value, str):
         return None
-    if not isinstance(reason, str):
+    value = ''.join(c if c.isprintable() else ' ' for c in value)
+    return ' '.join(value.split())[:limit] or None
+
+
+def rejection_reason(body):
+    """The plain-text `reason` of a publisher error body, at most 300 characters; None unless it is a non-empty string."""
+    return _plain(body.get('reason'))
+
+
+def rejection_object(body):
+    """The body's `refusal_object` reduced to plain bounded strings; None unless it names one of the four classes."""
+    got = body.get('refusal_object')
+    if not isinstance(got, dict) or got.get('class') not in REFUSAL_CLASSES:
         return None
-    reason = ''.join(c if c.isprintable() else ' ' for c in reason)
-    return ' '.join(reason.split())[:300] or None
+    out = {key: _plain(got.get(key), 600) for key in ('code', 'class', 'rule_id', 'message', 'fix')}
+    out = {key: value for key, value in out.items() if value}
+    facts = got.get('facts')
+    if isinstance(facts, dict):
+        out['facts'] = {k: v for k, v in facts.items() if isinstance(k, str) and isinstance(v, str) and len(v) <= 40}
+    return out
 
 
 def publish_with_recovery(metadata, fetch_state, refresh_archive, estimate, send,
@@ -109,7 +135,8 @@ def request_json(url, token, payload=None):
     except urllib.error.HTTPError as error:
         if error.code in (409, 408, 429) or error.code >= 500:
             raise RetryPublication(f'Publisher HTTP {error.code}; rereading current state') from None
-        raise PublisherRejected(error.code, rejection_reason(error)) from None
+        body = error_body(error)
+        raise PublisherRejected(error.code, rejection_reason(body), rejection_object(body)) from None
     except (urllib.error.URLError, TimeoutError) as error:
         raise RetryPublication('Publisher connection interrupted; checking whether publication succeeded') from error
 
