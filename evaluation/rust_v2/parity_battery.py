@@ -27,7 +27,7 @@ Whole-corpus run (inputs: `submission-results` clone, the live board's submissio
         --new CANDIDATE_BIN --new-commit CANDIDATE_LABEL --out REPORT_JSON --jobs 4 --assert-decode
 `--new-commit` must differ from every `--release` commit (a row priced by the candidate itself is not compared).
 """
-import argparse, collections, glob, hashlib, json, os, subprocess, sys, tempfile
+import argparse, collections, glob, hashlib, json, os, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -215,11 +215,21 @@ for board, request in ((("pp", pp), ("ptp", ptp), ("full", pp)) if not only else
                 r["experiment"] = True
             add(f"menu|{board}|{i}|{json.dumps(sub, sort_keys=True)}|{d}", r, "menu", args.prev)
 
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+BLANKED = collections.Counter()
+
 def _blank_editions(o):
-    """Every `edition` value in a reply (the compose and full boards report their own edition digest, which is not the
-    binary's provenance edition) is a per-binary string, normalised like the provenance one."""
+    """An `edition` value in a reply that is a 64-hex digest or a known provenance edition is a per-binary string and is
+    normalised like the provenance one (the compose and full boards report their own edition digest). Others are kept."""
     if isinstance(o, dict):
-        return {k: ("<E>" if k == "edition" and isinstance(v, str) else _blank_editions(v)) for k, v in o.items()}
+        out = {}
+        for k, v in o.items():
+            if k == "edition" and isinstance(v, str) and (v in EDITIONS or _HEX64.fullmatch(v)):
+                BLANKED["edition"] += 1
+                out[k] = "<E>"
+            else:
+                out[k] = _blank_editions(v)
+        return out
     if isinstance(o, list):
         return [_blank_editions(v) for v in o]
     return o
@@ -264,7 +274,10 @@ def decode_row_requests(item):
     stdin = (ex.canonical_json(req) + "\n").encode()
     docs = []
     for flag in ("--json", "--tokens"):
-        p = subprocess.run([args.new, "design-tree", flag], input=stdin, capture_output=True, timeout=args.timeout)
+        try:
+            p = subprocess.run([args.new, "design-tree", flag], input=stdin, capture_output=True, timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            return tag, {"code": "no_reply", "flag": flag, "rc": "timeout"}
         try:
             docs.append(json.loads(p.stdout.decode()))
         except ValueError:
@@ -443,6 +456,7 @@ report = {
     "uncovered": uncovered,
     "undecodable": undecodable,
     "assertDecode": args.assert_decode,
+    "editionKeysNormalised": BLANKED["edition"],
     "existing": {"requests": len(existing), "differing": len(diff_existing), "priceDiffering": len(price_diff_existing),
                  "priceDifferingTags": price_diff_existing[:50],
                  "byGroup": {k: groups[k] for k in sorted(groups) if k not in ("quotientStream", "reprice")},

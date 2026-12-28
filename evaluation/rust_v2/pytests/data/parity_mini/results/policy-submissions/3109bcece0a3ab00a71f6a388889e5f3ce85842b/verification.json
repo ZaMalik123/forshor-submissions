@@ -10503,7 +10503,6 @@
   ],
   "version": "1.0.2"
  },
- "login": "npdeep",
  "mode": "PhaseProduct",
  "policy": {
   "bands": [

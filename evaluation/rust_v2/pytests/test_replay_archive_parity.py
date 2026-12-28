@@ -24,6 +24,8 @@ V110_COMMIT = "06ad2505ef6548b28f93bb5b73269537869194de"
 def _bin(var: str) -> str:
     raw = os.environ.get(var, "").strip()
     if not raw or not Path(raw).is_file():
+        if os.environ.get("CI"):
+            pytest.fail(f"{var} must name a forshor binary in CI")
         pytest.skip(f"{var} not set")
     return raw
 
@@ -39,7 +41,9 @@ def run_battery(corpus: Path, *, new: str, release: dict, assert_decode: bool, o
         cmd += ["--release", f"{commit}={binary}"]
     if assert_decode:
         cmd.append("--assert-decode")
-    subprocess.run(cmd, check=False, capture_output=True, text=True)
+    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    if not out.is_file():
+        pytest.fail(f"battery wrote no report (rc {proc.returncode}):\n{proc.stderr[-4000:]}")
     return json.loads(out.read_text())
 
 
