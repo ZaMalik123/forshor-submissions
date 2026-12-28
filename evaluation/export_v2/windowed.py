@@ -48,6 +48,9 @@ READOUT_MODES = ('semiclassical', 'coherent')
 # values above their inputs. Every catalog provider declares these values: equal to the native DAG by declaration,
 # because the pin has no DAG of its own for the others. This is the one place the rule lives.
 NATIVE_SITE_WORKSPACES = {'U1': 358_579, 'U2': 96_886, 'U5': 358_228}
+# The source those numbers were read from (vendored so tests need no checkout).
+NATIVE_SITE_SOURCE = {'path': 'ForShor/Extensions/VE2/TreePeakData.lean', 'rev': '6230a6a4981a3395f9d195edd571e5e3b91863c9',
+                      'sha256': '90cfc61a927e1f6075626e71aa4b9339060e52b708d140dd48a540e3156589dd'}
 
 # Pinned per-site provider catalogs sized explicitly to U2 (2106x2049) and U1/U5 (2048x2048x2106, 2049x2048x2106).
 # Shifted-add per-window savings are computed at width 2106 via ShiftsFit board_levels.

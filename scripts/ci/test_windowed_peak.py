@@ -63,11 +63,11 @@ class WindowedPeak(unittest.TestCase):
     def test_native_workspaces_match_pinned_dag(self):
         source = pinned_phase_source()
         if source is None:
-            if os.environ.get('CI'):
-                self.fail('FORSHOR_PINNED_TREE must name a ForShor checkout holding the reviewed pin in CI')
-            self.skipTest('set FORSHOR_PINNED_TREE to a ForShor checkout holding the reviewed pin')
-        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),
-                         '90cfc61a927e1f6075626e71aa4b9339060e52b708d140dd48a540e3156589dd')
+            self.skipTest('FORSHOR_PINNED_TREE is unset: the vendored values (windowed.NATIVE_SITE_WORKSPACES/'
+                          'NATIVE_SITE_SOURCE) are checked by the always-run test; set it to a ForShor checkout at the '
+                          'reviewed pin to compare them with the source')
+        self.assertEqual(windowed.NATIVE_SITE_SOURCE['rev'], windowed.FORSHOR)
+        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(), windowed.NATIVE_SITE_SOURCE['sha256'])
         u1, u2, u5 = windowed_cost.phase_workspaces(source)
         self.assertEqual({'U1': u1, 'U2': u2, 'U5': u5}, windowed.NATIVE_SITE_WORKSPACES)
         self.assertEqual(max(u1, u2, u5), windowed_cost.phase_workspace(source))
@@ -105,12 +105,14 @@ class WindowedPeak(unittest.TestCase):
         for row in rows:
             runs = tuple(map(tuple, row['schedule']['runs']))
             priced = windowed_auth.price_composable_windowed_design(gen.source(runs, row['design']))
-            self.assertEqual({k: priced[k] for k in keys}, {k: row[k] for k in keys}, row['design'])
+            self.assertEqual({k: priced[k] for k in keys}, {k: row[k] for k in keys},
+                             (row['schedule']['name'], row['design']))
 
     def test_other_helper_terms_apply_and_win_when_workspaces_are_small(self):
         """window_charges (windowed_cost.py:112,118): helpers = [workspace, precision-2, 2n+1, 5*compare-n-2] plus,
         per width w, [w-lookup-1, 2^(w//2+1)-2+w-w//2-1]. With every selected workspace tiny, the widest window's
-        swap helper wins (16395 at w = 27, 16394 at w = 26), so peak = BASE + that term."""
+        swap helper wins (16395 at w = 27, 16394 at w = 26), so peak = BASE + that term. Any 152-158 window schedule has a
+        window of width >= 26, so the compare term is exercised on window_charges directly (next test)."""
         pp, ptp = copy.deepcopy(windowed.PP_PROVIDERS), copy.deepcopy(windowed.PTP_PROVIDERS)
         pp['shaved-pp'].update(u2Workspace=100)
         ptp['ptp21'].update(u1Workspace=100, u5Workspace=100)
@@ -124,8 +126,19 @@ class WindowedPeak(unittest.TestCase):
             # the same arithmetic written out: 2^(w//2+1) - 2 + w - w//2 - 1
             w = max(w for _, w in runs)
             self.assertEqual(2**(w // 2 + 1) - 2 + w - w // 2 - 1, term)
-            # and the precision, 2n+1 and compare terms stay below it
-            self.assertTrue(max(31 - 2, 2 * N + 1) < term)
+
+    def test_compare_term_wins_for_narrow_windows(self):
+        """windowed_cost.py:112: 5*compare-n-2 with compare = n+guard+2 = 2064 is 8270. Narrow windows (the pricer's
+        helper for w = 9 is 34) cannot come from a 152-158 window schedule, so call window_charges directly."""
+        def peak(workspace):
+            return windowed_cost.window_charges((9,) * 10, windowed.IF_N, windowed_auth.NATIVE_PHASES_T, workspace,
+                                                windowed_auth.NATIVE_IF_TICKS)[0]
+        self.assertEqual(peak(0), BASE + 5 * 2064 - N - 2)
+        # the precision and 2n+1 helpers (read from the pricer by raising the workspace to them) lose to it ...
+        for smaller in (27, 29, 2 * N + 1):
+            self.assertEqual(peak(smaller), peak(0), smaller)
+        # ... and a workspace above it wins.
+        self.assertEqual(peak(9000), BASE + 9000)
 
 
 if __name__ == '__main__':
