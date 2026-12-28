@@ -33,6 +33,13 @@ UNSWEPT_PREFIXES = ("evaluation/engine/",)
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".olean", ".ico", ".woff", ".woff2"}
 
 
+#: Internal audit codes that must never reach a participant: finding ids (F-02), check ids (L1-C04), gate ids (G1..G6), the combined forms (B9/F-02),
+#: negative-control ids (NC-Q2-5), work-stream names (wave1) and the old product name. `wave`/`forshor2` are matched without regard to case; the codes are not.
+AUDIT_CODE = re.compile(r"\b(?:F-0[0-9]|L[0-9]-C[0-9]+|G[1-6]|B[0-9]+/F-0[0-9]|NC-Q2-[0-9]+)\b|\b(?i:wave)[0-9]|(?i:forshor2)")
+PACK = ROOT / "evaluation" / "starter" / "pack"
+PACK_SKIPPED_SUFFIXES = {".zip", ".pyc", ".gz", ".png", ".jpg", ".pdf"}
+
+
 def read(path):
     return path.read_text(encoding="utf-8")
 
@@ -159,6 +166,24 @@ class Docs(unittest.TestCase):
             self.assertTrue(agent_rules_check.problems(text.replace(f"| `{title}` |", "| `Other title` |"), ROOT), title)
         self.assertTrue(agent_rules_check.problems(text.replace("approve the GitHub Actions run.", "approve the run."), ROOT))
         self.assertTrue(agent_rules_check.problems(text.replace("The local message of `./forshor check` starts with `ForShor: <python> <path>/policy_source.py failed.`", "The local message of `./forshor check` starts with `Rejected:`"), ROOT))
+
+    def test_audit_code_matcher_flags_internal_literals(self):
+        """Negative control: synthetic internal strings, one per code family, must all be flagged, and a clean sentence must not be."""
+        for literal in ("F-02 violation: a rule was broken", "NC-Q2-5 refusal: something", "G5 invariant: a value is too small",
+                        "uses wave1 helpers", "see forshor2/v1"):
+            self.assertIsNotNone(AUDIT_CODE.search(literal), literal)
+        self.assertIsNone(AUDIT_CODE.search("Set fresh_rng to true and give an rng_stream_id."))
+
+    def test_pack_docs_and_templates_carry_no_audit_code(self):
+        """Every text file of the participant pack (documents, templates, examples, harness) matches no audit-code pattern; file names are checked too."""
+        files = [f for f in sorted(PACK.rglob("*")) if f.is_file() and f.suffix not in PACK_SKIPPED_SUFFIXES]
+        self.assertGreater(len(files), 20, "the sweep read almost nothing, so it proves almost nothing")
+        for f in files:
+            rel = f.relative_to(ROOT)
+            hit = AUDIT_CODE.search(str(f.relative_to(PACK)))
+            self.assertIsNone(hit, f"the file name {rel} carries an audit code: {hit and hit.group(0)!r}")
+            hit = AUDIT_CODE.search(f.read_text(encoding="utf-8", errors="ignore"))
+            self.assertIsNone(hit, f"{rel} carries an audit code: {hit and hit.group(0)!r}")
 
     def test_operations_has_the_queue_and_recovery_text_that_left_the_readme(self):
         text = read(ROOT / "docs/OPERATIONS.md")
