@@ -202,8 +202,21 @@ jobs:
         id: tests
         # Guards the credentialed steps below, which only run for a successful verification (`inspect` sets process=false otherwise). Not needed to
         # report a failed one; a manual recovery (workflow_dispatch) always runs it. Keep fetch-depth: 0 above: export_v2/epoch.py reads `git log`.
+        # Otherwise a successful trusted-tests.yml run of exactly the checked-out commit stands in for it; a failed or empty lookup runs it here.
         if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            MAIN_SHA=$(git rev-parse HEAD)
+            green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/trusted-tests.yml/runs?head_sha=$MAIN_SHA&status=success" --jq .total_count) || green=0
+            if [ "$green" -ge 1 ]; then
+              echo "The trusted test suite already passed on $MAIN_SHA."
+              exit 0
+            fi
+          fi
+          # The tests never see the lookup token.
+          unset GH_TOKEN
           node scripts/test_report_trust.js
           node --test scripts/test_publication.js
           node --test scripts/test_pr_publication.js scripts/test_policy_publication.js
