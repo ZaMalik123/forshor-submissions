@@ -37,7 +37,11 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+_EVALUATION = str(HERE.parent)
+if _EVALUATION not in sys.path:
+    sys.path.append(_EVALUATION)
 import epoch_rust  # noqa: E402
+import forshor_pin  # noqa: E402
 import qualtran_crosscheck  # noqa: E402
 
 # ---------------------------------------------------------------- contract constants
@@ -395,7 +399,7 @@ REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
     "ruleSha256": "ef3fcdf1f0f6b5ea5887527de840ee4444e0bdc9a127f9f8e85eefc9669b514e",
-    "verifierPin": "6230a6a4981a3395f9d195edd571e5e3b91863c9",
+    "verifierPin": forshor_pin.operational_pin(),
 }
 
 # forshor-rust-v1 (site v2 `forshorRustModelSchema`) constants.
