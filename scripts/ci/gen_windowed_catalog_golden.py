@@ -19,6 +19,12 @@ sys.path.insert(0, str(ROOT / 'evaluation'))
 from evaluation.export_v2 import windowed  # noqa: E402
 from evaluation.harness import windowed_auth  # noqa: E402
 
+# Frozen corpus shape: a JSON list of 432 rows, each
+#   {"design": {ppProvider, ptpProvider, shiftedAdd, readout, synthesis},
+#    "schedule": {"name": <one of SCHEDULE_NAMES>, "runs": [[count, width], ...]},
+#    "totalT": int, "livePeakQubits": int, "strictQubits": int, "tKind": "exact" | "expected"}
+# Rows are ordered schedule-major, then providers/shifted-add/readout/synthesis as itertools.product yields them.
+SCHEDULE_NAMES = ('14x27+143x26', '25-first', '152-window', '158-window')
 OUT = ROOT / 'scripts/ci/fixtures/windowed_catalog_golden.json.gz'
 SCHEDULES = (
     ('14x27+143x26', ((14, 27), (143, 26))),
@@ -26,6 +32,9 @@ SCHEDULES = (
     ('152-window', ((144, 27), (8, 26))),
     ('158-window', ((5, 27), (152, 26), (1, 9))),
 )
+
+
+assert tuple(name for name, _ in SCHEDULES) == SCHEDULE_NAMES
 
 
 def source(runs, design):

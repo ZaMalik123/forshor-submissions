@@ -561,7 +561,7 @@ def build_composable_resolver(
     design: Dict[str, Any],
     *,
     t_kind: str = "exact",
-    reserve_available: int = NATIVE_WORKSPACE_Q,
+    reserve_available: Optional[int] = None,
     site_seg_hashes: Optional[Dict[str, str]] = None,
     dirty_host: bool = False,
     extra_dead_provider: bool = False,
@@ -573,6 +573,8 @@ def build_composable_resolver(
     pp_name = design["ppProvider"]
     ptp_name = design["ptpProvider"]
     shifted_mode = "on" if design["shiftedAdd"] else "off"
+    if reserve_available is None:
+        reserve_available = selected_workspace(design)
     validate_provider_widths(pp_name, ptp_name)
 
     pp_spec = PP_PROVIDERS[pp_name]
@@ -817,6 +819,8 @@ def price_composable_windowed_design(
         preview_req,
         design,
         t_kind=t_kind,
+        # The reserve equals the selected max the peak already carries, so W07's reserve check cannot fail for
+        # these designs: the bound is the peak, not this check.
         reserve_available=selected_ws_q,
         consumer_label=f"windowed:preview:{screen['scheduleDigest'][:12]}",
     )

@@ -6,6 +6,7 @@ providers a design selects, not a fixed native value.
 """
 import copy
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,11 @@ from evaluation.export_v2 import windowed
 from evaluation.harness import windowed_auth, windowed_cost
 
 NATIVE_PEAK = 887_083
-BASE = 6237 + 27 + 522_240  # RunLayout base under the reference schedule (peak = BASE + helper)
+N, M, LOOKUP = 2048, 2106, 7
+# Run layout base (windowed_cost.window_charges): data n+1, work m+1, n, 33 catalysts, the 27-wire window pool,
+# and the 2^lookup lookup rows of 2n wires less n. The peak is BASE + the largest helper.
+BASE = N + 1 + M + 1 + N + 33 + 27 + 2 * N * 2**LOOKUP - N
+
 DESIGN = ROOT / 'docs/references/windowed.Policy.lean'
 
 
@@ -35,30 +40,37 @@ def design_source(pp, ptp):
 
 def pinned_phase_source():
     """TreePeakData.lean at the reviewed ForShor pin, from a checkout named by FORSHOR_PINNED_TREE."""
-    candidates = [os.environ.get('FORSHOR_PINNED_TREE')]
-    for candidate in filter(None, candidates):
-        try:
-            return subprocess.check_output(
-                ['git', '--no-replace-objects', '-C', candidate, 'show',
-                 f'{windowed.FORSHOR}:ForShor/Extensions/VE2/TreePeakData.lean'],
-                encoding='utf-8', timeout=60)
-        except (OSError, subprocess.CalledProcessError):
-            continue
-    return None
+    candidate = os.environ.get('FORSHOR_PINNED_TREE')
+    if not candidate:
+        return None
+    return subprocess.check_output(
+        ['git', '--no-replace-objects', '-C', candidate, 'show',
+         f'{windowed.FORSHOR}:ForShor/Extensions/VE2/TreePeakData.lean'],
+        encoding='utf-8', timeout=60)
 
 
 class WindowedPeak(unittest.TestCase):
-    def test_catalog_workspace_matches_pinned_dag(self):
+    def test_catalog_workspaces_are_the_native_dag_by_declaration(self):
+        """Runs everywhere: the pin has one phase-site DAG, and every catalog provider names its helper peaks."""
+        native = windowed.NATIVE_SITE_WORKSPACES
+        self.assertEqual(native, {'U1': 358_579, 'U2': 96_886, 'U5': 358_228})
+        self.assertEqual(max(native.values()), NATIVE_PEAK - BASE)
+        for name, spec in windowed.PP_PROVIDERS.items():
+            self.assertEqual(spec['u2Workspace'], native['U2'], name)
+        for name, spec in windowed.PTP_PROVIDERS.items():
+            self.assertEqual((spec['u1Workspace'], spec['u5Workspace']), (native['U1'], native['U5']), name)
+
+    def test_native_workspaces_match_pinned_dag(self):
         source = pinned_phase_source()
         if source is None:
+            if os.environ.get('CI'):
+                self.fail('FORSHOR_PINNED_TREE must name a ForShor checkout holding the reviewed pin in CI')
             self.skipTest('set FORSHOR_PINNED_TREE to a ForShor checkout holding the reviewed pin')
+        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),
+                         '90cfc61a927e1f6075626e71aa4b9339060e52b708d140dd48a540e3156589dd')
         u1, u2, u5 = windowed_cost.phase_workspaces(source)
+        self.assertEqual({'U1': u1, 'U2': u2, 'U5': u5}, windowed.NATIVE_SITE_WORKSPACES)
         self.assertEqual(max(u1, u2, u5), windowed_cost.phase_workspace(source))
-        # The reviewed pin carries one selected phase-site DAG per role; every catalog provider names it.
-        for name, spec in windowed.PP_PROVIDERS.items():
-            self.assertEqual(spec['u2Workspace'], u2, name)
-        for name, spec in windowed.PTP_PROVIDERS.items():
-            self.assertEqual((spec['u1Workspace'], spec['u5Workspace']), (u1, u5), name)
 
     def test_peak_uses_selected_max(self):
         base_catalog = windowed_auth.price_composable_windowed_design(design_source('shaved-pp', 'ptp21'))
@@ -85,14 +97,35 @@ class WindowedPeak(unittest.TestCase):
 
     def test_golden_corpus_matches_the_pricer(self):
         from scripts.ci import gen_windowed_catalog_golden as gen
-        rows = json.load(gzip.open(gen.OUT))
+        with gzip.open(gen.OUT) as handle:
+            rows = json.load(handle)
         self.assertEqual(len(rows), 432)
         self.assertEqual(len({json.dumps([r['design'], r['schedule']], sort_keys=True) for r in rows}), 432)
-        for row in rows[::108]:  # one row per schedule, repriced
+        keys = ('totalT', 'livePeakQubits', 'strictQubits', 'tKind')
+        for row in rows:
             runs = tuple(map(tuple, row['schedule']['runs']))
             priced = windowed_auth.price_composable_windowed_design(gen.source(runs, row['design']))
-            self.assertEqual({k: priced[k] for k in ('totalT', 'livePeakQubits', 'strictQubits', 'tKind')},
-                             {k: row[k] for k in ('totalT', 'livePeakQubits', 'strictQubits', 'tKind')})
+            self.assertEqual({k: priced[k] for k in keys}, {k: row[k] for k in keys}, row['design'])
+
+    def test_other_helper_terms_apply_and_win_when_workspaces_are_small(self):
+        """window_charges (windowed_cost.py:112,118): helpers = [workspace, precision-2, 2n+1, 5*compare-n-2] plus,
+        per width w, [w-lookup-1, 2^(w//2+1)-2+w-w//2-1]. With every selected workspace tiny, the widest window's
+        swap helper wins (16395 at w = 27, 16394 at w = 26), so peak = BASE + that term."""
+        pp, ptp = copy.deepcopy(windowed.PP_PROVIDERS), copy.deepcopy(windowed.PTP_PROVIDERS)
+        pp['shaved-pp'].update(u2Workspace=100)
+        ptp['ptp21'].update(u1Workspace=100, u5Workspace=100)
+        for runs, term in ((((14, 27), (143, 26)), 16395), (((146, 26), (12, 25)), 16394)):
+            from scripts.ci import gen_windowed_catalog_golden as gen
+            design = dict(ppProvider='shaved-pp', ptpProvider='ptp21', shiftedAdd=False,
+                          readout='semiclassical', synthesis='ross_selinger')
+            with patch.dict(windowed_auth.PP_PROVIDERS, pp), patch.dict(windowed_auth.PTP_PROVIDERS, ptp):
+                priced = windowed_auth.price_composable_windowed_design(gen.source(runs, design))
+            self.assertEqual(priced['livePeakQubits'], BASE + term, runs)
+            # the same arithmetic written out: 2^(w//2+1) - 2 + w - w//2 - 1
+            w = max(w for _, w in runs)
+            self.assertEqual(2**(w // 2 + 1) - 2 + w - w // 2 - 1, term)
+            # and the precision, 2n+1 and compare terms stay below it
+            self.assertTrue(max(31 - 2, 2 * N + 1) < term)
 
 
 if __name__ == '__main__':
