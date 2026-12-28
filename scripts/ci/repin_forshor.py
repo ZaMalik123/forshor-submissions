@@ -137,8 +137,29 @@ def plan(repo: Path, ref: str, tree: str, forshor: Path) -> tuple[dict[str, str]
     return {rel: text for rel, text in edits.items() if text != _read(repo, rel)}, old
 
 
-def write_all(repo: Path, edits: dict[str, str]) -> None:
-    """Replace every file or none: temp files beside the targets, then `os.replace`, restoring on failure."""
+def restore(repo: Path, originals: dict[str, bytes], rels) -> list[str]:
+    """Put the saved bytes of each RELS back, by replacement (a hard-linked copy of a file must keep its bytes). Never raises:
+    returns a message for each file that could not be restored."""
+    failed = []
+    for rel in rels:
+        tmp = None
+        try:
+            target = repo / rel
+            fd, tmp = tempfile.mkstemp(prefix=target.name + ".", dir=target.parent)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(originals[rel])
+            os.chmod(tmp, target.stat().st_mode & 0o7777)
+            os.replace(tmp, target)
+        except BaseException as exc:  # noqa: BLE001 - report and carry on with the remaining files
+            failed.append(f"{rel}: {exc!r}")
+            if tmp is not None:
+                Path(tmp).unlink(missing_ok=True)
+    return failed
+
+
+def write_all(repo: Path, edits: dict[str, str]) -> dict[str, bytes]:
+    """Replace every file or none: temp files beside the targets, then `os.replace`, restoring on failure. Returns the original
+    bytes of each file, for a caller that has to undo the replacement later."""
     staged: dict[str, Path] = {}
     done: list[str] = []
     originals = {rel: (repo / rel).read_bytes() for rel in edits}
@@ -146,24 +167,21 @@ def write_all(repo: Path, edits: dict[str, str]) -> None:
         for rel, text in edits.items():
             target = repo / rel
             fd, tmp = tempfile.mkstemp(prefix=target.name + ".", dir=target.parent)
+            staged[rel] = Path(tmp)  # recorded before anything is written to it
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text)
             os.chmod(tmp, target.stat().st_mode & 0o7777)
-            staged[rel] = Path(tmp)
         for rel, tmp in staged.items():
             os.replace(tmp, repo / rel)
             done.append(rel)
-    except BaseException:
-        for rel in done:  # replace, not write through: a hard-linked copy of the file must keep its bytes
-            fd, tmp = tempfile.mkstemp(prefix=Path(rel).name + ".", dir=(repo / rel).parent)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(originals[rel])
-            os.chmod(tmp, (repo / rel).stat().st_mode & 0o7777)
-            os.replace(tmp, repo / rel)
+    except BaseException as exc:
+        for message in restore(repo, originals, done):  # a restore failure is reported, it does not replace the cause
+            exc.add_note(f"could not restore {message}")
         raise
     finally:
         for tmp in staged.values():
             tmp.unlink(missing_ok=True)
+    return originals
 
 
 def build_starter(repo: Path) -> None:
@@ -175,11 +193,19 @@ def build_starter(repo: Path) -> None:
 
 
 def repin(repo: Path, ref: str, tree: str, forshor: Path, *, starter: bool = True) -> list[str]:
-    """Move the pin of REPO to REF (tree TREE); returns the files rewritten."""
+    """Move the pin of REPO to REF (tree TREE); returns the files rewritten. If the starter build fails the files are put
+    back and RepinError is raised: the move is applied whole or not at all."""
     edits, old = plan(repo, ref, tree, forshor)
-    write_all(repo, edits)
+    originals = write_all(repo, edits)
     if starter:
-        build_starter(repo)
+        try:
+            build_starter(repo)
+        except BaseException as exc:
+            failed = restore(repo, originals, sorted(edits))
+            tail = ("; every file was restored" if not failed else "; COULD NOT RESTORE: " + "; ".join(failed))
+            if isinstance(exc, RepinError):
+                raise RepinError(f"{exc}{tail}") from exc
+            raise RepinError(f"starter build failed ({exc!r}){tail}") from exc
     return sorted(edits)
 
 

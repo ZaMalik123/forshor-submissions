@@ -215,6 +215,33 @@ class Repin(Fixture):
         # a second run with the same arguments changes nothing
         self.assertEqual(rp.repin(root, commit, tree, self.tmp / 'forshor_ok', starter=False), [])
 
+    def test_a_failed_starter_build_restores_every_file(self):
+        root = self.fresh('starter')
+        names = shave_theorems(root)
+        commit, tree = make_forshor(self.tmp / 'forshor_starter', names)
+        watched = (rp.POLICY_TREES, rp.POLICY_SOURCE, rp.READOUT, rp.PRIMITIVE, rp.WINDOWED, *rp.DOCS)
+        before = {rel: (root / rel).read_bytes() for rel in watched}
+        with mock.patch.object(rp, 'build_starter', side_effect=rp.RepinError('starter exploded')):
+            with self.assertRaises(rp.RepinError) as caught:
+                rp.repin(root, commit, tree, self.tmp / 'forshor_starter')
+        self.assertIn('starter exploded', str(caught.exception))
+        self.assertIn('restored', str(caught.exception))
+        self.assertEqual(before, {rel: (root / rel).read_bytes() for rel in watched})
+        self.assertEqual(snapshot(root)['trees']['ref'], snapshot(self.base)['trees']['ref'])
+        self.assertEqual([p.name for p in root.rglob('*') if p.is_file() and re.search(r'\.(json|py|md)\.[A-Za-z0-9_]{8}$', p.name)], [])
+
+    def test_a_failed_starter_build_exits_non_zero_from_the_command_line(self):
+        root = self.fresh('starter_cli')
+        names = shave_theorems(root)
+        commit, tree = make_forshor(self.tmp / 'forshor_starter_cli', names)
+        build = root / 'evaluation/starter/build_starter_pack.py'
+        build.write_text('import sys\nsys.exit(3)\n')
+        done = subprocess.run([sys.executable, str(root / 'scripts/ci/repin_forshor.py'), '--ref', commit, '--tree', tree,
+                               '--forshor', str(self.tmp / 'forshor_starter_cli')], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('restored', done.stderr)
+        self.assertEqual(snapshot(root)['trees']['ref'], snapshot(self.base)['trees']['ref'])
+
     def test_a_failed_replacement_restores_every_file(self):
         root = self.fresh('restore')
         before = {rel: (root / rel).read_bytes() for rel in (rp.POLICY_TREES, rp.READOUT)}
