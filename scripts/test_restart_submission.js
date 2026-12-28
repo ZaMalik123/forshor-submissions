@@ -26,7 +26,8 @@ function rig(over = {}) {
   } };
   const context = { eventName: 'workflow_dispatch', ref: 'refs/heads/main', repo: { owner: 'zapatacomputing', repo: 'forshor-submissions' },
     sha: MAIN, payload: { repository: { id: REPOSITORY_ID } }, ...over.context };
-  return { github, context, core: { summary, notice: (m) => notices.push(m), warning: (m) => warnings.push(m) }, calls, notices, warnings, trees };
+  const failures = [];
+  return { github, context, core: { summary, notice: (m) => notices.push(m), warning: (m) => warnings.push(m), setFailed: (m) => failures.push(m) }, calls, notices, warnings, trees, failures };
 }
 const go = (r, extra = {}) => restart({ github: r.github, context: r.context, core: r.core, runId: '50', inputs: INPUTS, ...extra });
 
@@ -145,7 +146,7 @@ function listRig(result, over = {}) {
 }
 const list = (r, extra = {}) => restartList({ github: r.github, context: r.context, core: r.core, heads: [HEAD], inputs: INPUTS, ...extra });
 const refusedAs = (cls) => ({ status: 'failure', checks: [], refusal_object: { code: 'X', class: cls, rule_id: 'X', message: 'm', fix: 'f' } });
-const failedWith = (...details) => ({ status: 'failure', checks: details.map((d, i) => ({ name: `c${i}`, status: 'failure', details: d })) });
+const failedWith = (...details) => ({ status: 'failure', checks: details.map((d) => ({ name: 'verification', status: 'failure', details: d })) });
 
 test('list_mode_dry_run_default', async () => {
   const r = listRig(refusedAs('fault'));
@@ -217,4 +218,43 @@ test('ref_main_only', () => {
   assert.match(yml, /^    if: github\.ref == 'refs\/heads\/main'$/m);
   assert.match(yml, /^      heads:\n(?:        .*\n)*?        required: false$/m);
   assert.match(yml, /^      dry_run:\n(?:        .*\n)*?        default: true$/m);
+});
+
+test('the tool-failure sentence counts only on the check named verification', async () => {
+  for (const name of ['changed files', 'forshor', undefined]) {
+    const r = listRig({ status: 'failure', checks: [{ name, status: 'failure', details: `${TOOL}x` }] });
+    const [row] = await list(r, { dryRun: false });
+    assert.deepEqual([row.class, row.action, r.calls.length], ['unknown', 'skip', 0], String(name));
+  }
+});
+const apiError = () => Object.assign(new Error('Resource not accessible'), { status: 403 });
+const summaryCount = (r) => { const seen = { writes: 0 }; r.core.summary.write = async () => { seen.writes++; }; return seen; };
+test('a re-run the API rejects is a skip row and fails the job, after the report is written', async () => {
+  const r = listRig(refusedAs('fault'));
+  r.github.rest.actions.reRunWorkflow = async () => { throw apiError(); };
+  const seen = summaryCount(r);
+  r.core.setFailed = (m) => r.failures.push([m, seen.writes]);
+  const [row] = await list(r, { dryRun: false });
+  assert.equal(row.action, 'skip'); assert.match(row.why, /Resource not accessible/);
+  assert.equal(r.failures.length, 1); assert.equal(r.failures[0][1], 1);
+});
+test('a check refusal or a result that cannot be read does not fail the job', async () => {
+  for (const r of [listRig(refusedAs('fault'), { prs: [] }), listRig(null), listRig(refusedAs('rule'))]) {
+    await list(r, { dryRun: false }); assert.equal(r.failures.length, 0);
+  }
+});
+test('an API error for one head is a skip row: the other heads are still handled, the report is written and the job fails', async () => {
+  const other = 'b'.repeat(40);
+  for (const method of ['listWorkflowRuns', 'listWorkflowRunArtifacts', 'getWorkflowRun']) {
+    const r = listRig(refusedAs('fault'));
+    const real = r.github.rest.actions[method];
+    let calls = 0;
+    r.github.rest.actions[method] = async (p) => { if (calls++ === 0) throw apiError(); return real(p); };
+    const seen = summaryCount(r);
+    const rows = await list(r, { heads: [other, HEAD] });
+    assert.equal(rows.length, 2, method);
+    assert.equal(rows[0].action, 'skip', method); assert.match(rows[0].why, /Resource not accessible/, method);
+    assert.equal(rows[1].action, 'rerun', method);
+    assert.equal(r.failures.length, 1, method); assert.ok(seen.writes >= 1, method);
+  }
 });
