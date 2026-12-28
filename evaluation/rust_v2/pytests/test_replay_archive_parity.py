@@ -53,6 +53,9 @@ def test_replay_archive_parity_mini(tmp_path):
     assert rep["schema"] == "forshor-rust.compatible-release-parity/v3"
     assert rep["reprice"] == {} and rep["undecodable"] == []
     assert len(rep["rows"]) == 6
+    # Coverage states how each request was answered by the design pricer; every request is counted once.
+    cov = rep["foldCoverage"]
+    assert cov and all(isinstance(n, int) and n > 0 for n in cov.values())
 
 
 def _snapshot(q=10, t=100.0, **extra):

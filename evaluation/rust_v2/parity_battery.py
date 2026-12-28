@@ -290,6 +290,28 @@ def decode_row_requests(item):
         return tag, {"code": "tokens_sha256_mismatch", "flag": "--json/--tokens"}
     return tag, None
 
+def route_of(item):
+    """Candidate `design-tree --route` on one request: how the design pricer answers it (fold, census or refused)."""
+    tag, (req, base, cat) = item
+    if "_build_error" in req:
+        return "unbuilt"
+    stdin = (ex.canonical_json(req) + "\n").encode()
+    try:
+        p = subprocess.run([args.new, "design-tree", "--route"], input=stdin, capture_output=True, timeout=args.timeout)
+        d = json.loads(p.stdout.decode())
+    except (subprocess.TimeoutExpired, ValueError):
+        return "no_reply"
+    if d.get("ok") is True:
+        return "fold" if d.get("route") == "fold" else "census:" + str(d.get("code"))
+    ref = d.get("refusal") if isinstance(d.get("refusal"), dict) else {}
+    return "refused:" + str(ref.get("code") or d.get("reason"))
+
+fold_coverage = None
+if args.assert_decode:
+    with ThreadPoolExecutor(args.jobs) as pool:
+        fold_coverage = dict(sorted(collections.Counter(
+            pool.map(route_of, sorted((t, reqs[t]) for t in reqs if owner[t] in row_meta))).items()))
+
 undecodable = []
 if args.assert_decode:
     todo = sorted((t, reqs[t]) for t in reqs if owner[t] in row_meta)
@@ -456,6 +478,7 @@ report = {
     "uncovered": uncovered,
     "undecodable": undecodable,
     "assertDecode": args.assert_decode,
+    "foldCoverage": fold_coverage,
     "editionKeysNormalised": BLANKED["edition"],
     "existing": {"requests": len(existing), "differing": len(diff_existing), "priceDiffering": len(price_diff_existing),
                  "priceDifferingTags": price_diff_existing[:50],
@@ -481,6 +504,8 @@ for rid, ent in per_row.items():
     if not ent["replyIdentical"] or (ent["kind"] == "native" and not (ent.get("verifiedInputReproduced") and ent.get("publishedInputReproduced"))):
         print("PRICE-IDENTICAL-BUT", rid[:10], {k: ent.get(k) for k in ("differing", "publishRequestIdentical", "publishRequestDiffers",
               "verifiedInputReproduced", "publishedInputReproduced", "recordedBillsReproduced")})
+if fold_coverage is not None:
+    print("FOLD-COVERAGE", json.dumps(fold_coverage))
 if undecodable:
     print("UNDECODABLE", len(undecodable), "rows")
     sys.exit(1)
