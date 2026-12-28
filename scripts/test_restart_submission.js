@@ -13,7 +13,7 @@ function rig(over = {}) {
   // The run's base is main's tip unless a test says otherwise: the same base means nothing to compare (no tree is fetched).
   const pr = { number: 9, user: { login: 'participant' }, head: { sha: HEAD, ref: BRANCH, repo: { id: FORK } }, base: { sha: MAIN }, ...over.pr };
   const calls = [], notices = [], warnings = [], trees = [];
-  const summary = { addHeading() { return this; }, addRaw() { return this; }, async write() {} };
+  const summary = { addHeading() { return this; }, addRaw() { return this; }, addCodeBlock() { return this; }, async write() {} };
   const github = { // as octokit does: a search-style response ({ workflow_runs }) is flattened to its array before any mapper sees it
     paginate: async (f, p, map) => { const r = await f(p); const items = Array.isArray(r) ? r : r.data.workflow_runs; return map ? map({ data: items }) : items; }, rest: {
     actions: {
@@ -116,4 +116,105 @@ test('fails closed on an unknown base, a truncated tree listing and a missing in
     [rig(), { inputs: undefined }, /inputs list is required/], [rig(), { inputs: [] }, /inputs list is required/]]) {
     await assert.rejects(go(r, extra), message); assert.equal(r.calls.length, 0);
   }
+});
+
+// ---- List mode: re-run, for a list of submission heads, only the runs that stopped on a fault of the platform.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { restartList } = require('./ci/restart_submission.js');
+const RESULT = 'table-generation-submission-result.json';
+const TOOL = 'the verification could not complete (a tool failed, not a verdict on the policy): ';
+
+/** A real artifact zip holding the verifier's result file. */
+function zipOf(result) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forshor-zip-'));
+  try {
+    const file = path.join(dir, 'a.zip');
+    execFileSync('python3', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1],"w").writestr(sys.argv[2],sys.argv[3])', file, RESULT, JSON.stringify(result)]);
+    const b = fs.readFileSync(file);
+    return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+function listRig(result, over = {}) {
+  const r = rig(over);
+  r.comments = [];
+  r.github.rest.issues = { createComment: async (p) => { r.comments.push(p); }, updateComment: async (p) => { r.comments.push(p); } };
+  r.github.rest.actions.listWorkflowRunArtifacts = async () => ({ data: { artifacts: result === null ? [] : [{ id: 5, name: 'table-generation-submission-50-1', expired: false, size_in_bytes: 1000 }] } });
+  r.github.rest.actions.downloadArtifact = async () => ({ data: zipOf(result) });
+  return r;
+}
+const list = (r, extra = {}) => restartList({ github: r.github, context: r.context, core: r.core, heads: [HEAD], inputs: INPUTS, ...extra });
+const refusedAs = (cls) => ({ status: 'failure', checks: [], refusal_object: { code: 'X', class: cls, rule_id: 'X', message: 'm', fix: 'f' } });
+const failedWith = (...details) => ({ status: 'failure', checks: details.map((d, i) => ({ name: `c${i}`, status: 'failure', details: d })) });
+
+test('list_mode_dry_run_default', async () => {
+  const r = listRig(refusedAs('fault'));
+  const out = await list(r);
+  assert.equal(r.calls.length, 0);
+  assert.deepEqual(out.map(({ head, runId, class: c, action }) => ({ head, runId, class: c, action })), [{ head: HEAD, runId: 50, class: 'fault', action: 'rerun' }]);
+  assert.match(out[0].why, /dry run/i);
+});
+test('list_mode_skips_rule_and_wait', async () => {
+  for (const cls of ['rule', 'wait', 'limit', 'nonsense']) {
+    const r = listRig(refusedAs(cls));
+    const [row] = await list(r, { dryRun: false });
+    assert.equal(row.action, 'skip', cls); assert.equal(r.calls.length, 0, cls);
+  }
+});
+test('list_mode_reruns_fault_with_bot_token', async () => {
+  const r = listRig(refusedAs('fault'));
+  const [row] = await list(r, { dryRun: false });
+  assert.equal(row.action, 'rerun');
+  assert.deepEqual(r.calls, [{ owner: 'zapatacomputing', repo: 'forshor-submissions', run_id: 50 }]);
+  // The injected client is the workflow's own: actions/github-script uses GITHUB_TOKEN unless given another one.
+  const yml = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/restart-submission.yml'), 'utf8');
+  assert.doesNotMatch(yml, /github-token|secrets\.|\bPAT\b/);
+});
+test('list_mode_never_comments_as_owner', async () => {
+  const r = listRig(refusedAs('fault'));
+  await list(r, { dryRun: false });
+  assert.equal(r.comments.length, 0);
+});
+test('list_mode_rejects_bad_head', async () => {
+  for (const heads of [['abc'], [HEAD, 'A'.repeat(40)], []]) {
+    const r = listRig(refusedAs('fault'));
+    await assert.rejects(list(r, { heads, dryRun: false }), /40 lower-case hex/); assert.equal(r.calls.length, 0);
+  }
+});
+test('list mode and run_id are mutually exclusive, and only trusted main code may run it', async () => {
+  const r = listRig(refusedAs('fault'));
+  await assert.rejects(list(r, { runId: '50', dryRun: false }), /either run_id or heads/);
+  const other = listRig(refusedAs('fault'), { context: { ref: 'refs/heads/x' } });
+  await assert.rejects(list(other, { dryRun: false }), /trusted main/);
+  assert.equal(r.calls.length + other.calls.length, 0);
+});
+test('a result without a refusal object is a fault only on the verifier\'s own tool-failure sentence', async () => {
+  const r = listRig(failedWith(`${TOOL}lake crashed`));
+  assert.equal((await list(r))[0].class, 'fault');
+  for (const result of [failedWith('Rejected: no'), failedWith(`${TOOL}x`, 'Rejected: no'),
+    failedWith(`${TOOL}[deterministic: same again] x`), failedWith('the verification could not complete (not a verdict on the policy): time limit reached'),
+    failedWith(`Rejected: ${TOOL}`), failedWith(), { status: 'success', checks: [] }, null]) {
+    const q = listRig(result);
+    const [row] = await list(q, { dryRun: false });
+    assert.deepEqual([row.class, row.action, q.calls.length], ['unknown', 'skip', 0], JSON.stringify(result));
+  }
+  const py = fs.readFileSync(path.join(__dirname, 'policy_verifier.py'), 'utf8');
+  assert.ok(py.includes(`TOOL_FAILED = "${TOOL}"`), 'the sentence matches the verifier\'s');
+});
+test('a fault run that the single-run checks refuse is skipped with that reason; a head with no failed run is skipped', async () => {
+  const closed = listRig(refusedAs('fault'), { prs: [] });
+  const [row] = await list(closed, { dryRun: false });
+  assert.equal(row.action, 'skip'); assert.match(row.why, /exactly one open PR/);
+  for (const o of [{ siblings: [] }, { run: { conclusion: 'success' } }, { run: { status: 'in_progress', conclusion: null } }]) {
+    const r = listRig(refusedAs('fault'), o);
+    const [skipped] = await list(r, { dryRun: false });
+    assert.equal(skipped.action, 'skip'); assert.equal(r.calls.length, 0);
+  }
+  assert.equal(closed.calls.length, 0);
+});
+test('ref_main_only', () => {
+  const yml = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/restart-submission.yml'), 'utf8');
+  assert.match(yml, /^    if: github\.ref == 'refs\/heads\/main'$/m);
+  assert.match(yml, /^      heads:\n(?:        .*\n)*?        required: false$/m);
+  assert.match(yml, /^      dry_run:\n(?:        .*\n)*?        default: true$/m);
 });

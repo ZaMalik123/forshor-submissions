@@ -1,5 +1,5 @@
 name: Restart submission
-run-name: restart:${{ inputs.run_id }}${{ inputs.dry_run && ' (dry run)' || '' }}
+run-name: restart:${{ inputs.run_id || inputs.heads }}${{ inputs.dry_run && ' (dry run)' || '' }}
 # Re-runs one failed or cancelled "Policy submission" verification with the
 # repository token, so no maintainer account is the triggering actor of a
 # participant's run. The original actor and the PR author are unchanged.
@@ -9,12 +9,18 @@ run-name: restart:${{ inputs.run_id }}${{ inputs.dry_run && ' (dry run)' || '' }
 # repeat the old rules, and the publisher would refuse its result as stale. The author
 # opens a new submission pull request from the current main (a new commit on the old one keeps its base). A change to the workflow file alone does not
 # alter the identity: the re-run is allowed (with a warning that it keeps the old limits).
+# With `heads` instead of `run_id`, the latest verification of each listed head is
+# re-run only when it stopped on a fault of the platform, with the same checks.
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Failed or cancelled Policy submission run to re-run
-        required: true
+        description: Failed or cancelled Policy submission run to re-run (leave empty with heads)
+        required: false
+        type: string
+      heads:
+        description: Comma-separated submission head commits; re-runs only those stopped by a platform fault (leave empty with run_id)
+        required: false
         type: string
       dry_run:
         description: Check and report only; re-run nothing
@@ -31,7 +37,7 @@ permissions:
   actions: write
   pull-requests: read
 concurrency:
-  group: restart-submission-${{ inputs.run_id }}
+  group: restart-submission-${{ inputs.run_id || 'list' }}
   cancel-in-progress: false
 jobs:
   restart:
@@ -54,6 +60,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           RUN_ID: ${{ inputs.run_id }}
+          HEADS: ${{ inputs.heads }}
           DRY_RUN: ${{ inputs.dry_run }}
           ALLOW_STALE_BASE: ${{ inputs.allow_stale_base }}
         with:
@@ -61,7 +68,10 @@ jobs:
             const { execFileSync } = require('node:child_process');
             // One list of verification inputs: the one the publisher fingerprints (main's copy, sparse-checked-out above).
             const inputs = JSON.parse(execFileSync('python3', ['scripts/ci/verification_identity.py', '--inputs'], { encoding: 'utf8' }));
-            await require('./scripts/ci/restart_submission.js').restart({
+            const { restart, restartList } = require('./scripts/ci/restart_submission.js');
+            const options = {
               github, context, core, runId: process.env.RUN_ID, dryRun: process.env.DRY_RUN !== 'false',
               inputs, allowStale: process.env.ALLOW_STALE_BASE === 'true',
-            });
+            };
+            const heads = (process.env.HEADS || '').split(',').map(h => h.trim()).filter(Boolean);
+            await (process.env.HEADS ? restartList({ ...options, heads }) : restart(options));

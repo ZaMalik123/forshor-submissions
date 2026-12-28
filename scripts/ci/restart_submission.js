@@ -6,6 +6,14 @@
 // repository's own token the triggering actor. It never reopens a PR, never
 // pushes, and refuses anything that is not the latest failed/cancelled
 // verification of a still-open PR at the same head.
+//
+// List mode takes submission heads instead of one run and re-runs only those
+// whose latest verification stopped on a fault of the platform; each of them
+// then passes the same checks as a single run. It is a dry run unless asked.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { REPOSITORY_ID, VERIFY, STALE_BASE } = require('./submission_admission.js');
 const { retrying } = require('./github_retry.js');
 const REPOSITORY = 'zapatacomputing/forshor-submissions';
@@ -29,13 +37,18 @@ async function changedBetween(github, repo, baseSha, mainSha, roots) {
   return [...new Set([...before.keys(), ...after.keys()])].filter(p => before.get(p) !== after.get(p)).sort();
 }
 
-async function restart({ github: client, context, core, runId, dryRun = false, inputs, allowStale = false }) {
-  const github = retrying(client, core);
-  const repo = { owner: context.repo.owner, repo: context.repo.repo };
+/** Only a manual dispatch of main's copy, in the company submission repository. */
+function assertTrusted(context, repo) {
   if (`${repo.owner}/${repo.repo}` !== REPOSITORY || context.payload.repository?.id !== REPOSITORY_ID) {
     throw new Error('Restart is only valid in the company submission repository');
   }
   if (context.eventName !== 'workflow_dispatch' || context.ref !== 'refs/heads/main') throw new Error('Restart must run trusted main code');
+}
+
+async function restart({ github: client, context, core, runId, dryRun = false, inputs, allowStale = false }) {
+  const github = retrying(client, core);
+  const repo = { owner: context.repo.owner, repo: context.repo.repo };
+  assertTrusted(context, repo);
   if (!/^[1-9][0-9]{0,15}$/.test(String(runId))) throw new Error('run_id must be a workflow run number');
   const id = Number(runId);
 
@@ -90,4 +103,70 @@ async function restart({ github: client, context, core, runId, dryRun = false, i
   return { restarted: true, pr: pr.number };
 }
 
-module.exports = { restart, RESTARTABLE, changedBetween };
+const CLASSES = new Set(['rule', 'limit', 'fault', 'wait']);
+// The verifier's own words for a failed tool (policy_verifier.py TOOL_FAILED), at the start of a check's detail and not marked deterministic.
+const TOOL_FAILURE = /^the verification could not complete \(a tool failed, not a verdict on the policy\): (?!\[deterministic: )/;
+const RESULT_FILE = 'table-generation-submission-result.json';
+const MAX_ARTIFACT_BYTES = 100e6, MAX_RESULT_BYTES = 1e6;
+
+/** 'rule' | 'limit' | 'fault' | 'wait' from the result's refusal object; without one, 'fault' only when every failed check is a tool failure, else 'unknown'. */
+function classOf(result) {
+  const refusal = result?.refusal_object;
+  if (refusal) return CLASSES.has(refusal.class) ? refusal.class : 'unknown';
+  if (result?.status !== 'failure' || !Array.isArray(result.checks)) return 'unknown';
+  const failed = result.checks.filter(c => c?.status === 'failure');
+  return failed.length && failed.every(c => TOOL_FAILURE.test(String(c.details))) ? 'fault' : 'unknown';
+}
+
+/** The verifier's result of the run's latest attempt. The artifact is data: one named file is read from it to memory, nothing is unpacked. */
+async function resultOf(github, repo, run) {
+  const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...repo, run_id: run.id, per_page: 100 });
+  const name = `table-generation-submission-${run.id}-${run.run_attempt}`;
+  const artifact = data.artifacts.find(a => a.name === name && !a.expired);
+  if (!artifact || !(artifact.size_in_bytes <= MAX_ARTIFACT_BYTES)) throw new Error(`no readable artifact ${name}`);
+  const zip = await github.rest.actions.downloadArtifact({ ...repo, artifact_id: artifact.id, archive_format: 'zip' });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forshor-restart-'));
+  try {
+    const file = path.join(dir, 'artifact.zip');
+    fs.writeFileSync(file, Buffer.from(zip.data));
+    return JSON.parse(execFileSync('unzip', ['-p', file, RESULT_FILE], { maxBuffer: MAX_RESULT_BYTES, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+/**
+ * For each head, the latest verification of it: re-run (through `restart`, so with all its checks) when its class is `fault`, else skip.
+ * Returns [{ head, runId, class, action: 'rerun' | 'skip', why }]; with dryRun (the default) 'rerun' means "would re-run".
+ */
+async function restartList({ github: client, context, core, heads, runId, dryRun = true, inputs, allowStale = false }) {
+  const github = retrying(client, core);
+  const repo = { owner: context.repo.owner, repo: context.repo.repo };
+  assertTrusted(context, repo);
+  if (runId) throw new Error('Give either run_id or heads, not both');
+  if (!Array.isArray(heads) || !heads.length || !heads.every(h => SHA.test(h))) throw new Error('heads must be a comma-separated list of commits, each 40 lower-case hex');
+
+  const rows = [];
+  for (const head of new Set(heads)) {
+    const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...repo, workflow_id: path.basename(VERIFY),
+      head_sha: head, event: 'pull_request', per_page: 100 });
+    const run = runs.sort((a, b) => b.id - a.id)[0];
+    const row = (cls, action, why) => rows.push({ head, runId: run?.id ?? null, class: cls, action, why });
+    if (!run) { row('unknown', 'skip', 'no verification run for this head'); continue; }
+    if (run.status !== 'completed' || !RESTARTABLE.has(run.conclusion)) {
+      row('unknown', 'skip', `latest run is ${run.status}/${run.conclusion}; only a completed failed or cancelled run is re-run`);
+      continue;
+    }
+    let cls = 'unknown', unread = '';
+    try { cls = classOf(await resultOf(github, repo, run)); } catch (error) { unread = ` (result not read: ${error.message.split('\n')[0]})`; }
+    if (cls !== 'fault') { row(cls, 'skip', `not a platform fault${unread}`); continue; }
+    try {
+      await restart({ github: client, context, core, runId: String(run.id), dryRun, inputs, allowStale });
+      row(cls, 'rerun', dryRun ? 'dry run: would re-run' : 're-run by the repository token');
+    } catch (error) { row(cls, 'skip', error.message); }
+  }
+  const report = rows.map(r => `${r.action.toUpperCase()} ${r.head.slice(0, 8)} run ${r.runId ?? '-'} [${r.class}] ${r.why}`).join('\n');
+  core.notice(report);
+  await core.summary.addHeading(dryRun ? 'Restart list (dry run)' : 'Restart list').addCodeBlock(report).write();
+  return rows;
+}
+
+module.exports = { restart, restartList, RESTARTABLE, changedBetween };
