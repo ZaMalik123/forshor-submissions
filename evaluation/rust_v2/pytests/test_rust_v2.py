@@ -3086,44 +3086,51 @@ def test_live_emitters_and_compose_export_site_v2(tmp_path: Path):
         assert "compose" not in {p["board"] for p in pub["priced"]} | set(pub["submission"]["boards"]), label
 
 
-def test_direct_ext72_lookup_and_profile_gating():
-    """forshor-rust-v1 unlocks (56, 72] DIRECT_EXT_72_CERTIFIED + directExt72 metadata; legacy stays pinned at 56 bits."""
+# Receipts captured from `forshor --clean` (qft board, direct synthesis): delta 6e-22 gives k = 79, 5e-43 gives k = 149.
+_RECEIPT_TABLE_SHA = "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d"
+RECEIPT_K79 = {"rotation_price": {"basis": "BOUND", "k": 79, "t_per_rotation": "326/1",
+                                  "rotation_table_sha256": _RECEIPT_TABLE_SHA}}
+RECEIPT_K149 = {"rotation_price": {"basis": "BOUND", "k": 149, "t_per_rotation": "606/1",
+                                   "rotation_table_sha256": _RECEIPT_TABLE_SHA}}
+
+
+def test_direct_below_table_reads_the_binary_receipt_and_profile_gating():
+    """forshor-rust-v1 prices a rotation below the 56-bit table from the receipt; legacy stays pinned at 56 bits."""
     from fractions import Fraction
 
-    # Every row in DIRECT_EXT_72_CERTIFIED satisfies 4 * ceil(log2(den)) + 10.
-    assert len(export_site_v2.DIRECT_EXT_72_CERTIFIED) == 64
-    for den, t_bound in export_site_v2.DIRECT_EXT_72_CERTIFIED:
-        assert t_bound == 4 * (den - 1).bit_length() + 10
+    # No table copy outside the binary.
+    assert not hasattr(export_site_v2, "DIRECT_EXT_CERTIFIED")
+    assert str(1 << 72) not in Path(export_site_v2.__file__).read_text()
 
-    # 1. Exact 56-bit boundary (eps_dia = 2^-56) hits base pinned table with NO directExt72 block.
-    r56 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 57), allow_ext72=True)
-    assert "directExt72" not in r56
+    # 1. Exact 56-bit boundary (eps_dia = 2^-56) hits the base pinned table with NO directExt block.
+    r56 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 57), allow_ext=True)
+    assert "directExt" not in r56
     assert r56["tableFileSha256"] == export_site_v2.SYNTHESIS_TABLE_FILE_SHA256
 
-    # 2. 64-bit diamond tolerance (eps_op = 2^-65 -> eps_dia = 2^-64):
-    #    legacy (allow_ext72=False) refuses; forshor-rust-v1 (allow_ext72=True) returns 4*64 + 10 = 266 + directExt72!
-    eps_64 = Fraction(1, 1 << 65)
+    # 2. eps_dia = 2^-80: legacy refuses; forshor-rust-v1 reads 4 * 79 + 10 = 326 from the receipt.
+    eps_80 = Fraction(1, 1 << 81)
     with pytest.raises(ValueError, match="finer than pinned direct synthesis table"):
-        export_site_v2.lookup_direct_rate(eps_64)
-    r64 = export_site_v2.lookup_direct_rate(eps_64, allow_ext72=True)
-    assert r64["rate"] == 266.0 and r64["upper"] == 266.0
-    assert r64["gridEps"] == f"1/{1 << 64}"
-    ext64 = r64["directExt72"]
-    assert ext64["enabled"] is True
-    assert ext64["log2InvEps"] == 64.0
-    assert len(ext64["tableSha256"]) == 64 and ext64["tableSha256"] == export_site_v2.DIRECT_EXT_72_TABLE_SHA256
+        export_site_v2.lookup_direct_rate(eps_80, receipt=RECEIPT_K79)
+    r80 = export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=RECEIPT_K79)
+    assert r80["rate"] == 326.0 and r80["upper"] == 326.0
+    ext80 = r80["directExt"]
+    assert ext80["enabled"] is True and ext80["log2InvEps"] == 80.0
+    assert ext80["tableSha256"] == _RECEIPT_TABLE_SHA
 
-    # 3. 72-bit ceiling (eps_dia = 2^-72) succeeds on forshor-rust-v1; 73-bit (eps_dia = 2^-73) refuses.
-    r72 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 73), allow_ext72=True)
-    assert r72["rate"] == 298.0 and r72["directExt72"]["log2InvEps"] == 72.0
-    with pytest.raises(ValueError, match="finer than extended 72-bit"):
-        export_site_v2.lookup_direct_rate(Fraction(1, 1 << 74), allow_ext72=True)
+    # 3. Far below: the receipt's price again, to the 1e-60 floor (k = 149 here).
+    r150 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 151), allow_ext=True, receipt=RECEIPT_K149)
+    assert r150["rate"] == 606.0 and r150["directExt"]["log2InvEps"] == 150.0
 
-    # 4. _build_leaf_block collects directExt72 metadata cleanly on forshor-rust-v1 and refuses on legacy.
+    # 4. No priced receipt: refused as direct_below_floor, never priced from a copy.
+    for bad in (None, {}, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}):
+        with pytest.raises(ValueError, match="direct_below_floor"):
+            export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=bad)
+
+    # 5. _build_leaf_block collects directExt metadata on forshor-rust-v1 and refuses on legacy.
     leaf_decl = {"schema": "forshor.phase-leaf/v1", "form": "rotations", "method": "direct"}
-    huge_rots = 1 << 57  # with delta=1e-2 (pool=1/200), eps_dia = 1/(100 * 2^57) ~ 2^-63.64 in (56, 72]
+    huge_rots = 1 << 57  # with delta=1e-2 (pool=1/200), eps_dia = 1/(100 * 2^57) ~ 2^-63.64, below the table
     leaf_bill = {
-        "T": float(huge_rots) * 266.0,
+        "T": float(huge_rots) * 326.0,
         "Q": 4181,
         "attribution": {"rotations": huge_rots, "base_T": 0, "per_rotation_epsilon": 0.005 / huge_rots},
         "error_budget": {"per_use_down": 0.005 / huge_rots},
@@ -3132,14 +3139,14 @@ def test_direct_ext72_lookup_and_profile_gating():
         export_site_v2._build_leaf_block(leaf_decl, "pp", "1e-2", leaf_bill)
     ext_records: list[dict[str, Any]] = []
     blk = export_site_v2._build_leaf_block(
-        leaf_decl, "pp", "1e-2", leaf_bill, allow_ext72=True, direct_ext72_out=ext_records
+        leaf_decl, "pp", "1e-2", leaf_bill, allow_ext=True, direct_ext_out=ext_records, rotation_receipt=RECEIPT_K79
     )
-    assert blk["params"]["rate"] == 266.0
-    assert len(ext_records) == 1 and 56.0 < ext_records[0]["log2InvEps"] <= 72.0
+    assert blk["params"]["rate"] == 326.0
+    assert len(ext_records) == 1 and 56.0 < ext_records[0]["log2InvEps"] <= 199.0
     target_panel: dict[str, Any] = {}
-    export_site_v2._attach_direct_ext72(target_panel, ext_records)
-    assert target_panel["composeSpec"]["directExt72"]["enabled"] is True
-    assert 56.0 < target_panel["composeSpec"]["directExt72"]["log2InvEps"] <= 72.0
+    export_site_v2._attach_direct_ext(target_panel, ext_records)
+    assert target_panel["composeSpec"]["directExt"]["enabled"] is True
+    assert 56.0 < target_panel["composeSpec"]["directExt"]["log2InvEps"] <= 199.0
 
 
 def test_cma_catalytic_extended_w_rust_v1_vs_legacy():

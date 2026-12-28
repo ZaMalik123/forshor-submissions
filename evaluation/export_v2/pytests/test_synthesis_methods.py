@@ -369,3 +369,32 @@ def test_the_published_blocks_state_what_the_expected_price_was_priced_with(ref)
     assert sy["methods"]["mixed_fallback"]["kind"] == "law" and sy["methods"]["direct"]["provisional"] is False
     assert {"n", "mean", "sd", "upper", "table_sha256"} <= set(sy["methods"]["direct"])
     assert sy["qubitsExtraUnproved"] == 1 and any("afresh at every site on every shot" in a for a in sy["assumptions"])
+
+
+# Receipt captured from `forshor --clean` (qft board, direct synthesis, delta 6e-22): k = 79.
+RECEIPT_K79 = {"rotation_price": {
+    "basis": "BOUND", "k": 79, "t_per_rotation": "326/1",
+    "rotation_table_sha256": "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d"}}
+
+
+def test_direct_beyond_72_reads_receipt():
+    """A target finer than the table is priced from the binary receipt: eps_dia = 2^-80 is 4 * 79 + 10 = 326."""
+    d = st.direct(Fraction(1, 2 ** 81), RECEIPT_K79)
+    assert d["rate"] == d["upper"] == 326.0 and d["basis"] == "BOUND" and d["k"] == 79
+    assert d["receiptTableSha256"] == RECEIPT_K79["rotation_price"]["rotation_table_sha256"]
+    assert fo.method_rates(["direct"], Fraction(1, 2 ** 81), RECEIPT_K79)["direct"]["rate"] == 326.0
+    inside = st.direct(Fraction(1, 2 ** 40), RECEIPT_K79)
+    assert inside["kind"] == st.KIND and "basis" not in inside     # inside the table the receipt is not read
+
+
+def test_direct_below_floor_refused():
+    for receipt in (None, {}, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}):
+        with pytest.raises(st.TableRefused, match="direct_below_floor"):
+            st.direct(Fraction(1, 2 ** 81), receipt)
+        with pytest.raises(fo.FallbackRefused, match="limit: direct_below_floor"):
+            fo.method_rates(["direct"], Fraction(1, 2 ** 81), receipt)
+
+
+def test_no_ext_table_copy():
+    for module in (st, fo):
+        assert str(1 << 72) not in Path(module.__file__).read_text()

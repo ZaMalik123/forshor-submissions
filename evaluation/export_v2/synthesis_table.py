@@ -28,7 +28,7 @@ import hashlib
 import json
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 DATA = Path(__file__).parent / "data" / "synthesis"
 PIN = DATA / "pin.json"
@@ -36,6 +36,7 @@ PIN_SCHEMA = "forshor.synthesis-table-pin/v1"
 TABLE_SCHEMA = "forshor.f5-synthesis-table/v1"
 METHOD = "direct"
 KIND = "measured mean T per angle, upper 95%"
+KIND_BOUND = "certified bound per angle, from the binary receipt"
 
 
 class TableRefused(ValueError):
@@ -115,12 +116,37 @@ def table_point(table: Mapping[str, Any], eps_dia) -> Tuple[Fraction, Dict[str, 
     return best[0], best[1]["methods"][METHOD]
 
 
-def direct(eps_op) -> Dict[str, Any]:
-    """The `direct` rate and the statistics it is read from, at operator-norm tolerance `eps_op` per rotation."""
+def receipt_price(receipt: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The binary receipt's `rotation_price` for a rotation finer than the table: its price per rotation, the digit
+    `k` it was derived from and the digest of the table it was read beside. Anything else is `direct_below_floor`: the
+    bound lives in the binary alone, so a rotation it did not price is not priced here."""
+    price = (receipt or {}).get("rotation_price")
+    if not isinstance(price, Mapping) or price.get("t_per_rotation") in (None, ""):
+        raise TableRefused(
+            "direct_below_floor: no priced binary receipt for a rotation finer than the table "
+            "(per-rotation precision is finer than the live table or the 1e-60 floor). "
+            "Fix: raise delta or use fallback or mixed_fallback.")
+    rate = Fraction(str(price["t_per_rotation"]))
+    need(rate > 0, "direct_below_floor", f"the receipt names a non-positive price {price['t_per_rotation']!r}")
+    return {"rate": float(rate), "k": price.get("k"), "basis": price.get("basis"),
+            "tableSha256": price.get("rotation_table_sha256") or (receipt or {}).get("rotation_table_sha256")}
+
+
+def direct(eps_op, receipt: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """The `direct` rate and the statistics it is read from, at operator-norm tolerance `eps_op` per rotation. A
+    target finer than the table is priced from the binary `receipt` (`rotation_price`), or refused as
+    `direct_below_floor`."""
     table = load_table()
     eps_dia = 2 * Fraction(eps_op)
-    grid, row = table_point(table, eps_dia)
     pin = table["_pin"]
+    try:
+        grid, row = table_point(table, eps_dia)
+    except TableRefused:
+        price = receipt_price(receipt)
+        return {"kind": KIND_BOUND, "rate": price["rate"], "n": 1, "mean": price["rate"], "sd": 0.0, "clt": 0.0,
+                "eb": 0.0, "upper": price["rate"], "epsDia": str(eps_dia), "basis": price["basis"], "k": price["k"],
+                "receiptTableSha256": price["tableSha256"], "table_sha256": table["sha256"],
+                "tableFileSha256": table["_fileSha256"], "provisional": bool(pin["provisional"])}
     return {"kind": KIND, "rate": float(row["upper"]), "n": int(row["n"]), "mean": float(row["mean"]),
             "sd": float(row["sd"]), "clt": float(row["clt"]), "eb": float(row["eb"]), "upper": float(row["upper"]),
             "epsDia": str(eps_dia), "gridEps": str(grid), "table_sha256": table["sha256"],
