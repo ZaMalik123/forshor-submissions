@@ -127,11 +127,11 @@ const RESULT = 'table-generation-submission-result.json';
 const TOOL = 'the verification could not complete (a tool failed, not a verdict on the policy): ';
 
 /** A real artifact zip holding the verifier's result file. */
-function zipOf(result) {
+function zipOf(result, name = RESULT) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forshor-zip-'));
   try {
     const file = path.join(dir, 'a.zip');
-    execFileSync('python3', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1],"w").writestr(sys.argv[2],sys.argv[3])', file, RESULT, JSON.stringify(result)]);
+    execFileSync('python3', ['-c', 'import sys,zipfile; zipfile.ZipFile(sys.argv[1],"w").writestr(sys.argv[2],sys.argv[3])', file, name, JSON.stringify(result)]);
     const b = fs.readFileSync(file);
     return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -256,5 +256,15 @@ test('an API error for one head is a skip row: the other heads are still handled
     assert.equal(rows[0].action, 'skip', method); assert.match(rows[0].why, /Resource not accessible/, method);
     assert.equal(rows[1].action, 'rerun', method);
     assert.equal(r.failures.length, 1, method); assert.ok(seen.writes >= 1, method);
+  }
+});
+
+test('an artifact without the result file, or a corrupt one, is a plain skip and does not fail the job', async () => {
+  for (const data of [zipOf({}, 'other.txt'), new TextEncoder().encode('not a zip').buffer]) {
+    const r = listRig(refusedAs('fault'));
+    r.github.rest.actions.downloadArtifact = async () => ({ data });
+    const [row] = await list(r, { dryRun: false });
+    assert.deepEqual([row.class, row.action, r.calls.length, r.failures.length], ['unknown', 'skip', 0, 0]);
+    assert.match(row.why, /result not read/);
   }
 });

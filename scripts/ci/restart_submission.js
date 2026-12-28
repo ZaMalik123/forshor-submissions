@@ -163,7 +163,7 @@ async function restartList({ github: client, context, core, heads, runId, dryRun
       }
       let unread = '';
       try { cls = classOf(await resultOf(github, repo, run)); } catch (error) {
-        if (error.status) throw error;   // the API failed; anything else is a result that is missing or unreadable
+        if (error.status >= 400) throw error;   // an HTTP error from the API; an unzip exit code or a parse error is a result that is missing or unreadable
         unread = ` (result not read: ${error.message.split('\n')[0]})`;
       }
       if (cls !== 'fault') { row('skip', `not a platform fault${unread}`); continue; }
