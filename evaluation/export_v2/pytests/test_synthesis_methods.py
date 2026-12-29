@@ -371,7 +371,7 @@ def test_the_published_blocks_state_what_the_expected_price_was_priced_with(ref)
     assert sy["qubitsExtraUnproved"] == 1 and any("afresh at every site on every shot" in a for a in sy["assumptions"])
 
 
-# Receipts matching the binary's `rotation_price` shape (R26):
+# Receipts matching the binary's `rotation_price` shape:
 # - at eps_op = 1/(2 * (2^80 - 1)): k = 80, BOUND = 4 * 79 + 10 = 326 (or at 1/2^81: k = 80, BOUND = 330);
 # - at eps_op = 1/2^65 (in (56, 72] live table): k = 64, LIVE_TABLE = 266, rotation_table_sha256 = direct table.
 RECEIPT_K64_LIVE = {"rotation_price": {

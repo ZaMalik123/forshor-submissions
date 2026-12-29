@@ -3107,7 +3107,7 @@ def test_live_emitters_and_compose_export_site_v2(tmp_path: Path):
         assert "compose" not in {p["board"] for p in pub["priced"]} | set(pub["submission"]["boards"]), label
 
 
-# Receipts matching the binary's `rotation_price` shape (R26):
+# Receipts matching the binary's `rotation_price` shape:
 RECEIPT_K64_LIVE = {
     "rotation_price": {
         "basis": "LIVE_TABLE",
