@@ -325,6 +325,11 @@ def run(
             catalog = entry_catalog(repo / sub_rel, rust_bin, out_dir / "work", legacy_compat=legacy_compat, env=env, fetch=entry_fetch)
             if catalog is not None:
                 cmd += ["--catalog", str(catalog)]
+            pp_bundle_dir = env.get("PP_ENTRY_DIR")
+            if not pp_bundle_dir and (out_dir / "work" / "pp-entry" / "lookup.json").is_file():
+                pp_bundle_dir = str(out_dir / "work" / "pp-entry")
+            if pp_bundle_dir:
+                cmd += ["--pp-entry-bundle", str(pp_bundle_dir)]
             if env.get("FORSHOR_RUST_SEAL_KEY_FILE"):
                 cmd += ["--seal-key-file", env["FORSHOR_RUST_SEAL_KEY_FILE"]]
 

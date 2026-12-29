@@ -32,8 +32,11 @@ import archive_policy  # noqa: E402
 import epoch_rust  # noqa: E402
 import export_site_v2  # noqa: E402
 import legacy_lean_bridge  # noqa: E402
+import program_identity  # noqa: E402
 import publish_v2  # noqa: E402
 import qualtran_crosscheck  # noqa: E402
+from refusal import Refusal  # noqa: E402
+import rules  # noqa: E402
 import summary_tex  # noqa: E402
 
 VERIFICATION_SCHEMA = "forshor.rust-policy-verification/v1"
@@ -2813,6 +2816,210 @@ def require_request_matches_bills(pub_req: Dict[str, Any], bills: Dict[str, Any]
             raise RuntimeError(f"the published {key} row has T {row.get('T')}, its sealed bill {bill.get('T')}")
 
 
+class PpInputBundleRefused(StrictSubmissionError):
+    """Verify-time refusal from `check_pp_input_bundle`, carrying its `Refusal` object."""
+
+    def __init__(self, ref: Refusal) -> None:
+        sentence = f"Rejected: {ref.message.rstrip('. ')}. Fix: {ref.fix}"
+        super().__init__(sentence)
+        self.code = ref.code
+        self.refusal_object = ref.to_json()
+        self.refusal = ref
+
+
+def _load_pp_entry_bundle(bundle: Optional[Dict[str, Any] | Path]) -> Optional[Dict[str, Any]]:
+    if bundle is None:
+        return None
+    if isinstance(bundle, dict):
+        return bundle
+    p = Path(bundle)
+    if p.is_file():
+        if p.name.endswith(".gz"):
+            import gzip
+            return json.loads(gzip.decompress(p.read_bytes()).decode("utf-8"))
+        return json.loads(p.read_text(encoding="utf-8"))
+    if p.is_dir():
+        lookup_f = p / "lookup.json"
+        if not lookup_f.is_file():
+            return None
+        lookup = json.loads(lookup_f.read_text(encoding="utf-8"))
+        out: Dict[str, Any] = {"id": lookup.get("id"), "lookup": lookup}
+        if lookup.get("found"):
+            for k in ("entry", "verification", "policy"):
+                kf = p / f"{k}.json"
+                if kf.is_file():
+                    out[k] = json.loads(kf.read_text(encoding="utf-8"))
+        return out
+    return None
+
+
+def _sub_program_digest(doc: Dict[str, Any], *, binary: Optional[Path] = None) -> str:
+    """Compute the PhaseProduct table-program digest (`CompiledPolicy.policy_digest`), or fall back to `entry_program`."""
+    if doc.get("board") == "compose":
+        mod = export_site_v2._compose_product_module(doc)
+        if mod is not None:
+            return export_site_v2.CompiledPolicy(mod, title="t").policy_digest
+    elif isinstance(doc.get("request"), dict) and isinstance(doc["request"].get("bands"), list):
+        return export_site_v2.CompiledPolicy(doc["request"], title="t").policy_digest
+    return program_identity.entry_program(doc, binary=binary)
+
+
+def _sub_kind_axes(doc: Dict[str, Any]) -> Dict[str, Any]:
+    req = doc.get("request") or {}
+    sub = doc.get("submitted") or {}
+    leaf = sub.get("submitted_phase_leaf")
+    prim = sub.get("submitted_primitive")
+    prim_backend = prim.get("backend") if isinstance(prim, dict) else None
+    if isinstance(leaf, dict) and leaf.get("form") == "uniform":
+        prim_backend = "catalytic-b2"
+        leaf_norm = None
+    elif isinstance(leaf, dict):
+        leaf_norm = {k: v for k, v in leaf.items() if k != "schema"}
+    else:
+        leaf_norm = None
+    return {
+        "adder": "sliced" if req.get("sliced_add") is True else None,
+        "leaf": leaf_norm,
+        "primitive": prim_backend,
+        "overflow": req.get("overflow") if req.get("overflow") == "shave" else None,
+        "negation": "scratch" if req.get("scratch_negation") is True else None,
+    }
+
+
+def _bundle_kind_axes(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    v = bundle.get("verification") or {}
+    csub = v.get("canonicalSubmission")
+    if isinstance(csub, dict) and csub.get("board") in ("pp", "full"):
+        return _sub_kind_axes(csub)
+    entry = bundle.get("entry") or {}
+    ek = archive_policy.entry_kind(entry) if isinstance(entry, dict) and "policy_id" in entry else {}
+    prim = ek.get("primitive") or ek.get("fullPrimitive")
+    if prim == "catalyticB2":
+        prim = "catalytic-b2"
+    elif prim == "adaptiveB3":
+        prim = "adaptive-b3"
+    leaf = ek.get("leaf")
+    if isinstance(leaf, dict):
+        leaf = {k: v for k, v in leaf.items() if k != "schema"}
+    return {
+        "adder": ek.get("adder"),
+        "leaf": leaf,
+        "primitive": prim,
+        "overflow": ek.get("overflow"),
+        "negation": ek.get("negation"),
+    }
+
+
+def check_pp_input_bundle(
+    canonical_sub: Dict[str, Any],
+    bundle: Optional[Dict[str, Any] | Path],
+    *,
+    binary: Optional[Path] = None,
+) -> Optional[Refusal]:
+    """Check `canonical_sub`'s named PhaseProduct entry against `bundle` in rule order:
+    missing/ptp/unused -> retired -> unknown -> board -> route/program -> kind.
+    For `compose` designs (and `full` routed to compose), kind is not compared (`isComposedDesign` ruling).
+    """
+    board = canonical_sub.get("board")
+    declared = canonical_sub.get("phaseProductEntry")
+    if board == "ptp":
+        if declared is not None:
+            return rules.pp_rule_refusal("input-ptp")
+        return None
+    if board == "compose":
+        if export_site_v2._compose_product_module(canonical_sub) is None and declared is None:
+            return rules.pp_rule_refusal("input-missing")
+        if declared is None and not canonical_sub.get("experiment"):
+            return rules.pp_rule_refusal("input-missing")
+    elif board == "full":
+        has_design = export_site_v2.has_full_only_design(canonical_sub)
+        if has_design and declared is None and not canonical_sub.get("experiment"):
+            return rules.pp_rule_refusal("input-missing")
+        if not has_design and declared is not None:
+            return rules.pp_rule_refusal("input-unused")
+    elif board == "pp":
+        if declared is not None:
+            return rules.pp_rule_refusal("input-unused")
+        return None
+
+    if declared is None:
+        return None
+    if not isinstance(declared, str) or not _HEX40_RE.fullmatch(declared):
+        return rules.pp_rule_refusal("input-form")
+
+    loaded = _load_pp_entry_bundle(bundle)
+    if loaded is None:
+        return None
+    lookup = loaded.get("lookup") if isinstance(loaded.get("lookup"), dict) else {}
+    entry = loaded.get("entry") if isinstance(loaded.get("entry"), dict) else None
+    retired_ids = loaded.get("retiredIds") or lookup.get("retiredIds") or []
+    if loaded.get("retired") is True or lookup.get("retired") is True or (isinstance(entry, dict) and entry.get("retired") is True) or declared in retired_ids:
+        return rules.pp_rule_refusal("input-retired", entry=declared[:7])
+    if lookup.get("found") is False or entry is None:
+        return rules.pp_rule_refusal("input-unknown", entry=declared[:7])
+
+    entry_boards = entry.get("boards") or ([entry["board"]] if "board" in entry else [])
+    if entry.get("board") != "pp" or "pp" not in entry_boards:
+        return rules.pp_rule_refusal("input-board", entry=declared[:7])
+
+    sub_mode = "PhaseProduct"
+    if board == "compose":
+        mod = export_site_v2._compose_product_module(canonical_sub)
+        if mod is None:
+            return rules.pp_rule_refusal("input-missing")
+        sub_mode = str(mod.get("mode") or "PhaseProduct")
+        sub_overflow = "shave" if mod.get("overflow") == "shave" else None
+    else:
+        req = canonical_sub.get("request") or {}
+        sub_mode = str(req.get("mode") or "PhaseProduct")
+        sub_overflow = "shave" if req.get("overflow") == "shave" else None
+
+    v_parent = loaded.get("verification") or {}
+    csub_parent = v_parent.get("canonicalSubmission") if isinstance(v_parent, dict) else None
+    if isinstance(csub_parent, dict) and isinstance(csub_parent.get("request"), dict):
+        parent_overflow = "shave" if csub_parent["request"].get("overflow") == "shave" else None
+    else:
+        parent_overflow = entry.get("overflow")
+
+    sub_digest = _sub_program_digest(canonical_sub, binary=binary)
+    parent_digest = str(entry.get("digest") or v_parent.get("digest") or "")
+    if entry.get("mode") != sub_mode or parent_overflow != sub_overflow or (parent_digest and parent_digest != sub_digest):
+        return rules.pp_rule_refusal("input-policy", entry=declared[:7])
+
+    is_composed = board == "compose" or (board == "full" and needs_compose_route(canonical_sub))
+    if not is_composed:
+        sub_axes = _sub_kind_axes(canonical_sub)
+        parent_axes = _bundle_kind_axes(loaded)
+        sub_leaf = sub_axes["leaf"]
+        if isinstance(sub_leaf, dict) and sub_leaf.get("form") in export_site_v2.PP_ONLY_LEAF_FORMS:
+            leaf_ok = True
+        else:
+            leaf_ok = parent_axes["leaf"] == sub_leaf
+        if (
+            parent_axes["adder"] != sub_axes["adder"]
+            or not leaf_ok
+            or parent_axes["primitive"] != sub_axes["primitive"]
+        ):
+            return rules.pp_rule_refusal("input-kind", entry=declared[:7])
+    return None
+
+
+def _intake_pp_chain_flag(intake_state_path: Optional[Path] = None) -> str:
+    path = intake_state_path or (
+        Path(os.environ["FORSHOR_INTAKE_STATE"])
+        if os.environ.get("FORSHOR_INTAKE_STATE")
+        else REPO_ROOT / "scripts" / "ci" / "intake-state.json"
+    )
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        val = data.get("ppChain")
+        if val in ("off", "rebind", "derive"):
+            return str(val)
+    except (OSError, ValueError):
+        pass
+    return "off"
+
+
 # ---------------------------------------------------------------- verify-only
 def verify_only(
     *,
@@ -2830,6 +3037,8 @@ def verify_only(
     require_circuit_ir: bool = False,
     runner: Optional[export_site_v2.CliRunner] = None,
     created_at: Optional[str] = None,
+    pp_entry_bundle: Optional[Dict[str, Any] | Path] = None,
+    pp_chain_flag: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run zero-Lean ForShor-Rust verification and emit `forshor.rust-policy-verification/v1`."""
     source_path = Path(source_path)
@@ -2916,6 +3125,25 @@ def verify_only(
     # Every reply must be for the board's instance: the binary's own flags decide, the harness's reading cross-checks.
     call_cli = export_site_v2.board_instance_runner(runner or export_site_v2.run_forshor_clean)
     boards, _ = _resolve_intake_boards(canonical_sub, submitted)
+
+    eff_flag = pp_chain_flag if pp_chain_flag is not None else _intake_pp_chain_flag()
+    if pp_entry_bundle is not None:
+        pp_refusal = check_pp_input_bundle(canonical_sub, pp_entry_bundle, binary=binary)
+        if pp_refusal is not None and eff_flag == "off":
+            result_doc_ref: Dict[str, Any] = {
+                "verified": False,
+                "refused": True,
+                "fault": "verdict" if pp_refusal.klass == "rule" else pp_refusal.klass,
+                "stage": "rust-intake",
+                "code": pp_refusal.code,
+                "reason": f"Rejected: {pp_refusal.message.rstrip('. ')}. Fix: {pp_refusal.fix}",
+                "refusal": pp_refusal,
+                "refusal_object": pp_refusal.to_json(),
+            }
+            result_out.parent.mkdir(parents=True, exist_ok=True)
+            json_safe = {k: v for k, v in result_doc_ref.items() if k != "refusal"}
+            result_out.write_text(json.dumps(json_safe, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            return result_doc_ref
 
     bills: Dict[str, Any] = {}
     skipped_boards: List[Dict[str, Any]] = []
@@ -3549,6 +3777,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--summary", type=Path, default=None, help="Optional summary.tex path")
     ap.add_argument("--binary", type=Path, default=None, help="Path to pinned forshor binary (defaults to $FORSHOR_RUST_BIN)")
     ap.add_argument("--catalog", type=Path, default=None, help="Optional dynamic catalog JSON path")
+    ap.add_argument("--pp-entry-bundle", type=Path, default=None, help="Optional fetched PhaseProduct entry bundle directory or file")
     ap.add_argument("--pin", type=Path, default=None, help="Path to forshor-rust.pin.json")
     ap.add_argument("--seal-key-file", type=Path, default=None)
     ap.add_argument("--ir-compiler", type=Path, default=None)
@@ -3578,7 +3807,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.verify_only:
             if not args.policy or not args.verification_out:
                 ap.error("--verify-only requires --policy and --verification-out")
-            verify_only(
+            out_res = verify_only(
                 source_path=args.policy,
                 binary=bin_path,
                 login=args.login,
@@ -3591,8 +3820,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 seal_key_file=args.seal_key_file,
                 ir_compiler_path=args.ir_compiler,
                 require_circuit_ir=args.require_circuit_ir,
+                pp_entry_bundle=args.pp_entry_bundle,
             )
-            return 0
+            return 1 if out_res.get("refused") else 0
 
         if not args.head_sha:
             ap.error("--publish-from requires --head-sha")
@@ -3628,6 +3858,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         code = getattr(err, "code", None) or _reason_code(str(err))
         if code:
             doc["code"] = code
+        ref_obj = getattr(err, "refusal_object", None)
+        if isinstance(ref_obj, dict):
+            doc["refusal_object"] = ref_obj
         args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         print(str(err), file=sys.stderr)
         return 1
