@@ -882,25 +882,59 @@ def scaled_route_plan(n: int, route: str) -> tuple[int | None, int]:
     return ands, ws
 
 
-def signed_product_leaf_costs(lx: int, lz: int) -> tuple[int, int]:
-    """Exact `(shellT, boardT)` of one `lx x lz` signed-product leaf."""
+def _receipt_leaf_item(
+    leaf_bill: dict[str, Any] | None,
+    lx: int,
+    lz: int,
+    *,
+    triple: bool = False,
+) -> tuple[int, int, int]:
+    """Read `(shellT, boardT, charge)` for `(lx, lz)` from `leaf_bill["leaf_items"]` when present."""
     if lx < 1 or lz < 1:
         raise ValueError(f"signed_product leaf dimensions must be positive, got {lx}x{lz}")
+    if isinstance(leaf_bill, dict):
+        items = leaf_bill.get("leaf_items")
+        if not isinstance(items, list):
+            attr = leaf_bill.get("attribution")
+            if isinstance(attr, dict):
+                items = attr.get("leaf_items")
+        if isinstance(items, list):
+            for it in items:
+                sh = it.get("shape") or []
+                if len(sh) >= 2 and int(sh[0]) == lx and int(sh[-1]) == lz:
+                    sh_t = int(str(it["t_exact"]).split("/")[0])
+                    bd_t = int(it["board_t"])
+                    ch = int(it.get("charge", 0))
+                    return sh_t, bd_t, ch
+    if triple:
+        shell_t = 48 * lx * lz
+        saving = 56 * lx - 32
+        charge = 0
+        return shell_t, shell_t + saving, charge
     shell_t = 16 * lx * lz
     saving = 8 * (2 * (lx + lz) - 2 - max(lx, lz))
-    return shell_t, shell_t + saving
+    charge = max(0, 2 * (lx + lz) + 2 * lz + 1 - 4 * max(lx, lz))
+    return shell_t, shell_t + saving, charge
 
 
-def signed_product_leaf_charge(lx: int, lz: int) -> int:
-    return max(0, 2 * (lx + lz) + 2 * lz + 1 - 4 * max(lx, lz))
+def _signed_product_leaf_costs(lx: int, lz: int) -> tuple[int, int]:
+    sh_t, bd_t, _ = _receipt_leaf_item(None, lx, lz)
+    return sh_t, bd_t
 
 
-_signed_product_leaf_costs = signed_product_leaf_costs
-_signed_product_leaf_charge = signed_product_leaf_charge
+def _signed_product_leaf_charge(lx: int, lz: int) -> int:
+    return _receipt_leaf_item(None, lx, lz)[2]
 
 
-def _signed_product_shape_record(lx: int, lz: int, leaves: int) -> dict[str, int]:
-    shell_t, board_t = signed_product_leaf_costs(lx, lz)
+def _signed_product_shape_record(
+    lx: int,
+    lz: int,
+    leaves: int,
+    *,
+    leaf_bill: dict[str, Any] | None = None,
+    triple: bool = False,
+) -> dict[str, int]:
+    shell_t, board_t, _ = _receipt_leaf_item(leaf_bill, lx, lz, triple=triple)
     return {
         "lx": int(lx),
         "lz": int(lz),
@@ -910,7 +944,12 @@ def _signed_product_shape_record(lx: int, lz: int, leaves: int) -> dict[str, int
     }
 
 
-def _normalize_signed_product_shapes(raw_shapes: Any) -> list[dict[str, int]]:
+def _normalize_signed_product_shapes(
+    raw_shapes: Any,
+    *,
+    leaf_bill: dict[str, Any] | None = None,
+    triple: bool = False,
+) -> list[dict[str, int]]:
     """Normalize leaf shapes into sorted `[{lx, lz, leaves, shellT, boardT}]` records."""
     if isinstance(raw_shapes, list):
         rows: list[dict[str, int]] = []
@@ -926,11 +965,12 @@ def _normalize_signed_product_shapes(raw_shapes: Any) -> list[dict[str, int]]:
                 shell_t = int(item["shellT"])
                 board_t = int(item["boardT"])
             else:
-                shell_t, board_t = signed_product_leaf_costs(lx, lz)
+                shell_t, board_t, _ = _receipt_leaf_item(leaf_bill, lx, lz, triple=triple)
             if shell_t < 1 or board_t <= shell_t:
                 raise ValueError(f"signed_product shape shellT < boardT violated: {item!r}")
-            if lx == lz and board_t - shell_t != 24 * lx - 16:
-                raise ValueError(f"square signed_product leaf must save 24*w-16 T, got {item!r}")
+            expected_save = (56 * lx - 32) if triple else (24 * lx - 16)
+            if lx == lz and board_t - shell_t != expected_save:
+                raise ValueError(f"square signed_product leaf must save {expected_save} T, got {item!r}")
             rows.append({
                 "lx": lx,
                 "lz": lz,
@@ -956,7 +996,7 @@ def _normalize_signed_product_shapes(raw_shapes: Any) -> list[dict[str, int]]:
                     lx = lz = int(ks)
             pairs.append(((lx, lz), cnt))
         pairs.sort(key=lambda it: it[0])
-        return [_signed_product_shape_record(lx, lz, cnt) for (lx, lz), cnt in pairs]
+        return [_signed_product_shape_record(lx, lz, cnt, leaf_bill=leaf_bill, triple=triple) for (lx, lz), cnt in pairs]
     return []
 
 
@@ -1206,6 +1246,13 @@ def point_program(policy_json: dict[str, Any]) -> list[Any]:
 
 def shave_point_digest(policy_json: dict[str, Any]) -> str:
     return sha256_canonical(point_program(policy_json))
+
+
+def _ast_to_shave_program(ast_node: dict[str, Any]) -> Any:
+    kind = ast_node["kind"]
+    if kind in ("leaf", "bands"):
+        return kind
+    return ["node", int(ast_node["band"]), [_ast_to_shave_program(ch) for ch in ast_node["children"]]]
 
 
 # ---------------------------------------------------------------- wire <-> site band translation & exact trace
@@ -2125,7 +2172,7 @@ class CompiledPolicy:
             else:
                 rec, cw, _ = sel
                 sub = walk_bands(cw, cw)
-                res = {k: v * (2 * rec["k"] - 1) for k, v in sub.items()}
+                res = {k: v * self._children_count(rec["k"]) for k, v in sub.items()}
             memo[key] = res
             return res
 
@@ -2137,7 +2184,7 @@ class CompiledPolicy:
                 b_idx = ast_node["band"]
                 rec = self.band_records[b_idx]
                 cw, child_ws = self.band_widths(b_idx, x, z)
-                if cw < max(x, z) and len(ast_node["children"]) == 2 * rec["k"] - 1:
+                if cw < max(x, z) and len(ast_node["children"]) == self._children_count(rec["k"]):
                     acc: dict[tuple[int, int], int] = {}
                     for ch, ch_w in zip(ast_node["children"], child_ws):
                         merge(acc, walk_ast(ch, ch_w, ch_w))
@@ -3381,7 +3428,7 @@ def _build_single_phase_step_core(
     live = 0
     rounding_per_call = Fraction(0)
     for (lx, lz), m_cnt in sorted(shape_counts.items()):
-        sh_t, bd_t = signed_product_leaf_costs(lx, lz)
+        sh_t, bd_t, _ = _receipt_leaf_item(None, lx, lz)
         leaf_shapes.append([lx, lz, m_cnt, sh_t, bd_t])
         per_call += m_cnt
         sites_per_call += m_cnt * (lx + lz)
@@ -4797,37 +4844,63 @@ def _build_leaf_block(
         raise ValueError(f"unsupported board for uniform leaf export: {board!r}")
 
     if form == "signed_product":
-        if board == "ptp":
-            raise ValueError("R:signed-product-ptp: signed_product leaf is priced on the pp and full boards only")
         raw_attr = leaf_bill.get("attribution")
         attr = raw_attr if isinstance(raw_attr, dict) else {}
         rule_sha = sha256_canonical({"rule": SIGNED_PRODUCT_RULE, "engine": "forshor-rust"})
 
-        if board == "pp":
-            shapes_list = _normalize_signed_product_shapes(attr.get("shapes"))
+        if board in ("pp", "ptp"):
+            is_triple = board == "ptp"
+            items = leaf_bill.get("leaf_items") or attr.get("leaf_items")
+            if isinstance(items, list) and items:
+                shapes_list = []
+                for it in items:
+                    sh = it["shape"]
+                    lx, lz = int(sh[0]), int(sh[-1])
+                    sh_t = int(str(it["t_exact"]).split("/")[0])
+                    bd_t = int(it["board_t"])
+                    shapes_list.append({
+                        "lx": lx,
+                        "lz": lz,
+                        "leaves": int(it["count"]),
+                        "shellT": sh_t,
+                        "boardT": bd_t,
+                    })
+            else:
+                shapes_list = _normalize_signed_product_shapes(
+                    attr.get("shapes"), leaf_bill=leaf_bill, triple=is_triple
+                )
             if not shapes_list and compiled is not None:
-                shapes_list = _normalize_signed_product_shapes(compiled.trace_leaf_shapes_rect(2048, 2048))
+                shapes_list = _normalize_signed_product_shapes(
+                    compiled.trace_leaf_shapes_rect(2048, 2048), leaf_bill=leaf_bill, triple=is_triple
+                )
             if not shapes_list:
-                raise ValueError("signed_product pp leaf requires shapes in bill attribution or compiled policy")
+                raise ValueError(f"signed_product {board} leaf requires shapes in bill attribution or compiled policy")
             shell_delta_t = sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in shapes_list)
             if shell_delta_t >= 0:
-                raise ValueError(f"signed_product pp shellDeltaT must be negative, got {shell_delta_t}")
+                raise ValueError(f"signed_product {board} shellDeltaT must be negative, got {shell_delta_t}")
             if "shell_saving_T" in attr and int(attr["shell_saving_T"]) != -shell_delta_t:
                 raise RuntimeError(
-                    f"signed_product pp shellDeltaT mismatch: shapes={-shell_delta_t} vs forshor={attr['shell_saving_T']}"
+                    f"signed_product {board} shellDeltaT mismatch: shapes={-shell_delta_t} vs forshor={attr['shell_saving_T']}"
                 )
             eff_base_t = float(base_t) if base_t is not None else (
                 float(attr["baseT"]) if "baseT" in attr else (ranked_t - shell_delta_t)
             )
-            eff_base_q = int(base_q) if base_q is not None else (
-                int(attr["baseQubits"]) if "baseQubits" in attr else (qubits - int(attr.get("extra_Q", 0)))
+            eff_base_q = (
+                qubits - int(attr.get("extra_Q", 0))
+                if is_triple
+                else (
+                    int(base_q)
+                    if base_q is not None
+                    else (int(attr["baseQubits"]) if "baseQubits" in attr else (qubits - int(attr.get("extra_Q", 0))))
+                )
             )
             extra_q = qubits - eff_base_q
-            max_charge = max(signed_product_leaf_charge(s["lx"], s["lz"]) for s in shapes_list)
-            if extra_q < 0 or extra_q > max_charge:
-                raise RuntimeError(f"signed_product pp extraQubits={extra_q} outside [0, {max_charge}]")
+            if board == "pp":
+                max_charge = max(_receipt_leaf_item(leaf_bill, s["lx"], s["lz"])[2] for s in shapes_list)
+                if extra_q < 0 or extra_q > max_charge:
+                    raise RuntimeError(f"signed_product pp extraQubits={extra_q} outside [0, {max_charge}]")
             if not math.isclose(ranked_t, eff_base_t + shell_delta_t, rel_tol=1e-9):
-                raise RuntimeError(f"signed_product pp rankedT mismatch: {ranked_t} != {eff_base_t} + {shell_delta_t}")
+                raise RuntimeError(f"signed_product {board} rankedT mismatch: {ranked_t} != {eff_base_t} + {shell_delta_t}")
             block_pp: dict[str, Any] = {
                 "schema": "forshor.phase-leaf-price/v1",
                 "form": "signed_product",
@@ -4845,7 +4918,7 @@ def _build_leaf_block(
                 },
                 "ledger": {"rule": SIGNED_PRODUCT_LEDGER_RULE},
             }
-            if extra_q > 0:
+            if extra_q > 0 or is_triple:
                 block_pp["qubits"] = eff_base_q + extra_q
             return block_pp
 
@@ -4905,12 +4978,12 @@ def _build_leaf_block(
             if hybrid["mode"] == "hrs-pp-hybrid-coherent" and "exponent" not in designed_member_slots:
                 hyb_site_list.append(("hybrid_iqft", 1, False, compiled.trace_qft_leaf_shapes(x_w)))
             for sname, calls, ctrl, hist in hyb_site_list:
-                sh_rows = _normalize_signed_product_shapes(hist)
+                sh_rows = _normalize_signed_product_shapes(hist, leaf_bill=leaf_bill)
                 per_call_delta = sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in sh_rows)
                 if per_call_delta == 0:
                     continue
                 per_call_leaves = sum(s["leaves"] for s in sh_rows)
-                max_ch = max(signed_product_leaf_charge(s["lx"], s["lz"]) for s in sh_rows)
+                max_ch = max(_receipt_leaf_item(leaf_bill, s["lx"], s["lz"])[2] for s in sh_rows)
                 sites_out[sname] = {
                     "calls": calls,
                     "controlled": ctrl,
@@ -4971,16 +5044,16 @@ def _build_leaf_block(
                     raise ValueError(f"signed_product site {raw_name!r} missing positive call count")
                 if "controlled" in ss_rec:
                     controlled = bool(ss_rec["controlled"])
-                shape_rows = _normalize_signed_product_shapes(ss_rec.get("shapes"))
+                shape_rows = _normalize_signed_product_shapes(ss_rec.get("shapes"), leaf_bill=leaf_bill)
                 if not shape_rows and compiled is not None and full_run is not None:
                     shape_rows = _normalize_signed_product_shapes(
-                        _trace_full_site_shapes(compiled, full_run, raw_name)
+                        _trace_full_site_shapes(compiled, full_run, raw_name), leaf_bill=leaf_bill
                     )
                 if not shape_rows:
                     raise ValueError(f"signed_product site {raw_name!r} missing leaf shapes")
                 per_call_delta = sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in shape_rows)
                 per_call_leaves = sum(s["leaves"] for s in shape_rows)
-                site_charge = max(signed_product_leaf_charge(s["lx"], s["lz"]) for s in shape_rows)
+                site_charge = max(_receipt_leaf_item(leaf_bill, s["lx"], s["lz"])[2] for s in shape_rows)
                 site_delta_t = calls * per_call_delta
                 if "saving_T" in ss_rec and int(ss_rec["saving_T"]) != -site_delta_t:
                     raise RuntimeError(
@@ -6295,6 +6368,13 @@ def _build_shave_block(
     def _maybe_admission(doc: dict[str, Any]) -> dict[str, Any]:
         if compiled.non_dyadic and product_ladder is not None:
             doc["admissionLadder"] = product_ladder
+        if compiled.has_tree and compiled.tree_ast is not None:
+            sh_levels, sh_ladder, _, _ = compiled.trace_levels_shave(n, panel_t, pp_gate_counts["rotation"])
+            doc["tree"] = {
+                "program": _ast_to_shave_program(compiled.tree_ast),
+                "irSha256": sha256_canonical({"tree": compiled.tree_wire, "policy": compiled.policy_digest, "kind": "shave_ir"}),
+                "leaves": [[len(sh_ladder) - 1, int(sh_levels[-1]["width"]), int(sh_levels[-1]["nodes"])]],
+            }
         return doc
 
     if is_ptp:
@@ -6308,9 +6388,9 @@ def _build_shave_block(
             "toffoli": pp_gate_counts["toffoli"],
             "rz": pp_gate_counts["rotation"],
         }]
-        theorem = "Shor.PTP.AF.shaved_qubits"
-        cert = "PTPPolicySubmission.correct_shave"
-        ir_schema = "forshor.ptp-policy-submission/v1"
+        theorem = "Shor.PTP.AF.shaved_tree_qubits" if compiled.has_tree else "Shor.PTP.AF.shaved_qubits"
+        cert = "PTPPolicySubmission.correct_shave_tree" if compiled.has_tree else "PTPPolicySubmission.correct_shave"
+        ir_schema = "forshor.shave-tree/v1" if compiled.has_tree else "forshor.ptp-policy-submission/v1"
         ir_agreement: dict[str, Any] = {
             "verified": True,
             "irCensusAgrees": True,
@@ -6408,8 +6488,16 @@ def _build_shave_block(
     ]
 
     if not is_full:
-        theorem = "Shor.PhaseProductLowerer.ofPolicyShaved_signedPhaseProductQubits"
-        cert = f"Shor.PhaseProductLowerer.ofPolicyShaved (2n: {theorem})"
+        theorem = (
+            "Shor.PhaseProductLowerer.ofTreeShaved_signedPhaseProductQubits"
+            if compiled.has_tree
+            else "Shor.PhaseProductLowerer.ofPolicyShaved_signedPhaseProductQubits"
+        )
+        cert = (
+            f"Shor.PhaseProductLowerer.ofTreeShaved (2n: {theorem})"
+            if compiled.has_tree
+            else f"Shor.PhaseProductLowerer.ofPolicyShaved (2n: {theorem})"
+        )
         in_place_tof = pp_gate_counts["toffoli"]
         rots = pp_gate_counts["rotation"]
         eps = panel_eps
@@ -6421,7 +6509,7 @@ def _build_shave_block(
             "claim": "counted-in-python-checked-against-lean-ir",
             "board": "pp",
             "certificate": cert,
-            "schema": "forshor.shave/v2",
+            "schema": "forshor.shave-tree/v1" if compiled.has_tree else "forshor.shave/v2",
             "roots": roots,
         }
         pp_shave: dict[str, Any] = {
@@ -7309,7 +7397,7 @@ def _build_verification(
             "stoCommit": model["sto"]["commit"],
             "forshorPin": model["forshor"]["pin"],
         }
-        if compiled.has_tree and not compiled.shave and not is_ptp:
+        if compiled.has_tree:
             sto_mirror: dict[str, Any] = {
                 "harness": "forshor_tree_check",
                 "widths": "exact",
@@ -7595,6 +7683,8 @@ def _is_standalone_only_pp_request(req: dict[str, Any]) -> bool:
     if req.get("pp_modmul_score") is True:
         return True
     if isinstance(req.get("overflow"), list):
+        return True
+    if req.get("overflow") == "shave" and "tree" in req:
         return True
     if any(k in req for k in ("forest", "trees", "widths", "operand_widths", "controlled", "control", "masked")):
         return True
@@ -9404,7 +9494,15 @@ def export_publish_request(
         rust_meta=rust_meta_opt,
     )
     trust = _trust_of(verification)
-    shave_digest = shave_point_digest(compiled.policy_json) if is_shave else None
+    if is_shave:
+        base_shave_digest = shave_point_digest(compiled.policy_json)
+        shave_digest = (
+            sha256_canonical({"bands": base_shave_digest, "tree": _ast_to_shave_program(compiled.tree_ast)})
+            if compiled.has_tree and compiled.tree_ast is not None
+            else base_shave_digest
+        )
+    else:
+        shave_digest = None
 
     priced = []
     archive_comparator: dict[str, Any] | None = None
