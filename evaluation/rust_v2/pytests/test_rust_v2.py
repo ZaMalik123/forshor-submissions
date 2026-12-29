@@ -1191,6 +1191,27 @@ def test_qualtran_crosscheck_valid_and_negative_controls():
     with pytest.raises(qualtran_crosscheck.QualtranCrosscheckError, match="E:ir-measure-under-control"):
         qualtran_crosscheck.verify_circuit_ir(bad_meas)
 
+    # SubroutineIr v2 (forshor.subroutine_ir/v2) acceptance & tamper controls
+    v2_ops = [
+        {"op": "workspace", "live_q": 32, "peak_q": 48},
+        {"op": "toffoli", "width_bits": 16, "count": 100, "controls": 2},
+        {"op": "rotation", "width_bits": 16, "count": 12, "group": "ross_selinger"},
+    ]
+    v2_sha = hashlib.sha256(
+        json.dumps({"ops": v2_ops, "schema": "forshor.subroutine_ir/v2"}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    v2_doc = {"schema": "forshor.subroutine_ir/v2", "ops": v2_ops, "subroutine_ir_v2_sha256": v2_sha}
+    s_v2 = qualtran_crosscheck.verify_circuit_ir(v2_doc)
+    assert s_v2["exact_match"] is True
+    assert s_v2["qualtran_live_qubits"] == 48
+    assert s_v2["qualtran_toffoli_and"] == 100
+    assert s_v2["qualtran_rotations"] == 12
+
+    bad_v2 = copy.deepcopy(v2_doc)
+    bad_v2["subroutine_ir_v2_sha256"] = "0" * 64
+    with pytest.raises(qualtran_crosscheck.QualtranCrosscheckError, match="E:ir-sha256-mismatch"):
+        qualtran_crosscheck.verify_circuit_ir(bad_v2)
+
 
 # ---------------------------------------------------------------- 6. export_site_v2 legacy & forshor-rust-v1 profiles
 def test_export_site_v2_legacy_and_rust_v1_with_firewall(tmp_path: Path):
