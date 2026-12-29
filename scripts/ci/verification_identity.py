@@ -97,7 +97,7 @@ CARRIED = {
     # priced from one circuit) moves the board by a re-pricing epoch migration; verifications made under main's inputs
     # stay valid until then.
     # main's fingerprint at 5c2fffd (1d6d51e2, this change's merge base): operational ForShor pin moved to 418d77d.
-    "b64673cda2fde726e9765ce4d7a138c999f967257096647faca94284b04acbed": (
+    "3085ae96b8ad402001bea48b933df08282ccd8d27ef4d547a7fff09d511bb6f5": (
         "098ed0fa94a3e67d446090a1ef4e74e2beb04d995b0ea9323f4e5b8067bb8859",
         "01d74b1e80519e2ce10c5b13ca101257f84c33c5332ad7481ff8c2fadaa95ced",
         "84eb85dea44af8f1ecf5d7653cf4c1222f6682a556582956f2b2d3fc888132b4",
