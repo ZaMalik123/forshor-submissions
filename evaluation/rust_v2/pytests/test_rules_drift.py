@@ -37,7 +37,7 @@ def _bin() -> Path:
         raw = os.environ.get(var, "").strip()
         if raw and Path(raw).is_file():
             return Path(raw)
-    cand = Path("/Users/joshua/Desktop/ForShor_Release_Train/repos/ws0/out-t10-11/forshor")
+    cand = Path(__file__).resolve().parents[4] / "out-t10-11" / "forshor"
     if cand.is_file():
         return cand
     pytest.skip("no forshor binary available")
