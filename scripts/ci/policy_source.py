@@ -382,9 +382,17 @@ SHAVE_PINS = {
             "Shor.PhaseProductLowerer.ReferenceAF.j5TreeSemiclassical_peak2048",
             "Shor.IR.HRSHybrid.ShaveCert.afTreeHybrid_measured_peak2048",
             "Shor.IR.HRSHybrid.ShaveCert.afTreeHybrid_coherent_peak2048_printed",
+            "ForShor.Lowering.Tree.width_geometry_universal",
+            "ForShor.Lowering.Tree.peak_universal",
+            "ForShor.Lowering.Tree.measuredHybrid_universal",
         ],
     },
 }
+UNIVERSAL_WIDTH_THEOREMS = (
+    "ForShor.Lowering.Tree.width_geometry_universal",
+    "ForShor.Lowering.Tree.peak_universal",
+    "ForShor.Lowering.Tree.measuredHybrid_universal",
+)
 PTP_NAMESPACE = 'PTPPolicySubmission'
 _OVERFLOW_TYPE = rf':[ \t]*{_SHOR}OverflowMode[ \t]*:=[ \t]*(?:\.|{_SHOR}OverflowMode\.)'
 # A tree declares it in `namespace TreePolicySubmission` (ForShor `TreePolicyMainShared`: `ofTreeShaved`, the
