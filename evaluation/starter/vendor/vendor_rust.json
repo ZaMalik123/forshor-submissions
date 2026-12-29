@@ -13,6 +13,10 @@
   {
    "source": "evaluation/rust_v2/rules_v1.json",
    "dest": "rules_v1.json"
+  },
+  {
+   "source": "evaluation/rust_v2/geometry.py",
+   "dest": "geometry.py"
   }
  ],
  "native_templates": [

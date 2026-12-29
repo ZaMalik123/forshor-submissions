@@ -38,7 +38,10 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import epoch_rust  # noqa: E402
+import geometry  # noqa: E402
 import qualtran_crosscheck  # noqa: E402
+
+geometry.enable_big_ints()
 
 # ---------------------------------------------------------------- contract constants
 DELTA_KEYS: tuple[str, ...] = ("1e-2", "3e-4", "1e-4", "1e-6")
@@ -383,7 +386,7 @@ DEFAULT_MODEL: dict[str, Any] = {
     "lean": "leanprover/lean4:v4.36.0-rc1",
     "widthRule": "exact",
     "negation": "incrementer",
-    "n": 2048,
+    "n": geometry.PRIMARY_N,
     "rotation": {
         "synthesis": "Ross-Selinger measured mean, 3.075*log2(1/eps) + 0.86",
         "fraction": 0.5,
@@ -1706,7 +1709,7 @@ class CompiledPolicy:
         self._coeffs_cache[key] = res
         return res
 
-    def build_policy_tree(self, n: int = 2048, *, full_qubits_extra: int | None = None) -> dict[str, Any]:
+    def build_policy_tree(self, n: int = geometry.PRIMARY_N, *, full_qubits_extra: int | None = None) -> dict[str, Any]:
         """Build exact `forshor.policy-tree/v1` `panel.tree` passing `checkTree` (depth <= 64)."""
         assert self.tree_ast is not None
 
@@ -1987,7 +1990,7 @@ class CompiledPolicy:
         )
         return ladder, label, steps, tables_used
 
-    def trace_sliced_add_pp(self, law: GateLaw, start_width: int = 2048) -> tuple[list[dict[str, Any]], float]:
+    def trace_sliced_add_pp(self, law: GateLaw, start_width: int = geometry.PRIMARY_N) -> tuple[list[dict[str, Any]], float]:
         """Exact `(level, width, sh, neg)` per-level sliced-adder savings for one product (band or tree): an addition at
         shift sh priced unsliced (width cw) minus sliced (width cw - sh), both by `law`."""
         groups: dict[tuple[int, int, int, bool], list[int]] = {}  # -> [nodes, count, saved_t]
@@ -2061,7 +2064,7 @@ class CompiledPolicy:
         total_saved = float(sum(x["savedT"] for x in per_level))
         return per_level, total_saved
 
-    def trace_tree_negates(self, law: GateLaw, start_width: int = 2048) -> tuple[list[dict[str, Any]], int]:
+    def trace_tree_negates(self, law: GateLaw, start_width: int = geometry.PRIMARY_N) -> tuple[list[dict[str, Any]], int]:
         """Exact per-depth negation counts and total T delta (by `law`) for a tree policy with scratch_negation."""
         assert self.tree_ast is not None
         by_depth: dict[int, int] = {}
@@ -2728,7 +2731,7 @@ def _build_readout_block(
     }
 
 
-def _build_panel_sliced_add(compiled: CompiledPolicy, law: GateLaw, start_width: int = 2048) -> dict[str, Any]:
+def _build_panel_sliced_add(compiled: CompiledPolicy, law: GateLaw, start_width: int = geometry.PRIMARY_N) -> dict[str, Any]:
     """Build exact `panel.slicedAdd` (`slicedAddSchema`) passing `checkSlicedBlock`, priced by the bill's `law`."""
     per_level, saved_t = compiled.trace_sliced_add_pp(law, start_width)
     return {
@@ -2800,7 +2803,7 @@ def _build_scratch_negation_block(
     sides = 3 if board == "ptp" else 2
     tables = {tb["digest"]: tb for tb in panel["tables"]}
     if compiled.has_tree:
-        per_level, delta_t_int = compiled.trace_tree_negates(law, 2048)
+        per_level, delta_t_int = compiled.trace_tree_negates(law, geometry.PRIMARY_N)
         delta_t = float(delta_t_int)
     else:
         per_level = []
@@ -2944,8 +2947,14 @@ def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], boar
 
 
 AF_PRIMITIVE_RULE = "shave-rust-primitive/v1"
-# The ancilla-free walk's operand registers: two (PhaseProduct) or three (PhaseTripleProduct) 2048-bit operands.
-AF_WALK_QUBITS = {"pp": 2 * 2048, "ptp": 3 * 2048}
+
+
+def af_walk_qubits(board: str, n: int = geometry.PRIMARY_N) -> int:
+    """The ancilla-free walk's operand registers: two (PhaseProduct) or three (PhaseTripleProduct) `n`-bit operands."""
+    return geometry.af_walk_qubits(board, n)
+
+
+AF_WALK_QUBITS = {"pp": af_walk_qubits("pp"), "ptp": af_walk_qubits("ptp")}
 B3_SITE_T = Fraction(114001, 100)
 B3_SITE_ALLOWANCE = Fraction(1, 225_000_000_000)
 
@@ -3002,12 +3011,13 @@ def build_af_primitive_block(panel: dict[str, Any], bill: dict[str, Any], board:
     the pinned atlas, 114001/100 expected T per site rounded up once over the census, the atlas's certified loss
     1/225000000000 per site within delta / 2, one probe qubit (an expectation). Every figure is re-derived here and again by
     the site's `checkPanel`; a bill that does not add up aborts the export."""
-    if board not in AF_WALK_QUBITS:
+    if board not in ("pp", "ptp"):
         raise RuntimeError(f"an ancilla-free primitive is priced on a product board's walk, not {board}")
     base_t = int(panel["tBreakdown"]["tFromToffoliClass"])
     rotations = int(panel["gateCounts"]["rotation"])
     half = DELTA_EXACT[delta] / 2
-    q_walk = AF_WALK_QUBITS[board]
+    n_walk = int((panel.get("window") or [geometry.PRIMARY_N, geometry.PRIMARY_N])[-1])
+    q_walk = af_walk_qubits(board, n_walk)
     if bill.get("kick", {}).get("form") == "b3":
         k = bill["kick"]
         sites = int(k["sites"])
@@ -4810,7 +4820,9 @@ def _build_leaf_block(
         if board == "pp":
             shapes_list = _normalize_signed_product_shapes(attr.get("shapes"))
             if not shapes_list and compiled is not None:
-                shapes_list = _normalize_signed_product_shapes(compiled.trace_leaf_shapes_rect(2048, 2048))
+                shapes_list = _normalize_signed_product_shapes(
+                    compiled.trace_leaf_shapes_rect(geometry.PRIMARY_N, geometry.PRIMARY_N)
+                )
             if not shapes_list:
                 raise ValueError("signed_product pp leaf requires shapes in bill attribution or compiled policy")
             shell_delta_t = sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in shapes_list)
@@ -4944,7 +4956,7 @@ def _build_leaf_block(
             if not site_entries:
                 raise ValueError("signed_product full leaf requires shell_sites in bill attribution or compiled policy")
 
-            default_rounds = int(full_run["widths"]["xW"]) if full_run is not None else 4095
+            default_rounds = int(full_run["widths"]["xW"]) if full_run is not None else int(geometry.board_sizes()[0]["rounds"])
             default_calls = {
                 "step1": default_rounds,
                 "step2": default_rounds,
@@ -5996,10 +6008,10 @@ def _build_af_hybrid_block(
         pool = Fraction(1, 2) * DELTA_EXACT[delta]
         synth_budget = pool - tot_err
         cut_ledger = {
-            "allowance": "2*PI_UP * ctBound per cut slot over 4095 rounds",
-            "formula": "total = 4095 * sum_slot perRound * bound(w, t)",
+            "allowance": f"2*PI_UP * ctBound per cut slot over {rounds} rounds",
+            "formula": f"total = {rounds} * sum_slot perRound * bound(w, t)",
             "perRound": format_fraction(per_round_err),
-            "rounds": 4095,
+            "rounds": rounds,
             "total": format_fraction(tot_err),
             "totalBound": float(tot_err),
             "pool": format_fraction(pool),
@@ -6014,7 +6026,7 @@ def _build_af_hybrid_block(
     if not math.isclose(total_t, float(hyb_bill["T"]), rel_tol=1e-5):
         raise RuntimeError(f"afHybrid T mismatch: derived={total_t} vs forshor={hyb_bill['T']}")
 
-    tl_base = 4399 if measured else 8493
+    tl_base = (d + w + 4) if measured else (d + w + 3 + rounds)
     tl_peak = 0 if measured else 2
     qubits = tl_base + tl_peak
     if qubits != int(hyb_bill["Q"]):
@@ -6077,7 +6089,7 @@ def _build_af_hybrid_block(
         "qubitsMixedFallback": qubits + 1,
         "qubitsStrictMixedFallback": qubits + 2,
         "windows": [["hybrid core", qubits, True]],
-        "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+        "exponent": {"exponentBits": rounds, "registerWidth": 1 if measured else rounds},
         "qubitsRule": "Ancilla-free internal-borrow HRS-PP-hybrid live-qubit peak",
         "widths": {"yW": d, "workW": w, "xW": x_w},
         "censusTrust": "ForShor-Rust native_j5_hybrid ancilla-free census",
@@ -6285,7 +6297,7 @@ def _build_shave_block(
     measured = bool(full_run and full_run.get("readout"))
     is_ptp = board == "ptp"
     is_full = board == "full"
-    n = 2048
+    n = geometry.PRIMARY_N
 
     af_hybrid = full_run.get("afHybrid") if full_run else None
     af_aqft = full_run.get("afAqft") if full_run else None
@@ -6520,12 +6532,19 @@ def _build_shave_block(
     else:
         syn_str = "ross-selinger"
 
+    exp_bits = int(
+        (full_bill.get("widths") or {}).get("xW")
+        or (full_run.get("widths") or {}).get("xW")
+        or geometry.board_sizes()[0]["rounds"]
+    )
+    base_j5_doc = full_run["readout"] if measured else full_run
+    q_rs_base = int(base_j5_doc["qubits"])
     shave_label = "ancilla-free PhaseProduct arithmetic" + (", plus one measured ancilla" if channel else "")
     j5_proof_kernel = {
         "label": "kernel-checked",
         "package": "P-AF7b",
         "theorems": [proof_theorem],
-        "states": f"J5 ancilla-free reference circuit ({readout_str}): {8799 if measured else 12893} qubits at n = 2048",
+        "states": f"J5 ancilla-free reference circuit ({readout_str}): {q_rs_base} qubits at n = {n}",
     }
 
     full_sites_checked = [
@@ -6639,7 +6658,7 @@ def _build_shave_block(
             "certificate": cert,
             "certificateStatus": "ForShor-Rust internal-borrow HRS-PP-hybrid verification",
             "proofs": {"full": j5_proof_kernel, "hybrid": hyb_proof},
-            "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+            "exponent": {"exponentBits": exp_bits, "registerWidth": 1 if measured else exp_bits},
             "circuit": "hybrid",
             "readout": readout_str,
             "comparator": "HRS-PP-hybrid",
@@ -6729,7 +6748,7 @@ def _build_shave_block(
                 },
             },
             "aqftDriver": shave_driver_summary,
-            "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+            "exponent": {"exponentBits": exp_bits, "registerWidth": 1 if measured else exp_bits},
             "circuit": "j5",
         }
         if measured:
@@ -6810,7 +6829,7 @@ def _build_shave_block(
         "certificate": cert,
         "certificateStatus": "ForShor-Rust internal-borrow J5 full order-finding verification",
         "proofs": {"full": j5_proof},
-        "exponent": {"exponentBits": 4095, "registerWidth": 1 if measured else 4095},
+        "exponent": {"exponentBits": exp_bits, "registerWidth": 1 if measured else exp_bits},
         "circuit": "j5",
     }
     if measured:
@@ -7011,7 +7030,7 @@ def _build_product_panel_core(
     requires it."""
     req = compiled.request
     req_widths = req.get("widths") or req.get("operand_widths")
-    n = int(max(req_widths)) if isinstance(req_widths, list) and req_widths else 2048
+    n = int(max(req_widths)) if isinstance(req_widths, list) and req_widths else geometry.PRIMARY_N
     exact_widths = bool(req.get("exact_widths", True))
 
     if is_extended_product:
@@ -7329,7 +7348,7 @@ def _build_verification(
                         "TreePolicyWidths.widths",
                     ],
                     "statement": "Shor.Board.tableObligation (Shor.ShorTreeSubmission.policy TreePolicySubmission.policy) = true",
-                    "width": 2048,
+                    "width": geometry.PRIMARY_N,
                     "widthsModuleSha256": compiled.widths_module_sha256,
                 },
             }
@@ -7351,7 +7370,7 @@ def _build_verification(
                             "PTPPolicySubmission.board_ladder",
                         ],
                         "statement": "PTPPolicySubmission.policy.check = true",
-                        "width": 2048,
+                        "width": geometry.PRIMARY_N,
                         "exactLadder": product_ladder,
                         "ladderModuleSha256": sha256_canonical(product_ladder),
                     },
@@ -7372,7 +7391,7 @@ def _build_verification(
                             "PolicySubmission.board_ladder",
                         ],
                         "statement": "Shor.Board.obligation PolicySubmission.policy.policy = true",
-                        "width": 2048,
+                        "width": geometry.PRIMARY_N,
                         "exactLadder": product_ladder,
                         "ladderModuleSha256": sha256_canonical(product_ladder),
                     },
@@ -7459,7 +7478,7 @@ def build_forshor_rust_model(
         "qualtran": {"version": "0.8.0.dev0", "source": "vendored"},
         "widthRule": "exact",
         "negation": "incrementer",
-        "n": 2048,
+        "n": geometry.PRIMARY_N,
         "rotation": {
             "synthesis": "Ross-Selinger measured mean, 3.075*log2(1/eps) + 0.86",
             "fraction": 0.5,
@@ -7693,48 +7712,88 @@ def _delta_to_pool_ppb(delta: str) -> int:
     return int(frac * Fraction(_BILLION, 2))
 
 
-#: The Order Finding board's one instance: n = 2048 (ForShor's full run: `yW` 2048, `workW` 2347, `xW` 4095 exponent
-#: qubits, so 4095 rounds). Every order-finding design is priced at exactly these sizes; a request that names others is refused.
-BOARD_SIZES: tuple[dict[str, int], ...] = ({"n": 2048, "work": 2347, "rounds": 4095},)
+#: The Order Finding board's one instance: n = 2048 (derived from `geometry.board_sizes()`).
+BOARD_SIZES: tuple[dict[str, int], ...] = tuple(geometry.board_sizes())
 SIZES_NOT_BOARD = "sizes_not_board"
 ERROR_BUDGET_CODE = "error_budget_exceeded"
 
 
-def board_sizes() -> list[dict[str, int]]:
-    """A fresh copy of the board's `sizes` (the default, and the only accepted value)."""
-    return [dict(s) for s in BOARD_SIZES]
+def board_sizes(binary: Optional[Path] = None) -> list[dict[str, int]]:
+    """A fresh copy of the board's `sizes` (from `geometry.board_sizes`)."""
+    return geometry.board_sizes(binary=binary)
 
 
-def sizes_are_board(sizes: Any) -> bool:
-    return isinstance(sizes, list) and len(sizes) == len(BOARD_SIZES) and all(
-        isinstance(a, dict) and a == b for a, b in zip(sizes, BOARD_SIZES))
+def sizes_are_board(sizes: Any, *, binary: Optional[Path] = None) -> bool:
+    return geometry.sizes_are_board(sizes, binary=binary)
 
 
 #: The PhaseProduct and PhaseTripleProduct boards score operands of n = 2048 bits each (`intake_rust.BOARD_OPERAND_WIDTH`).
-PRODUCT_BOARD_OPERAND_WIDTH = 2048
+PRODUCT_BOARD_OPERAND_WIDTH = geometry.PRIMARY_N
 BOARD_INSTANCE_CODE = "not_board_instance"
+GEOMETRY_INSTANCE_CODE = "not_geometry_instance"
 
 
 def product_operands_are_board(request: Any, board: str) -> bool:
     """The harness's own reading of a pp/ptp request's operand widths: absent, or exactly the board's (2048 per operand)."""
+    return product_operands_match_n(request, board, PRODUCT_BOARD_OPERAND_WIDTH)
+
+
+def product_operands_match_n(request: Any, board: str, n: int) -> bool:
+    """True when `request` declares `widths` (or `operand_widths`) equal to `[n]*k` (or omits them when `n == PRIMARY_N`)."""
     if not isinstance(request, dict):
         return False
     widths = request.get("widths", request.get("operand_widths"))
     if widths is None:
-        return True
+        return n == PRODUCT_BOARD_OPERAND_WIDTH
     want = 3 if board == "ptp" else 2
     return isinstance(widths, list) and len(widths) == want and all(
-        type(w) is int and w == PRODUCT_BOARD_OPERAND_WIDTH for w in widths)
+        type(w) is int and w == n for w in widths)
+
+
+def require_geometry_instance(payload: Any, result: Any, n: int = PRODUCT_BOARD_OPERAND_WIDTH) -> None:
+    """Require that `payload` and `result` represent the standard geometry instance at width `n`."""
+    if not isinstance(payload, dict) or not isinstance(result, dict):
+        return
+    board = payload.get("board")
+    if board in ("pp", "ptp"):
+        derived = product_operands_match_n(payload.get("request"), board, n)
+        flag = result.get("geometry_instance")
+        if flag is not None:
+            if type(flag) is not bool:
+                raise RuntimeError(f"{board} reply carries a malformed geometry_instance {flag!r}")
+            if flag != derived:
+                raise RuntimeError(f"{board} reply says geometry_instance={flag} but the request's widths read {derived}")
+        if not (derived if flag is None else flag):
+            raise ValueError(f"{GEOMETRY_INSTANCE_CODE}: {board} reply at n={n} is not a geometry instance")
+    elif board == "full":
+        sizes = payload.get("sizes")
+        derived = sizes is None if n == PRODUCT_BOARD_OPERAND_WIDTH else geometry.sizes_match_n(sizes, n)
+        flag = result.get("geometry_instance")
+        if flag is not None:
+            if type(flag) is not bool:
+                raise RuntimeError(f"full reply carries a malformed geometry_instance {flag!r}")
+            if not flag:
+                raise ValueError(f"{GEOMETRY_INSTANCE_CODE}: full reply at n={n} has geometry_instance=False")
+        elif not derived:
+            raise ValueError(f"{GEOMETRY_INSTANCE_CODE}: full request at n={n} is not a geometry instance")
+    elif board == "compose":
+        evals = result.get("evaluations")
+        if not isinstance(evals, list) or not evals:
+            return
+        derived = geometry.sizes_match_n(payload.get("sizes"), n)
+        for i, ev in enumerate(evals):
+            flag = ev.get("geometry_instance") if isinstance(ev, dict) else None
+            if flag is not None:
+                if type(flag) is not bool:
+                    raise RuntimeError(f"compose evaluation {i} carries a malformed geometry_instance {flag!r}")
+                if flag != derived:
+                    raise RuntimeError(f"compose evaluation {i} says geometry_instance={flag} but the request's sizes read {derived}")
+            if not (derived if flag is None else flag):
+                raise ValueError(f"{GEOMETRY_INSTANCE_CODE}: compose evaluation {i} at n={n} is not a geometry instance")
 
 
 def require_board_instance(payload: Any, result: Any) -> None:
-    """Every reply the exporter publishes from must be for the board's own instance.
-
-    ForShor-Rust >= v1.1.0 prices any size and says, in its own reply, whether the request was the board's instance:
-    `board_operands` on a pp/ptp product reply (2048-bit operands, A8) and `order_finding_board` on each compose
-    evaluation (n 2048, work 2347, 4095 rounds, A7). Those flags decide. The harness's own reading of the request
-    (`product_operands_are_board`, `sizes_are_board`) is kept as a cross-check: a disagreement aborts the export, and a
-    reply from a binary without the flags (pre-v1.1.0) is judged by that reading alone."""
+    """Every reply the exporter publishes from must be for the board's own instance."""
     if not isinstance(payload, dict) or not isinstance(result, dict):
         return
     board = payload.get("board")
@@ -7764,6 +7823,7 @@ def require_board_instance(payload: Any, result: Any) -> None:
             if not (derived if flag is None else flag):
                 raise ValueError(f"{BOARD_INSTANCE_CODE}: the Order Finding board scores the instance {list(BOARD_SIZES)} "
                                  f"only; compose evaluation {i} is for another size")
+    require_geometry_instance(payload, result, PRODUCT_BOARD_OPERAND_WIDTH)
 
 
 def board_instance_runner(call: "CliRunner") -> "CliRunner":
@@ -7773,6 +7833,183 @@ def board_instance_runner(call: "CliRunner") -> "CliRunner":
         require_board_instance(payload, res)
         return env, res
     return _run
+
+
+def scaling_panels(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Group per-`(board, n, delta)` scaling rows into panels keyed by `f"{board}-{n}-{delta}"`."""
+    panels: dict[str, dict[str, Any]] = {}
+    for entry in rows:
+        board = str(entry["board"])
+        n = int(entry["n"])
+        delta = str(entry["delta"])
+        key = f"{board}-{n}-{delta}"
+        row_obj = dict(entry["row"]) if isinstance(entry.get("row"), dict) else {
+            k: v for k, v in entry.items() if k not in ("panel",)
+        }
+        row_obj["n"] = n
+        row_obj.setdefault("board", board)
+        row_obj.setdefault("delta", delta)
+        if key not in panels:
+            panels[key] = {
+                "board": board,
+                "n": n,
+                "delta": delta,
+                "rows": [],
+            }
+        panels[key]["rows"].append(row_obj)
+    return dict(sorted(panels.items()))
+
+
+def _export_scaling_rows(
+    submission_doc: dict[str, Any],
+    *,
+    binary: Path,
+    raw_call_cli: "CliRunner",
+    catalog_path: Optional[Path],
+    boards: list[str],
+    deltas_by_board: dict[str, list[str]],
+    eff_head_sha: str,
+    row_name: str,
+    submitted_at: str,
+    pr_url: str,
+    trust: dict[str, str],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Price declared `widths_n` across `(board, delta)` without ever refusing the primary evaluation."""
+    raw_widths = submission_doc.get("widths_n")
+    if not raw_widths:
+        return [], False
+    widths_n = geometry.validate_widths_n(raw_widths, "widths_n")
+    eff_bin = binary if raw_call_cli is run_forshor_clean else None
+    out_rows: list[dict[str, Any]] = []
+    any_priced = False
+    raw_board = submission_doc["board"]
+    raw_sub = submission_doc.get("submitted") or {}
+    is_compose = raw_board == "compose" or _needs_compose_route(submission_doc, raw_sub)
+
+    for n in widths_n:
+        for b in boards:
+            for delta in deltas_by_board.get(b, ()):
+                try:
+                    if b in ("pp", "ptp"):
+                        req = dict(submission_doc["request"])
+                        req.pop("operand_widths", None)
+                        req["widths"] = [n] * (3 if b == "ptp" else 2)
+                        sub_norm = normalize_uniform_leaf(raw_sub, req["mode"])
+                        cli_req: dict[str, Any] = {
+                            "board": b,
+                            "request": req,
+                            "submitted": {
+                                k: v for k, v in sub_norm.items()
+                                if k in ("submitted_phase_leaf", "submitted_primitive")
+                            },
+                        }
+                        if delta != "1e-2":
+                            cli_req["delta"] = delta
+                    elif is_compose:
+                        cli_req = _build_compose_cli_request(
+                            submission_doc, delta, binary=eff_bin, n_override=n
+                        )
+                    else:
+                        req = dict(submission_doc["request"])
+                        req.pop("widths", None)
+                        req.pop("operand_widths", None)
+                        sub_norm = normalize_uniform_leaf(raw_sub, req["mode"])
+                        cli_req = {
+                            "board": "full",
+                            "request": req,
+                            "submitted": sub_norm,
+                            "sizes": geometry.sizes_for_n(n, binary=eff_bin),
+                        }
+                        if "phaseProductEntry" in submission_doc:
+                            cli_req["phaseProductEntry"] = submission_doc["phaseProductEntry"]
+                        else:
+                            cli_req["experiment"] = True
+                        if "power_order" in submission_doc:
+                            cli_req["power_order"] = submission_doc["power_order"]
+                        if delta != "1e-2":
+                            cli_req["delta"] = delta
+
+                    env, res = raw_call_cli(binary, cli_req, catalog_path)
+                    require_geometry_instance(cli_req, res, n)
+                    if cli_req["board"] == "compose":
+                        inst = res["evaluations"][0]["instances"][0]
+                        q_val = int(inst.get("Q_live", inst["Q"]))
+                        price = inst.get("price") or {}
+                        t_val = float(
+                            price["T_model"]
+                            if price.get("T_model") is not None
+                            else (inst.get("charges") or {}).get("base_T", 0)
+                        )
+                    else:
+                        bill = res["bill"]
+                        q_val = int(bill["Q"])
+                        t_val = float(bill["T"])
+                    any_priced = True
+                    out_rows.append({
+                        "board": b,
+                        "n": n,
+                        "delta": delta,
+                        "row": {
+                            "rowId": eff_head_sha,
+                            "origin": "submission",
+                            "name": row_name,
+                            "n": n,
+                            "board": b,
+                            "delta": delta,
+                            "qubits": q_val,
+                            "T": t_val,
+                            "createdAt": submitted_at,
+                            "pullRequestUrl": pr_url,
+                            "submissionId": eff_head_sha,
+                            "trust": trust,
+                            "rankEligible": False,
+                        },
+                    })
+                except ForShorRefusal as exc:
+                    ref_obj = exc.refusal_object or geometry.refusal_for(exc.reason or exc.code)
+                    out_rows.append({
+                        "board": b,
+                        "n": n,
+                        "delta": delta,
+                        "row": {
+                            "rowId": eff_head_sha,
+                            "origin": "submission",
+                            "name": row_name,
+                            "n": n,
+                            "board": b,
+                            "delta": delta,
+                            "status": "refused",
+                            "refusal": ref_obj,
+                            "createdAt": submitted_at,
+                            "pullRequestUrl": pr_url,
+                            "submissionId": eff_head_sha,
+                            "rankEligible": False,
+                        },
+                    })
+                except Exception as exc:  # noqa: BLE001
+                    code = str(exc).split(":", 1)[0].strip() if ":" in str(exc) else "scaling_panel_refused"
+                    ref_obj = geometry.refusal_for(code)
+                    ref_obj["message"] = str(exc)
+                    out_rows.append({
+                        "board": b,
+                        "n": n,
+                        "delta": delta,
+                        "row": {
+                            "rowId": eff_head_sha,
+                            "origin": "submission",
+                            "name": row_name,
+                            "n": n,
+                            "board": b,
+                            "delta": delta,
+                            "status": "refused",
+                            "refusal": ref_obj,
+                            "createdAt": submitted_at,
+                            "pullRequestUrl": pr_url,
+                            "submissionId": eff_head_sha,
+                            "rankEligible": False,
+                        },
+                    })
+    return out_rows, any_priced
 
 
 def error_cap_ppb(delta: str) -> int:
@@ -8124,21 +8361,32 @@ def _module_request_for_compose(req: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _build_compose_cli_request(submission_doc: dict[str, Any], delta: str) -> dict[str, Any]:
+def _build_compose_cli_request(
+    submission_doc: dict[str, Any],
+    delta: str,
+    *,
+    binary: Optional[Path] = None,
+    n_override: Optional[int] = None,
+) -> dict[str, Any]:
     """Build canonical `ForShor-Rust` `board: "compose"` wire JSON for `delta`."""
     if submission_doc.get("board") == "compose":
         cli: dict[str, Any] = {
             k: v
             for k, v in submission_doc.items()
-            if k not in _WRAPPER_ONLY_KEYS and k not in ("delta", "phaseProductEntry", "experiment", "parity_iqft")
+            if k not in _WRAPPER_ONLY_KEYS and k not in ("delta", "widths_n", "phaseProductEntry", "experiment", "parity_iqft")
         }
         if "parity_iqft" in submission_doc and "iqft" not in cli:
             cli["iqft"] = submission_doc["parity_iqft"]
         if delta != submission_doc.get("delta", "1e-2") or "pool_ppb" not in cli:
             cli["pool_ppb"] = compose_pool_ppb(submission_doc, delta, _fixed_reserved_fraction(submission_doc))
+        if n_override is not None:
+            cli["sizes"] = geometry.sizes_for_n(n_override, binary=binary)
+            return cli
         if "sizes" not in cli:
-            cli["sizes"] = board_sizes()
-        if not sizes_are_board(cli["sizes"]):
+            cli["sizes"] = board_sizes(binary=binary)
+        elif binary is not None and sizes_are_board(cli["sizes"]):
+            cli["sizes"] = board_sizes(binary=binary)
+        if not sizes_are_board(cli["sizes"], binary=binary):
             raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
         return cli
 
@@ -8149,10 +8397,15 @@ def _build_compose_cli_request(submission_doc: dict[str, Any], delta: str) -> di
     sub = normalize_uniform_leaf(raw_sub, req["mode"])
     readout = sub.get("submitted_readout", "coherent")
     power_order = submission_doc.get("power_order") or ("descending" if readout == "semiclassical" else "ascending")
-    sizes = list(submission_doc.get("sizes") or board_sizes())
-    if not sizes_are_board(sizes):
-        raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
-    primary_n = int(sizes[0].get("n", 2048)) if sizes and isinstance(sizes[0], dict) and "n" in sizes[0] else 2048
+    if n_override is not None:
+        sizes = geometry.sizes_for_n(n_override, binary=binary)
+    else:
+        sizes = list(submission_doc.get("sizes") or board_sizes(binary=binary))
+        if binary is not None and sizes_are_board(sizes):
+            sizes = board_sizes(binary=binary)
+        if not sizes_are_board(sizes, binary=binary):
+            raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
+    primary_n = int(sizes[0].get("n", PRODUCT_BOARD_OPERAND_WIDTH)) if sizes and isinstance(sizes[0], dict) and "n" in sizes[0] else PRODUCT_BOARD_OPERAND_WIDTH
 
     cli = {
         "board": "compose",
@@ -8248,13 +8501,13 @@ def _build_compose_cli_request(submission_doc: dict[str, Any], delta: str) -> di
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
         if "modulus" not in tr:
-            tr["modulus"] = PHASE_INSTANCE_N_STR if primary_n == 2048 else str((1 << primary_n) - 1)
+            tr["modulus"] = PHASE_INSTANCE_N_STR if primary_n == PRODUCT_BOARD_OPERAND_WIDTH else str((1 << primary_n) - 1)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
         if has_ctrl and "base" not in tr and "bases" not in tr:
-            tr["base"] = PHASE_INSTANCE_A_STR if primary_n == 2048 else "2"
+            tr["base"] = PHASE_INSTANCE_A_STR if primary_n == PRODUCT_BOARD_OPERAND_WIDTH else "2"
         cli["transforms"] = tr
 
     if "submitted_primitive" in sub:
@@ -8522,15 +8775,16 @@ def _build_compose_panel(
     eps = 0.5 * DELTA_VALUES[delta] / rotations if rotations > 0 else 0.0
     ts_per_rot = (t_model - float(base_t)) / rotations if rotations > 0 else 0.0
 
+    n_inst = int((cli_req.get("sizes") or [{}])[0].get("n", PRODUCT_BOARD_OPERAND_WIDTH))
     if compiled is not None:
         if compiled.has_tree and not compiled.shave:
-            ladder, ladder_label, _, _ = compiled.trace_tree_ladder(2048)
+            ladder, ladder_label, _, _ = compiled.trace_tree_ladder(n_inst)
         else:
-            ladder, ladder_label, _ = compiled.trace_ladder(2048)
+            ladder, ladder_label, _ = compiled.trace_ladder(n_inst)
         tables = compiled.tables
         bands = compiled.bands_list(set())
     else:
-        ladder = [{"width": 2048, "k": None}]
+        ladder = [{"width": n_inst, "k": None}]
         ladder_label = "compose"
         tables = []
         bands = []
@@ -8577,7 +8831,7 @@ def _build_compose_panel(
         "leafShare": 1.0,
         "widthRule": "ForShor-Rust compose contract widths",
         "widths": "exact",
-        "window": [leaf_w, 2048],
+        "window": [leaf_w, n_inst],
         "agree": True,
         "engine2T": t_model,
         "qubits": q_live,
@@ -8906,7 +9160,8 @@ def export_publish_request(
         first_env: Optional[dict[str, Any]] = None
         live_ir_sha: Optional[str] = None
 
-        if catalytic_cutoff_keeps_no_leaf(binary, _build_compose_cli_request(submission_doc, "1e-2"), catalog_path, call_cli):
+        eff_bin = binary if runner is None else None
+        if catalytic_cutoff_keeps_no_leaf(binary, _build_compose_cli_request(submission_doc, "1e-2", binary=eff_bin), catalog_path, call_cli):
             raise ValueError(CATALYTIC_CUTOFF_REFUSAL)
 
         for b in boards:
@@ -8920,7 +9175,7 @@ def export_publish_request(
                 # same, `price_compose_fitting_pool`); a fanned-out delta that still does not fit is not published; the
                 # declared delta is refused.
                 cli_req, env, res, ceiling, refit = price_compose_fitting_pool(
-                    submission_doc, delta, _build_compose_cli_request(submission_doc, delta),
+                    submission_doc, delta, _build_compose_cli_request(submission_doc, delta, binary=eff_bin),
                     lambda req: call_cli(binary, req, catalog_path))
                 # Owner ruling (2026-12-26): the verdict is exact, the ledger's exact total strictly below delta / 2 (and
                 # within a declared limit_ppb); a reply without an exact ledger is held to its whole-ppb ceiling.
@@ -9076,9 +9331,9 @@ def export_publish_request(
                 )
                 core["title"] = title
                 if compiled_opt.has_tree and not is_shave:
-                    core["tree"] = compiled_opt.build_policy_tree(2048)
+                    core["tree"] = compiled_opt.build_policy_tree(PRODUCT_BOARD_OPERAND_WIDTH)
                 if is_sliced and not is_shave:
-                    core["slicedAdd"] = _build_panel_sliced_add(compiled_opt, prod_law, 2048)
+                    core["slicedAdd"] = _build_panel_sliced_add(compiled_opt, prod_law, PRODUCT_BOARD_OPERAND_WIDTH)
                 if is_scratch:
                     if prod_board not in one_qubit_cache:
                         _, r1 = call_cli(
@@ -9184,6 +9439,21 @@ def export_publish_request(
             "submission": submission_obj,
             "priced": priced,
         }
+        sc_rows, sc_any = _export_scaling_rows(
+            submission_doc,
+            binary=binary,
+            raw_call_cli=runner or run_forshor_clean,
+            catalog_path=catalog_path,
+            boards=boards,
+            deltas_by_board=deltas_by_board,
+            eff_head_sha=eff_head_sha,
+            row_name=row_name,
+            submitted_at=submitted_at,
+            pr_url=pr_url,
+            trust=trust,
+        )
+        if sc_any:
+            publish_request["scaling"] = scaling_panels(sc_rows)
         assert_firewall_clean(publish_request, allow_rust_v21_edition=True)
         pub_sha = sha256_canonical(publish_request)
         first_entry = sidecar_entries[0] if sidecar_entries else {}
@@ -9281,9 +9551,9 @@ def export_publish_request(
     title = submission_doc.get("title") or f"ForShor-Rust {req_mode} submission"
     compiled = CompiledPolicy(request, title=title)
     if compiled.has_tree and not is_shave:
-        product_ladder, _, _, _ = compiled.trace_tree_ladder(2048)
+        product_ladder, _, _, _ = compiled.trace_tree_ladder(PRODUCT_BOARD_OPERAND_WIDTH)
     else:
-        product_ladder, _, _ = compiled.trace_ladder(2048)
+        product_ladder, _, _ = compiled.trace_ladder(PRODUCT_BOARD_OPERAND_WIDTH)
 
     eff_head_sha = head_sha or sha256_canonical({
         "board": raw_board,
@@ -9480,9 +9750,9 @@ def export_publish_request(
                 gate_law=bill_law,
             )
             if compiled.has_tree and not is_shave:
-                panel["tree"] = compiled.build_policy_tree(2048)
+                panel["tree"] = compiled.build_policy_tree(PRODUCT_BOARD_OPERAND_WIDTH)
             if is_sliced and not is_shave:
-                panel["slicedAdd"] = _build_panel_sliced_add(compiled, bill_law, 2048)
+                panel["slicedAdd"] = _build_panel_sliced_add(compiled, bill_law, PRODUCT_BOARD_OPERAND_WIDTH)
 
             detail_path = f"/results/v2/e/{epoch}/policies/{eff_head_sha}/{b}-{delta}.json"
 
@@ -9543,11 +9813,11 @@ def export_publish_request(
                     if is_shave and lf_decl["form"] == "signed_product":
                         shave_signed_shapes = _leaf_bill_attribution(l_res["bill"]).get("shapes") or {}
                         w_max = max(int(k) for k in shave_signed_shapes)
-                        row_q = 2 * 2048 + (2 * w_max + 1)
+                        row_q = af_walk_qubits(b, PRODUCT_BOARD_OPERAND_WIDTH) + (2 * w_max + 1)
                     elif is_shave and lf_decl["form"] == "rotations":
                         m_lf = lf_decl["method"]
                         extra_q = 1 if m_lf in ("fallback", "mixed_fallback") else 0
-                        q_rs = 3 * 2048 if b == "ptp" else 2 * 2048
+                        q_rs = af_walk_qubits(b, PRODUCT_BOARD_OPERAND_WIDTH)
                         leaf_blk = _build_leaf_block(
                             lf_decl,
                             b,
@@ -10104,7 +10374,7 @@ def export_publish_request(
                             - (int(af_hyb_ref["rounds"]) * int(af_hyb_ref["core"]["gradientRotations"]) if af_hyb_ref else 0)
                         )
                         extra_q = 1 if (m_lf in ("fallback", "mixed_fallback") and af_hyb_ref is not None) else 0
-                        q_rs = int(af_hyb_ref["qubits"]) if af_hyb_ref else (8799 if is_measured else 12893)
+                        q_rs = int(af_hyb_ref["qubits"]) if af_hyb_ref else int(af_price["qubits"])
                         leaf_blk = _build_leaf_block(
                             lf_decl,
                             "full",
@@ -10166,10 +10436,10 @@ def export_publish_request(
                     or full_run.get("kick")
                 )
                 if plain_tree_full:
-                    panel["tree"] = compiled.build_policy_tree(2048, full_qubits_extra=full_run["peakExtra"])
+                    panel["tree"] = compiled.build_policy_tree(PRODUCT_BOARD_OPERAND_WIDTH, full_qubits_extra=full_run["peakExtra"])
                     full_run["qubitsLabel"] = "Live-qubit peak (TreePolicyFullQubits.fullQubits)"
                 else:
-                    panel["tree"] = compiled.build_policy_tree(2048)
+                    panel["tree"] = compiled.build_policy_tree(PRODUCT_BOARD_OPERAND_WIDTH)
                     full_run["qubitsLabel"] = PEAK_LABEL
 
             panel["fullRun"] = full_run
@@ -10322,6 +10592,21 @@ def export_publish_request(
         "submission": submission_obj,
         "priced": priced,
     }
+    sc_rows, sc_any = _export_scaling_rows(
+        submission_doc,
+        binary=binary,
+        raw_call_cli=runner or run_forshor_clean,
+        catalog_path=catalog_path,
+        boards=boards,
+        deltas_by_board=deltas_by_board,
+        eff_head_sha=eff_head_sha,
+        row_name=row_name,
+        submitted_at=submitted_at,
+        pr_url=pr_url,
+        trust=trust,
+    )
+    if sc_any:
+        publish_request["scaling"] = scaling_panels(sc_rows)
 
     # Strictly enforce strict-object firewall before returning.
     assert_firewall_clean(publish_request, allow_rust_v21_edition=is_v21)
@@ -10348,6 +10633,7 @@ def export_publish_request(
 
 
 def main(argv: list[str] | None = None) -> int:
+    geometry.enable_big_ints()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input", nargs="?", help="Path to ForShor-Rust submission JSON (or '-' for stdin)")
     ap.add_argument("--input", dest="input_opt", help="Alternate flag for input submission JSON path")

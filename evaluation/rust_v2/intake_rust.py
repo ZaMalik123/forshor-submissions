@@ -31,19 +31,27 @@ for _p in (str(HERE), str(EVAL_DIR), str(REPO_ROOT / "scripts" / "ci")):
 import archive_policy  # noqa: E402
 import epoch_rust  # noqa: E402
 import export_site_v2  # noqa: E402
+import geometry  # noqa: E402
 import legacy_lean_bridge  # noqa: E402
 import publish_v2  # noqa: E402
 import qualtran_crosscheck  # noqa: E402
 import summary_tex  # noqa: E402
 
+geometry.enable_big_ints()
+
 VERIFICATION_SCHEMA = "forshor.rust-policy-verification/v1"
 SUBMISSION_SCHEMA = "forshor-rust.submission/v1"
 MAX_SUBMISSION_BYTES = 2 * 1024 * 1024  # 2 MiB strict cap
-MAX_POLICY_BANDS = 4096  # Native ForShor-Rust band cap (legacy Policy.lean stays 256 in evaluation/intake_v2.py)
+MAX_POLICY_BANDS = geometry.limit("MAX_TREE_DEPTH")  # Native ForShor-Rust band cap (legacy Policy.lean stays 256 in evaluation/intake_v2.py)
 MIN_ARITY = 2
 MAX_ARITY = 64  # Native ForShor-Rust Toom-Cook arity cap across both bands and trees
 MAX_COMBINED_BAND_OPS = 262_144
-MAX_SHIFT = 4096
+MAX_SHIFT = geometry.limit("MAX_SHIFT")
+DECIMAL_DIGITS = geometry.limit("decimal_digits")
+MAX_FF_J = geometry.limit("MAX_FF_J")
+MAX_ROOT_WIDTH = geometry.limit("MAX_ROOT_WIDTH")
+MAX_MODULUS_BITS = geometry.limit("MAX_MODULUS_BITS")
+R_CAP = geometry.limit("R_CAP")
 MAX_POINT_CHARS = 310
 MAX_POINT_BITS = 1024
 _I128_MIN = -(1 << 127)
@@ -79,7 +87,7 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_ERROR_RE = re.compile(r"^([1-9][0-9]*)e-([1-9][0-9]*)$")
 _RATIONAL_RE = re.compile(r"^([1-9][0-9]*)/([1-9][0-9]*)$")
 _MODULE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
-_POS_DEC_RE = re.compile(r"^[1-9][0-9]{0,1233}$")
+_POS_DEC_RE = re.compile(rf"^[1-9][0-9]{{0,{DECIMAL_DIGITS - 1}}}$")
 DELTA_PRESETS = ("1e-2", "3e-4", "1e-4", "1e-6")
 
 # Participant-facing refusal sentences (stable codes first). A refusal is reported as `Rejected: <sentence>`.
@@ -155,7 +163,7 @@ SHAVE_ADDER_REFUSAL = (
 )
 # The PhaseProduct and PhaseTripleProduct boards score operands of n = 2048 bits each: `widths` / `operand_widths` are
 # accepted only at exactly the board's value (`widths_refusal`). The starter pack and the site contract print the same sentence.
-BOARD_OPERAND_WIDTH = 2048
+BOARD_OPERAND_WIDTH = geometry.PRIMARY_N
 WIDTHS_NOT_BOARD = "widths_not_board"
 # Merged controlled taps are not offered: the published ancilla-free construction has one controlled tap per site
 # (`tapMerging: false`). The starter pack and the builder check print the same sentence.
@@ -173,7 +181,7 @@ COMPOSE_ANCILLA_FREE_REFUSAL = (
 )
 # The composed wire keys an ancilla-free design may carry (`compose_ancilla_free_refused`); its module keys and transforms.
 _AF_COMPOSE_KEYS = frozenset({
-    "schema", "title", "legacyCompat", "delta", "phaseProductEntry", "experiment", "board", "contract_version", "modules",
+    "schema", "title", "legacyCompat", "delta", "widths_n", "phaseProductEntry", "experiment", "board", "contract_version", "modules",
     "use", "readout", "power_order", "synthesis", "pool_ppb", "shares_ppb", "limit_ppb", "sizes", "plan_sha256", "fourier",
     "transforms", "leaf", "multiplier",
 })
@@ -192,7 +200,7 @@ NOT_PRICED_CODE = "not_priced"
 UNPRICED_STATES = frozenset({"needs_derivation", "archived_reference"})
 
 ALLOWED_BOARDS = frozenset({"pp", "ptp", "full", "compose"})
-WRAPPER_ONLY_KEYS = frozenset({"schema", "title", "legacyCompat"})
+WRAPPER_ONLY_KEYS = frozenset({"schema", "title", "legacyCompat", "widths_n"})
 ALLOWED_TOP_KEYS_PRODUCT = frozenset({
     "schema",
     "board",
@@ -201,6 +209,7 @@ ALLOWED_TOP_KEYS_PRODUCT = frozenset({
     "title",
     "legacyCompat",
     "delta",
+    "widths_n",
 })
 ALLOWED_TOP_KEYS_FULL = ALLOWED_TOP_KEYS_PRODUCT | frozenset({
     "phaseProductEntry",
@@ -224,6 +233,7 @@ ALLOWED_TOP_KEYS_COMPOSE = frozenset({
     "title",
     "legacyCompat",
     "delta",
+    "widths_n",
     "phaseProductEntry",
     "experiment",
     "board",
@@ -383,6 +393,10 @@ class Superseded(RuntimeError):
 class StrictSubmissionError(ValueError):
     """Fail-closed error on malformed, non-strict, or oversized submission JSON."""
 
+    def __init__(self, message: str, *, refusal: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(message)
+        self.refusal = dict(refusal) if refusal is not None else None
+
 
 def _no_floats(token: str) -> Any:
     raise StrictSubmissionError(f"floating-point JSON numbers are forbidden (got {token!r}); use exact integers or rational strings")
@@ -515,8 +529,9 @@ def _check_keys(obj: Any, allowed: frozenset, where: str) -> Dict[str, Any]:
 
 
 def _parse_positive_int_like(val: Any, field: str) -> int:
+    geometry.enable_big_ints()
     if type(val) is int:
-        if val <= 0 or len(str(val)) > 1234:
+        if val <= 0 or len(str(val)) > DECIMAL_DIGITS:
             raise StrictSubmissionError(f"{field} must be a positive integer")
         return val
     if isinstance(val, str) and _POS_DEC_RE.fullmatch(val):
@@ -929,8 +944,8 @@ def _validate_request_object(
             norm_ws = []
             for j, wv in enumerate(ws):
                 wi = _require_strict_int(wv, f"{where}.{w_key}[{j}]")
-                if not (1 <= wi <= 65536):
-                    raise StrictSubmissionError(f"{where}.{w_key}[{j}]: width {wi} out of range 1..65536")
+                if not (1 <= wi <= MAX_ROOT_WIDTH):
+                    raise StrictSubmissionError(f"{where}.{w_key}[{j}]: width {wi} out of range 1..{MAX_ROOT_WIDTH}")
                 norm_ws.append(wi)
             if norm_ws != [BOARD_OPERAND_WIDTH] * want_len:
                 raise StrictSubmissionError(widths_refusal(f"{where}.{w_key}", norm_ws, mode))
@@ -1239,7 +1254,7 @@ def _validate_mlowgate_doc(doc: Any, where: str) -> Dict[str, Any]:
             j_val = _bnat(node["j"], f"{nf}.j")
             if j_val > measured_count:
                 raise StrictSubmissionError(f"{nf}: mlowgate_noncausal_ffphase (j={j_val} > measured={measured_count})")
-            if j_val > 16384:
+            if j_val > MAX_FF_J:
                 raise StrictSubmissionError(f"{nf}: mlowgate_ff_j_limit exceeded")
         else:
             _unitary(node, 1, nf)
@@ -1313,8 +1328,8 @@ def _validate_leaf_spec(
         _check_keys(lf, frozenset({"schema", "form", "r_cap", "measured_uncompute"}), where)
         if "r_cap" in lf:
             rc = _require_strict_int(lf["r_cap"], f"{where}.r_cap")
-            if not (1 <= rc <= 4096):
-                raise StrictSubmissionError(f"{where}.r_cap must be in 1..4096")
+            if not (1 <= rc <= R_CAP):
+                raise StrictSubmissionError(f"{where}.r_cap must be in 1..{R_CAP}")
         meas_uncomp = _require_strict_bool(lf.get("measured_uncompute", False), f"{where}.measured_uncompute")
         if meas_uncomp and has_controlled_steps:
             raise StrictSubmissionError(
@@ -1484,7 +1499,7 @@ def _validate_transforms(tr: Any, where: str, *, provider_active: bool) -> Dict[
         raise StrictSubmissionError(f"{where}: conflicting_bases (cannot set both 'base' and 'bases')")
     mod_n = _parse_positive_int_like(obj.get("modulus"), f"{where}.modulus")
     has_kick = "selective_kick" in obj
-    max_bits = 2048 if has_kick else 4096
+    max_bits = MAX_MODULUS_BITS if has_kick else MAX_MODULUS_BITS
     if (mod_n & 1) == 0 or mod_n.bit_length() < 2 or mod_n.bit_length() > max_bits:
         raise StrictSubmissionError(f"{where}.modulus: transform_modulus must be odd integer with 2..{max_bits} bits")
 
@@ -1556,10 +1571,12 @@ def _validate_sizes(sizes: Any, where: str) -> List[Dict[str, Any]]:
         out.append(dict(s_obj))
     # The board is one instance (owner ruling 2026-12-24): a design is priced at exactly the board's sizes.
     if not export_site_v2.sizes_are_board(out):
+        bs = geometry.board_sizes()
+        bs0 = bs[0]
         raise StrictSubmissionError(
             f"{export_site_v2.SIZES_NOT_BOARD}: the Order Finding board scores one instance, "
-            f"{json.dumps(list(export_site_v2.BOARD_SIZES), separators=(', ', ': '))} (n = 2048, a 2,347-qubit work "
-            f"register, 4,095 rounds); this design sets {where} to {json.dumps(out, separators=(', ', ': '))}: "
+            f"{json.dumps(bs, separators=(', ', ': '))} (n = {bs0['n']}, a {bs0['work']:,}-qubit work "
+            f"register, {bs0['rounds']:,} rounds); this design sets {where} to {json.dumps(out, separators=(', ', ': '))}: "
             f"remove {where} or set it to exactly the board's value"
         )
     return out
@@ -1979,6 +1996,11 @@ def _validate_compose_submission(doc: Dict[str, Any], *, allow_experiment: bool)
 
     if "sizes" in doc:
         out["sizes"] = _validate_sizes(doc["sizes"], "sizes")
+    if "widths_n" in doc:
+        try:
+            out["widths_n"] = geometry.validate_widths_n(doc["widths_n"], "widths_n")
+        except geometry.WidthRefused as exc:
+            raise StrictSubmissionError(str(exc), refusal=exc.refusal) from None
 
     if "plan_sha256" in doc:
         ps = doc["plan_sha256"]
@@ -2118,6 +2140,11 @@ def validate_submission_doc(doc: Any, *, allow_experiment: bool = True) -> Dict[
         out["transforms"] = _validate_transforms(doc["transforms"], "transforms", provider_active=provider_active)
     if "sizes" in doc:
         out["sizes"] = _validate_sizes(doc["sizes"], "sizes")
+    if "widths_n" in doc:
+        try:
+            out["widths_n"] = geometry.validate_widths_n(doc["widths_n"], "widths_n")
+        except geometry.WidthRefused as exc:
+            raise StrictSubmissionError(str(exc), refusal=exc.refusal) from None
     if "preparations" in doc:
         if not isinstance(doc["preparations"], dict):
             raise StrictSubmissionError("preparations must be an object")
@@ -2345,7 +2372,12 @@ def _module_request_for_compose(req: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def build_compose_cli_request(canonical_sub: Dict[str, Any], delta: str) -> Dict[str, Any]:
+def build_compose_cli_request(
+    canonical_sub: Dict[str, Any],
+    delta: str,
+    *,
+    binary: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Build a canonical `ForShor-Rust` `board: "compose"` wire request for `delta`.
 
     Accepts either a direct `board: "compose"` submission or an extended `board: "full"`
@@ -2363,7 +2395,9 @@ def build_compose_cli_request(canonical_sub: Dict[str, Any], delta: str) -> Dict
         if delta != canonical_sub.get("delta", "1e-2") or "pool_ppb" not in cli:
             cli["pool_ppb"] = _compose_pool_ppb(canonical_sub, delta)
         if "sizes" not in cli:
-            cli["sizes"] = export_site_v2.board_sizes()
+            cli["sizes"] = export_site_v2.board_sizes(binary=binary)
+        elif binary is not None and export_site_v2.sizes_are_board(cli["sizes"]):
+            cli["sizes"] = export_site_v2.board_sizes(binary=binary)
         return cli
 
     # Auto-route board: "full" -> board: "compose"
@@ -2372,8 +2406,10 @@ def build_compose_cli_request(canonical_sub: Dict[str, Any], delta: str) -> Dict
     sub = _normalize_submitted_selectors(raw_sub, req["mode"])
     readout = sub.get("submitted_readout", "coherent")
     power_order = canonical_sub.get("power_order") or ("descending" if readout == "semiclassical" else "ascending")
-    sizes = list(canonical_sub.get("sizes") or export_site_v2.board_sizes())
-    primary_n = int(sizes[0].get("n", 2048)) if sizes and isinstance(sizes[0], dict) and "n" in sizes[0] else 2048
+    sizes = list(canonical_sub.get("sizes") or export_site_v2.board_sizes(binary=binary))
+    if binary is not None and export_site_v2.sizes_are_board(sizes):
+        sizes = export_site_v2.board_sizes(binary=binary)
+    primary_n = int(sizes[0].get("n", BOARD_OPERAND_WIDTH)) if sizes and isinstance(sizes[0], dict) and "n" in sizes[0] else BOARD_OPERAND_WIDTH
 
     cli = {
         "board": "compose",
@@ -2481,13 +2517,13 @@ def build_compose_cli_request(canonical_sub: Dict[str, Any], delta: str) -> Dict
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
         if "modulus" not in tr:
-            tr["modulus"] = PINNED_MODULUS_2048_DEC if primary_n == 2048 else str((1 << primary_n) - 1)
+            tr["modulus"] = PINNED_MODULUS_2048_DEC if primary_n == BOARD_OPERAND_WIDTH else str((1 << primary_n) - 1)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
         if has_ctrl and "base" not in tr and "bases" not in tr:
-            tr["base"] = PINNED_BASE_2048_DEC if primary_n == 2048 else "2"
+            tr["base"] = PINNED_BASE_2048_DEC if primary_n == BOARD_OPERAND_WIDTH else "2"
         cli["transforms"] = tr
 
     if "submitted_primitive" in sub:
@@ -2678,10 +2714,11 @@ def _build_cli_request(
     delta: str,
     *,
     is_shave: bool,
+    binary: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Build a canonical `forshor --clean --envelope-v2` request for `(board, delta)`."""
     if board == "compose" or (board == "full" and needs_compose_route(canonical_sub)):
-        return build_compose_cli_request(canonical_sub, delta)
+        return build_compose_cli_request(canonical_sub, delta, binary=binary)
     req = canonical_sub["request"]
     submitted = _normalize_submitted_selectors(
         canonical_sub.get("submitted") or {},
@@ -2762,7 +2799,7 @@ def _find_a2z_marker(node: Any, depth: int = 0) -> bool:
             if isinstance(val, (dict, list)) and _find_a2z_marker(val, depth + 1):
                 return True
     elif isinstance(node, list):
-        return any(_find_a2z_marker(v, depth + 1) for v in node[:4096])
+        return any(_find_a2z_marker(v, depth + 1) for v in node[:MAX_POLICY_BANDS])
     return False
 
 
@@ -2922,16 +2959,17 @@ def verify_only(
     first_env: Optional[Dict[str, Any]] = None
     circuit_ir_doc: Optional[Dict[str, Any]] = None
 
+    eff_bin = binary if runner is None else None
     for b in boards:
         if _is_compose_route(canonical_sub, b):
             # A catalytic cutoff that keeps no leaf on any step is refused before the design is priced.
-            probe_req = _build_cli_request(canonical_sub, b, canonical_sub.get("delta", "1e-2"), is_shave=is_shave)
+            probe_req = _build_cli_request(canonical_sub, b, canonical_sub.get("delta", "1e-2"), is_shave=is_shave, binary=eff_bin)
             if export_site_v2.catalytic_cutoff_keeps_no_leaf(binary, probe_req, catalog_path, call_cli):
                 raise StrictSubmissionError(CATALYTIC_CUTOFF_REFUSAL)
             break
     for b in boards:
         def _price(delta: str, b: str = b) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
-            cli_req = _build_cli_request(canonical_sub, b, delta, is_shave=is_shave)
+            cli_req = _build_cli_request(canonical_sub, b, delta, is_shave=is_shave, binary=eff_bin)
             refit: Optional[Dict[str, Any]] = None
             if _is_compose_route(canonical_sub, b):
                 # ForShor-Rust's combined ceiling (pool + reservations + driver omission + preparation + IQFT) must stay
@@ -3144,7 +3182,7 @@ def cold_reprice_mismatch(sub: Dict[str, Any], bills: Dict[str, Any], *, binary:
         is_shave = sub["request"].get("overflow") == "shave"
     for bd_key, recorded_bill in bills.items():
         b_name, delta = bd_key.split("/", 1)
-        cli_req = _build_cli_request(sub, b_name, delta, is_shave=is_shave)
+        cli_req = _build_cli_request(sub, b_name, delta, is_shave=is_shave, binary=binary)
         if _is_compose_route(sub, b_name):
             _, _, cold_res, _, _ = _price_compose_fitting_pool(sub, delta, cli_req, binary, catalog_path, call_cli)
         else:
@@ -3538,7 +3576,47 @@ def _reason_code(reason: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+class CheckSubmissionResult:
+    """Result of `check_submission_doc` (`ok: bool`, `doc: dict | None`, `refusal: dict | None`)."""
+
+    def __init__(self, ok: bool, doc: Optional[Dict[str, Any]] = None, refusal: Optional[Dict[str, Any]] = None) -> None:
+        self.ok = ok
+        self.doc = doc
+        self.refusal = refusal
+
+
+def check_submission_doc(doc: Any, *, allow_experiment: bool = True) -> CheckSubmissionResult:
+    """Validate `doc` (or merge a partial override onto the default PP template when `board` is omitted) and return a structured result."""
+    cand = doc
+    if isinstance(doc, dict) and "board" not in doc and "widths_n" in doc:
+        cand = {
+            "board": "pp",
+            "request": {
+                "mode": "PhaseProduct",
+                "bands": [{
+                    "threshold": 18,
+                    "k": 2,
+                    "points": [[False, 0], [False, -1], [False, 1]],
+                    "ops": [[4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0], [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0]],
+                }],
+            },
+            "submitted": {},
+            **doc,
+        }
+    try:
+        norm = validate_submission_doc(cand, allow_experiment=allow_experiment)
+        return CheckSubmissionResult(True, doc=norm, refusal=None)
+    except StrictSubmissionError as exc:
+        ref = exc.refusal
+        if ref is None:
+            code = _reason_code(str(exc)) or "invalid_submission"
+            ref = geometry.refusal_for(code)
+            ref["message"] = str(exc)
+        return CheckSubmissionResult(False, doc=None, refusal=ref)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    geometry.enable_big_ints()
     ap = argparse.ArgumentParser(description=__doc__)
     mode_grp = ap.add_mutually_exclusive_group(required=True)
     mode_grp.add_argument("--verify-only", action="store_true", help="Verify submission and emit signed receipt")

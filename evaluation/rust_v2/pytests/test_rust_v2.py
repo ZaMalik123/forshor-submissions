@@ -3318,19 +3318,19 @@ def test_prevalidator_alignment_intake_and_starter():
         with pytest.raises(starter.StarterError, match="1024-bit"):
             starter.validate_native_submission(doc_bad)
 
-    # --- Single shift <= 4096 on shiftL / shiftR / addScaled + combined ops <= 262_144 ---
-    for ok_op in ([0, 0, 4096], [1, 0, 4096], [3, 0, 1, 0, 4096]):
+    # --- Single shift <= 32768 on shiftL / shiftR / addScaled + combined ops <= 262_144 ---
+    for ok_op in ([0, 0, 32768], [1, 0, 32768], [3, 0, 1, 0, 32768]):
         doc_s_ok = copy.deepcopy(base_pp)
         doc_s_ok["request"]["bands"][1]["ops"].insert(0, ok_op)
         assert intake_rust.validate_submission_doc(doc_s_ok)["board"] == "pp"
         assert starter.validate_native_submission(doc_s_ok)["board"] == "pp"
 
-    for bad_op in ([0, 0, 4097], [1, 0, 4097], [3, 0, 1, 0, 4097]):
+    for bad_op in ([0, 0, 32769], [1, 0, 32769], [3, 0, 1, 0, 32769]):
         doc_s_bad = copy.deepcopy(base_pp)
         doc_s_bad["request"]["bands"][1]["ops"].insert(0, bad_op)
-        with pytest.raises(intake_rust.StrictSubmissionError, match="4096"):
+        with pytest.raises(intake_rust.StrictSubmissionError, match="32768"):
             intake_rust.validate_submission_doc(doc_s_bad)
-        with pytest.raises(starter.StarterError, match="4096"):
+        with pytest.raises(starter.StarterError, match="32768"):
             starter.validate_native_submission(doc_s_bad)
 
     # Combined ops across bands > 262_144 (5 bands * 53_000 ops = 265_000 > 262_144).
@@ -3345,11 +3345,11 @@ def test_prevalidator_alignment_intake_and_starter():
     with pytest.raises(starter.StarterError, match="262144"):
         starter.validate_native_submission(doc_ops_bad)
 
-    # --- mlowgate j <= 16384, parity_iqft word volume <= 2*65536, delta/max_error bounds & 1e-60 floor ---
+    # --- mlowgate j <= 32768, parity_iqft word volume <= 2*65536, delta/max_error bounds & 1e-60 floor ---
     ml_j_bad = _sample_mlowgate_doc()
-    ml_j_bad["num_measurements"] = 16385
-    ml_j_bad["meta"]["rounds"] = 16385
-    ml_j_bad["circuit"]["body"] = [{"op": "measureReset", "q": 0}] * 16385 + [{"op": "ffPhase", "q": 0, "j": 16385}]
+    ml_j_bad["num_measurements"] = 32769
+    ml_j_bad["meta"]["rounds"] = 32769
+    ml_j_bad["circuit"]["body"] = [{"op": "measureReset", "q": 0}] * 32769 + [{"op": "ffPhase", "q": 0, "j": 32769}]
     doc_ml_j = {
         "board": "full",
         "phaseProductEntry": ppe,
