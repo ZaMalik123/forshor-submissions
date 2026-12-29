@@ -398,7 +398,7 @@ DEFAULT_MODEL: dict[str, Any] = {
 REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
-    "ruleSha256": "ef3fcdf1f0f6b5ea5887527de840ee4444e0bdc9a127f9f8e85eefc9669b514e",
+    "ruleSha256": "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7",
     "verifierPin": forshor_pin.operational_pin(),
 }
 

@@ -1800,8 +1800,8 @@ def test_qualtran_crosscheck_toffoli_to_t_and_adder_guards():
 def test_export_site_v2_readout_pin_edition_and_primitive_from(tmp_path: Path):
     """Current readout pin pair, strict pinned model edition, fail-closed primitive_from."""
     # Exact current readout pair
-    assert export_site_v2.REFERENCE_READOUT["ruleSha256"] == "ef3fcdf1f0f6b5ea5887527de840ee4444e0bdc9a127f9f8e85eefc9669b514e"
-    assert export_site_v2.REFERENCE_READOUT["verifierPin"] == "6230a6a4981a3395f9d195edd571e5e3b91863c9"
+    assert export_site_v2.REFERENCE_READOUT["ruleSha256"] == "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7"
+    assert export_site_v2.REFERENCE_READOUT["verifierPin"] == "418d77d2540f070c0623e456d160221189027275"
 
     dummy_bin = tmp_path / "forshor"
     dummy_bin.write_bytes(b"mock-binary")

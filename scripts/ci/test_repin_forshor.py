@@ -109,8 +109,7 @@ class OnePinSource(Fixture):
                 self.assertEqual(snap[name], pin)
         self.assertIn(pin, snap['shave_pins'])
         self.assertIn(pin, snap['optin'])
-        if 'tree' in snap['trees']:
-            self.assertEqual(snap['windowed_tree'], snap['trees']['tree'])
+        self.assertEqual(snap['windowed_tree'], snap['trees']['tree'])
         self.assertEqual(snap['model'], MODEL_PIN)
         self.assertNotEqual(pin, MODEL_PIN)
 
@@ -136,11 +135,8 @@ class OnePinSource(Fixture):
                 'print(p.operational_pin()); p.operational_tree()')
         trees = json.loads((root / rp.POLICY_TREES).read_text())['forshor']
         done = subprocess.run([sys.executable, '-B', '-c', code, str(root / 'evaluation')], capture_output=True, text=True)
-        if 'tree' in trees:
-            self.assertEqual(done.returncode, 0, done.stderr)
-        else:
-            self.assertNotEqual(done.returncode, 0)
-            self.assertIn('forshor.tree', done.stderr)
+        self.assertIn('tree', trees)
+        self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip(), trees['ref'])
 
 
@@ -184,7 +180,8 @@ class Repin(Fixture):
 
     def test_repin_round_trip(self):
         root = self.fresh('roundtrip')
-        old = snapshot(root)['trees']['ref']
+        before_snap = snapshot(root)
+        old = before_snap['trees']['ref']
         names = shave_theorems(root)
         commit, tree = make_forshor(self.tmp / 'forshor_ok', names)
         files = rp.repin(root, commit, tree, self.tmp / 'forshor_ok', starter=False)
@@ -196,10 +193,10 @@ class Repin(Fixture):
             with self.subTest(copy=name):
                 self.assertEqual(snap[name], commit)
         self.assertEqual(snap['windowed_tree'], tree)
-        self.assertEqual(snap['shave_pins'], sorted([old, commit]))
+        self.assertEqual(snap['shave_pins'], sorted({*before_snap['shave_pins'], commit}))
         lift = sorted(json.loads(json.dumps(sorted(snapshot_lift(root)))))
         self.assertEqual(snap['optin'][commit], lift)
-        self.assertEqual(snap['optin'][old], [])
+        self.assertEqual(snap['optin'][old], before_snap['optin'][old])
         self.assertEqual(len(lift), 7)
         self.assertNotIn('shavePrimitivePTP', lift)
         self.assertEqual(snap['model'], MODEL_PIN)

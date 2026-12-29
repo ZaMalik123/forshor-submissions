@@ -163,11 +163,11 @@ class NegativeControls(unittest.TestCase):
     def test_a_comment_in_a_pin_literal_module_is_caught_but_the_literal_is_not(self):
         path = self.tmp / (ff.EXPORT + "readout_overlay.py")
         original = path.read_bytes()
-        path.write_bytes(original.replace(b"6230a6a4981a3395f9d195edd571e5e3b91863c9", b"0" * 40))
+        path.write_bytes(original.replace(b"418d77d2540f070c0623e456d160221189027275", b"0" * 40))
         self.assertEqual(self.check(registered_edits={}), [], "the repin tool's edit must be allowed")
         path.write_bytes(original + b"# a comment\n")
         self.assertTrue(any("readout_overlay.py" in v for v in self.check(registered_edits={})))
-        path.write_bytes(original.replace(b'VERIFIER_PIN = "6230a6a4981a3395f9d195edd571e5e3b91863c9"', b"VERIFIER_PIN = 'x'"))
+        path.write_bytes(original.replace(b'VERIFIER_PIN = "418d77d2540f070c0623e456d160221189027275"', b"VERIFIER_PIN = 'x'"))
         self.assertTrue(any("VERIFIER_PIN" in v or "readout_overlay.py" in v for v in self.check(registered_edits={})))
 
     def test_fallback_edit_needs_a_registered_hash(self):
