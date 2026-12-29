@@ -33,12 +33,9 @@ ENTRY_ID = "63c96efb7451020d35231798e2a1aef6e055f734"
 
 
 def _test_binary() -> Path:
-    for cand in (
-        Path("/private/var/folders/9b/f1mkdfl16898l4bcj2pz6sxr0000gn/T/opencode/ws3_fsr_build/forshor"),
-        Path("/Users/joshua/Desktop/ForShor_Release_Train/repos/ws0/out-t12/forshor"),
-    ):
-        if cand.is_file():
-            return cand
+    env_bin = os.environ.get("FORSHOR_BIN") or os.environ.get("FORSHOR_RUST_BINARY")
+    if env_bin and Path(env_bin).is_file():
+        return Path(env_bin)
     return program_identity._resolve_binary()
 
 

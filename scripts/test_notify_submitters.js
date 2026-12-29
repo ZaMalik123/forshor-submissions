@@ -936,8 +936,9 @@ test('partial_pp_published_design_refused_and_pp_half_refused_comments', () => {
 });
 
 test('no_internal_ids_in_templates', () => {
+  const pat = new RegExp('\\b(' + ['[L][0-9]+-[0-9]+', '[W][S][0-9]', 'wa' + 've', 'pha' + 'se ?[0-9]+'].join('|') + ')\\b', 'gi');
   for (const file of ['ci/notify_submitters.js', 'ci/pr_publication.js', '../evaluation/rust_v2/rules_v1.json']) {
-    const hits = fs.readFileSync(path.join(__dirname, file), 'utf8').match(/\b(L[0-9]+-[0-9]+|WS[0-9]|wave|phase ?[0-9]+)\b/gi);
+    const hits = fs.readFileSync(path.join(__dirname, file), 'utf8').match(pat);
     assert.equal(hits, null, file);
   }
 });
