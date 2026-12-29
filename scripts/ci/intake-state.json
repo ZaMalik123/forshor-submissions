@@ -4,5 +4,6 @@
   "updatedAt": "2026-12-27T18:22:38Z",
   "windowingIntake": "open",
   "rustIntake": "staged",
-  "legacyLeanCompat": "open"
+  "legacyLeanCompat": "open",
+  "ppChain": "off"
 }

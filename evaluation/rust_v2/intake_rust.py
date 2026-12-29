@@ -1989,7 +1989,8 @@ def _validate_compose_submission(doc: Dict[str, Any], *, allow_experiment: bool)
             raise StrictSubmissionError("plan_sha256 must be 64 lowercase hex chars")
         out["plan_sha256"] = ps
 
-    if "phaseProductEntry" not in out and "experiment" not in out:
+    eff_flag = _intake_pp_chain_flag()
+    if "phaseProductEntry" not in out and "experiment" not in out and eff_flag == "off":
         raise StrictSubmissionError(PP_ENTRY_MISSING_REFUSAL)
     if compose_ancilla_free_refused(out):
         raise StrictSubmissionError(COMPOSE_ANCILLA_FREE_REFUSAL)
@@ -3039,6 +3040,9 @@ def verify_only(
     created_at: Optional[str] = None,
     pp_entry_bundle: Optional[Dict[str, Any] | Path] = None,
     pp_chain_flag: Optional[str] = None,
+    chain_state: Optional[Dict[str, Any]] = None,
+    pending_heads: Optional[set[str]] = None,
+    head_sha: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run zero-Lean ForShor-Rust verification and emit `forshor.rust-policy-verification/v1`."""
     source_path = Path(source_path)
@@ -3055,6 +3059,7 @@ def verify_only(
     raw_bytes = source_path.read_bytes()
     source_sha = hashlib.sha256(raw_bytes).hexdigest()
 
+    eff_flag = pp_chain_flag if pp_chain_flag is not None else _intake_pp_chain_flag()
     if legacy_compat:
         source_text = raw_bytes.decode("utf-8")
         canonical_sub = legacy_lean_bridge.translate_lean_source(source_text)
@@ -3062,7 +3067,24 @@ def verify_only(
         source_format = "Policy.lean"
         rel_source_path = "TableGeneration/Submission/Policy.lean"
     else:
-        canonical_sub = parse_strict_submission_json(raw_bytes)
+        raw_doc = json.loads(
+            raw_bytes.decode("utf-8"),
+            object_pairs_hook=_no_duplicate_keys,
+            parse_float=_no_floats,
+            parse_constant=_no_constants,
+        )
+        if (
+            eff_flag in ("rebind", "derive")
+            and isinstance(raw_doc, dict)
+            and raw_doc.get("board") == "compose"
+            and "phaseProductEntry" not in raw_doc
+            and "experiment" not in raw_doc
+        ):
+            temp_doc = {**raw_doc, "phaseProductEntry": "0" * 40}
+            canonical_sub = validate_submission_doc(temp_doc)
+            canonical_sub.pop("phaseProductEntry", None)
+        else:
+            canonical_sub = validate_submission_doc(raw_doc)
         source_text = raw_bytes.decode("utf-8")
         source_format = "policy.json"
         rel_source_path = "Submission/policy.json"
@@ -3124,12 +3146,23 @@ def verify_only(
     rel = epoch_rust.verifier_release(pin)
     # Every reply must be for the board's instance: the binary's own flags decide, the harness's reading cross-checks.
     call_cli = export_site_v2.board_instance_runner(runner or export_site_v2.run_forshor_clean)
-    boards, _ = _resolve_intake_boards(canonical_sub, submitted)
 
-    eff_flag = pp_chain_flag if pp_chain_flag is not None else _intake_pp_chain_flag()
-    if pp_entry_bundle is not None:
-        pp_refusal = check_pp_input_bundle(canonical_sub, pp_entry_bundle, binary=binary)
-        if pp_refusal is not None and eff_flag == "off":
+    pp_chain_receipt: Optional[Dict[str, Any]] = None
+    if pp_entry_bundle is not None or eff_flag in ("rebind", "derive") or chain_state is not None or pending_heads is not None:
+        import pp_chain
+        orig_from = canonical_sub.get("phaseProductEntry")
+        decision = pp_chain.decide(
+            canonical_sub,
+            state=chain_state,
+            own_login=login,
+            pending_heads=pending_heads,
+            flag=eff_flag,
+            head_sha=head_sha or os.environ.get("TABLE_GEN_HEAD_SHA") or os.environ.get("SUBMISSION_HEAD"),
+            pp_entry_bundle=pp_entry_bundle,
+            binary=binary,
+        )
+        if decision.action in ("refuse", "wait"):
+            pp_refusal = decision.refusal or rules.pp_rule_refusal("input-missing")
             result_doc_ref: Dict[str, Any] = {
                 "verified": False,
                 "refused": True,
@@ -3144,6 +3177,65 @@ def verify_only(
             json_safe = {k: v for k, v in result_doc_ref.items() if k != "refusal"}
             result_out.write_text(json.dumps(json_safe, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             return result_doc_ref
+        if decision.ignored_entry is not None:
+            canonical_sub = {k: v for k, v in canonical_sub.items() if k != "phaseProductEntry"}
+            pp_chain_receipt = {"action": "as_is", "from": orig_from, "ignored": decision.ignored_entry}
+        elif decision.action == "rebind":
+            assert decision.entry_id is not None
+            canonical_sub = {**canonical_sub, "phaseProductEntry": decision.entry_id}
+            pp_chain_receipt = {"action": "rebind", "from": orig_from, "entryId": decision.entry_id}
+        elif decision.action == "derive":
+            assert decision.entry_id is not None and decision.pp_doc is not None
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="pp-input-derive-") as pp_tmp:
+                pp_src = Path(pp_tmp) / "pp_policy.json"
+                pp_src.write_text(json.dumps(decision.pp_doc, sort_keys=True) + "\n", encoding="utf-8")
+                pp_ver_out = verification_out.parent / "pp-input" / "verification.json"
+                pp_res_out = verification_out.parent / "pp-input" / "result.json"
+                pp_res = verify_only(
+                    source_path=pp_src,
+                    binary=binary,
+                    login=login,
+                    verification_out=pp_ver_out,
+                    result_out=pp_res_out,
+                    catalog_path=catalog_path,
+                    pin_path=pin_path,
+                    seal_key_file=seal_key_file,
+                    ir_compiler_path=ir_compiler_path,
+                    require_circuit_ir=require_circuit_ir,
+                    runner=runner,
+                    created_at=created_at,
+                    pp_chain_flag="off",
+                )
+                if pp_res.get("refused"):
+                    result_out.parent.mkdir(parents=True, exist_ok=True)
+                    json_safe = {k: v for k, v in pp_res.items() if k != "refusal"}
+                    result_out.write_text(json.dumps(json_safe, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                    return pp_res
+                # Write a local catalog overlay containing the derived PP entry so `forshor` can bind `phaseProductEntry`.
+                try:
+                    import pp_entry
+                    pp_v_doc = json.loads(pp_ver_out.read_text(encoding="utf-8"))
+                    row = pp_entry.catalog_row(decision.entry_id, pp_v_doc)
+                    if row is not None:
+                        rows = [row]
+                        if catalog_path is not None and Path(catalog_path).is_file():
+                            try:
+                                existing_rows = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+                                if isinstance(existing_rows, list):
+                                    rows = [r for r in existing_rows if isinstance(r, dict) and r.get("id") != decision.entry_id] + [row]
+                            except (OSError, ValueError):
+                                pass
+                        derived_cat = verification_out.parent / "pp-input" / "catalog.json"
+                        derived_cat.parent.mkdir(parents=True, exist_ok=True)
+                        derived_cat.write_text(json.dumps(rows, sort_keys=True) + "\n", encoding="utf-8")
+                        catalog_path = derived_cat
+                except Exception:  # noqa: BLE001
+                    pass
+            canonical_sub = {**canonical_sub, "phaseProductEntry": decision.entry_id}
+            pp_chain_receipt = {"action": "derive", "from": orig_from, "entryId": decision.entry_id}
+
+    boards, _ = _resolve_intake_boards(canonical_sub, submitted)
 
     bills: Dict[str, Any] = {}
     skipped_boards: List[Dict[str, Any]] = []
@@ -3295,6 +3387,8 @@ def verify_only(
         # The rows this submission does not publish, and why: the exporter drops the same boards and the publish request
         # carries the record, so the receipt and the published rows name the same set.
         verification["skippedBoards"] = skipped_boards
+    if pp_chain_receipt is not None:
+        verification["ppChain"] = pp_chain_receipt
     key_bytes = _read_seal_key(seal_key_file)
     verification["seal"] = compute_seal(verification, key_bytes=key_bytes)
 
@@ -3321,6 +3415,8 @@ def verify_only(
     }
     if skipped_boards:
         result_doc["policy"]["skippedBoards"] = skipped_boards
+    if pp_chain_receipt is not None:
+        result_doc["ppChain"] = pp_chain_receipt
     result_out.parent.mkdir(parents=True, exist_ok=True)
     result_out.write_text(json.dumps(result_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return result_doc
@@ -3497,9 +3593,35 @@ def publish_from(
     if v.get("sourceFormat") == "Policy.lean":
         re_sub = validate_submission_doc(legacy_lean_bridge.translate_lean_source(source_text))
     elif v.get("sourceFormat") == "policy.json":
-        re_sub = parse_strict_submission_json(source_text.encode("utf-8"))
+        raw_doc = json.loads(
+            source_text,
+            object_pairs_hook=_no_duplicate_keys,
+            parse_float=_no_floats,
+            parse_constant=_no_constants,
+        )
+        if (
+            isinstance(raw_doc, dict)
+            and raw_doc.get("board") == "compose"
+            and "phaseProductEntry" not in raw_doc
+            and "experiment" not in raw_doc
+            and isinstance(v.get("ppChain"), dict)
+            and v["ppChain"].get("action") in ("rebind", "derive")
+        ):
+            temp_doc = {**raw_doc, "phaseProductEntry": "0" * 40}
+            re_sub = validate_submission_doc(temp_doc)
+            re_sub.pop("phaseProductEntry", None)
+        else:
+            re_sub = validate_submission_doc(raw_doc)
     else:
         raise ValueError(f"unsupported sourceFormat {v.get('sourceFormat')!r}")
+
+    pp_chain_rec = v.get("ppChain")
+    if isinstance(pp_chain_rec, dict):
+        act = pp_chain_rec.get("action")
+        if act in ("rebind", "derive") and isinstance(pp_chain_rec.get("entryId"), str):
+            re_sub = {**re_sub, "phaseProductEntry": pp_chain_rec["entryId"]}
+        elif act == "as_is" and pp_chain_rec.get("ignored") is not None:
+            re_sub = {k: v_k for k, v_k in re_sub.items() if k != "phaseProductEntry"}
 
     if epoch_rust.sha256_canonical(re_sub) != v.get("canonicalSubmissionSha256"):
         raise ValueError("cold re-parse of sourceText disagrees with canonicalSubmissionSha256")
