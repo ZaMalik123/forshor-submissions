@@ -595,25 +595,66 @@ def _load_direct_synthesis_table() -> dict[str, Any]:
     return _DIRECT_TABLE_CACHE
 
 
-def receipt_rotation_price(receipt: Optional[dict[str, Any]]) -> dict[str, Any]:
-    """The binary receipt's `rotation_price` for a direct rotation below the live table.
+def _expected_direct_k(eps_op: Fraction) -> int:
+    """Compute Rust's exact integer k = ceil(log2(eps_den / (2 * eps_num))) (at least 1)."""
+    twice_num = eps_op.numerator * 2
+    eps_den = eps_op.denominator
+    if twice_num >= eps_den:
+        return 1
+    k = max(1, eps_den.bit_length() - twice_num.bit_length())
+    while (twice_num << k) < eps_den:
+        k += 1
+    while k > 1 and (twice_num << (k - 1)) >= eps_den:
+        k -= 1
+    return k
 
-    The one place the extended bound lives is the binary; a run that priced such a rotation carries it as
-    `rotation_price.{t_per_rotation, k, basis}` and the table digest. No receipt, or one that names no price
-    (finer than the 1e-60 floor), is refused as `direct_below_floor`.
+
+def receipt_rotation_price(
+    receipt: Optional[dict[str, Any]], eps_op: Optional[Fraction] = None
+) -> dict[str, Any]:
+    """The binary receipt's `rotation_price` for a direct rotation below the 56-bit table.
+
+    The one place the extended bound (and the (56, 72] live table) lives is the binary; a run that priced
+    such a rotation carries it as `rotation_price.{t_per_rotation, k, basis, eps}` and the table digest when
+    applicable. Below the 1e-60 floor is refused as `direct_below_floor`; a missing or mismatched receipt above
+    the floor is refused as `rotation_receipt_missing` (class `fault`).
     """
+    if eps_op is not None and eps_op * (10**60) < 1:
+        raise ValueError(
+            "direct_below_floor: per-rotation precision is finer than 1e-60. "
+            "Fix: raise delta or use fallback or mixed_fallback."
+        )
     price = (receipt or {}).get("rotation_price")
-    if not isinstance(price, dict) or price.get("t_per_rotation") in (None, ""):
+    if isinstance(price, dict) and "t_per_rotation" in price and price["t_per_rotation"] is None:
         raise ValueError(
             "direct_below_floor: no priced binary receipt for this rotation "
-            "(per-rotation precision is finer than the live table and the 1e-60 floor). "
+            "(per-rotation precision is finer than the 1e-60 floor). "
             "Fix: raise delta or use fallback or mixed_fallback."
+        )
+    if not isinstance(price, dict) or "t_per_rotation" not in price or price["t_per_rotation"] == "":
+        raise ValueError(
+            "rotation_receipt_missing: fault: no binary rotation_price receipt for a direct rotation finer than 2^-56"
         )
     t = Fraction(str(price["t_per_rotation"]))
     if t <= 0:
-        raise ValueError(f"direct_below_floor: receipt names a non-positive rotation price {price['t_per_rotation']!r}")
-    return {"rate": float(t), "k": price.get("k"), "basis": price.get("basis"),
-            "tableSha256": price.get("rotation_table_sha256") or (receipt or {}).get("rotation_table_sha256")}
+        raise ValueError(
+            f"rotation_receipt_missing: fault: receipt names a non-positive rotation price {price['t_per_rotation']!r}"
+        )
+    if eps_op is not None:
+        if price.get("eps") is not None and Fraction(str(price["eps"])) != eps_op:
+            raise ValueError(
+                f"rotation_receipt_missing: fault: receipt eps {price['eps']!r} does not match rotation eps {eps_op}"
+            )
+        if price.get("k") is not None and int(price["k"]) != _expected_direct_k(eps_op):
+            raise ValueError(
+                f"rotation_receipt_missing: fault: receipt k={price['k']!r} does not match expected k={_expected_direct_k(eps_op)} for eps {eps_op}"
+            )
+    return {
+        "rate": float(t),
+        "k": price.get("k"),
+        "basis": price.get("basis"),
+        "tableSha256": price.get("rotation_table_sha256") or (receipt or {}).get("rotation_table_sha256"),
+    }
 
 
 def lookup_direct_rate(
@@ -653,7 +694,7 @@ def lookup_direct_rate(
         }
     if not allow_ext:
         raise ValueError(f"eps_dia {float(eps_dia):.4e} is finer than pinned direct synthesis table")
-    price = receipt_rotation_price(receipt)
+    price = receipt_rotation_price(receipt, eps_op)
     rate = price["rate"]
     ext: dict[str, Any] = {
         "enabled": True,
@@ -4443,7 +4484,12 @@ def _build_synthesis_blocks(
         p_base = float(cat_info["prepT"])
         p_eps_exact = Fraction(p_budget) / p_rots
         if global_method == "direct":
-            p_rec = lookup_direct_rate(p_eps_exact, allow_ext=allow_ext, receipt=rotation_receipt)
+            prep_receipt = rotation_receipt
+            if isinstance(rotation_receipt, dict):
+                rp = rotation_receipt.get("rotation_price")
+                if isinstance(rp, dict) and isinstance(rp.get("prep_rotation_price"), dict):
+                    prep_receipt = {"rotation_price": rp["prep_rotation_price"]}
+            p_rec = lookup_direct_rate(p_eps_exact, allow_ext=allow_ext, receipt=prep_receipt)
             if "directExt" in p_rec and direct_ext_out is not None:
                 direct_ext_out.append(p_rec["directExt"])
             p_rate = float(p_rec["rate"])

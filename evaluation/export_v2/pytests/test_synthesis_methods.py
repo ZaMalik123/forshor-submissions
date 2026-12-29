@@ -371,30 +371,58 @@ def test_the_published_blocks_state_what_the_expected_price_was_priced_with(ref)
     assert sy["qubitsExtraUnproved"] == 1 and any("afresh at every site on every shot" in a for a in sy["assumptions"])
 
 
-# Receipt captured from `forshor --clean` (qft board, direct synthesis, delta 6e-22): k = 79.
+# Receipts matching the binary's `rotation_price` shape (R26):
+# - at eps_op = 1/(2 * (2^80 - 1)): k = 80, BOUND = 4 * 79 + 10 = 326 (or at 1/2^81: k = 80, BOUND = 330);
+# - at eps_op = 1/2^65 (in (56, 72] live table): k = 64, LIVE_TABLE = 266, rotation_table_sha256 = direct table.
+RECEIPT_K64_LIVE = {"rotation_price": {
+    "basis": "LIVE_TABLE", "k": 64, "t_per_rotation": "266/1", "eps": f"1/{1 << 65}",
+    "rotation_table_sha256": "aa04a2c8ee0604229b38a554d3f49ebb711c1551b2f39a13926391287f4539ed"}}
 RECEIPT_K79 = {"rotation_price": {
-    "basis": "BOUND", "k": 79, "t_per_rotation": "326/1",
-    "rotation_table_sha256": "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d"}}
+    "basis": "BOUND", "k": 79, "t_per_rotation": "326/1", "eps": f"1/{2 * ((1 << 79) - 1)}"}}
 
 
 def test_direct_beyond_72_reads_receipt():
-    """A target finer than the table is priced from the binary receipt: eps_dia = 2^-80 is 4 * 79 + 10 = 326."""
-    d = st.direct(Fraction(1, 2 ** 81), RECEIPT_K79)
+    """A target finer than the 56-bit table is priced from the binary receipt, checking eps/k match."""
+    eps_79 = Fraction(1, 2 * ((1 << 79) - 1))
+    d = st.direct(eps_79, RECEIPT_K79)
     assert d["rate"] == d["upper"] == 326.0 and d["basis"] == "BOUND" and d["k"] == 79
-    assert d["receiptTableSha256"] == RECEIPT_K79["rotation_price"]["rotation_table_sha256"]
-    assert fo.method_rates(["direct"], Fraction(1, 2 ** 81), RECEIPT_K79)["direct"]["rate"] == 326.0
+    assert d["receiptTableSha256"] is None
+    assert fo.method_rates(["direct"], eps_79, RECEIPT_K79)["direct"]["rate"] == 326.0
+
+    # (56, 72] live table receipt is also accepted and carries the direct table digest.
+    eps_64 = Fraction(1, 1 << 65)
+    d64 = st.direct(eps_64, RECEIPT_K64_LIVE)
+    assert d64["rate"] == d64["upper"] == 266.0 and d64["basis"] == "LIVE_TABLE" and d64["k"] == 64
+    assert d64["receiptTableSha256"] == RECEIPT_K64_LIVE["rotation_price"]["rotation_table_sha256"]
+
+    # Inside the <= 56-bit table the receipt is not read.
     inside = st.direct(Fraction(1, 2 ** 40), RECEIPT_K79)
-    assert inside["kind"] == st.KIND and "basis" not in inside     # inside the table the receipt is not read
+    assert inside["kind"] == st.KIND and "basis" not in inside
 
 
-def test_direct_below_floor_refused():
-    for receipt in (None, {}, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}):
+def test_direct_below_floor_and_missing_receipt_refused():
+    eps_80 = Fraction(1, 2 ** 81)
+    # Missing receipt or consumer-shaped rotation_price above the floor -> rotation_receipt_missing (fault).
+    for missing in (None, {}, {"rotation_price": {"mode": "ross_selinger_fit", "rotations": "10"}}):
+        with pytest.raises(st.TableRefused, match="rotation_receipt_missing"):
+            st.direct(eps_80, missing)
+        with pytest.raises(fo.FallbackRefused, match="fault: rotation_receipt_missing"):
+            fo.method_rates(["direct"], eps_80, missing)
+    # Mismatched k / eps -> rotation_receipt_missing (fault).
+    with pytest.raises(st.TableRefused, match="rotation_receipt_missing"):
+        st.direct(eps_80, RECEIPT_K79)
+    # Below the 1e-60 floor or null t_per_rotation -> direct_below_floor (limit).
+    for eps_bad, rec_bad in (
+        (Fraction(1, 10 ** 61), None),
+        (eps_80, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}),
+    ):
         with pytest.raises(st.TableRefused, match="direct_below_floor"):
-            st.direct(Fraction(1, 2 ** 81), receipt)
+            st.direct(eps_bad, rec_bad)
         with pytest.raises(fo.FallbackRefused, match="limit: direct_below_floor"):
-            fo.method_rates(["direct"], Fraction(1, 2 ** 81), receipt)
+            fo.method_rates(["direct"], eps_bad, rec_bad)
 
 
 def test_no_ext_table_copy():
     for module in (st, fo):
+        assert not hasattr(module, "DIRECT_EXT_72_CERTIFIED")
         assert str(1 << 72) not in Path(module.__file__).read_text()

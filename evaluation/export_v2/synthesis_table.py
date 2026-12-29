@@ -116,18 +116,48 @@ def table_point(table: Mapping[str, Any], eps_dia) -> Tuple[Fraction, Dict[str, 
     return best[0], best[1]["methods"][METHOD]
 
 
-def receipt_price(receipt: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
-    """The binary receipt's `rotation_price` for a rotation finer than the table: its price per rotation, the digit
-    `k` it was derived from and the digest of the table it was read beside. Anything else is `direct_below_floor`: the
-    bound lives in the binary alone, so a rotation it did not price is not priced here."""
+def _expected_direct_k(eps_op: Fraction) -> int:
+    """Compute Rust's exact integer k = ceil(log2(eps_den / (2 * eps_num))) (at least 1)."""
+    twice_num = eps_op.numerator * 2
+    eps_den = eps_op.denominator
+    if twice_num >= eps_den:
+        return 1
+    k = max(1, eps_den.bit_length() - twice_num.bit_length())
+    while (twice_num << k) < eps_den:
+        k += 1
+    while k > 1 and (twice_num << (k - 1)) >= eps_den:
+        k -= 1
+    return k
+
+
+def receipt_price(
+    receipt: Optional[Mapping[str, Any]], eps_op: Optional[Fraction] = None
+) -> Dict[str, Any]:
+    """The binary receipt's `rotation_price` for a rotation finer than the 56-bit table: its price per rotation, the
+    digit `k` it was derived from, `eps`, and the digest of the table it was read beside. Below the 1e-60 floor is
+    `direct_below_floor`; a missing or mismatched receipt above the floor is `rotation_receipt_missing` (class `fault`)."""
+    if eps_op is not None and eps_op * (10**60) < 1:
+        raise TableRefused(
+            "direct_below_floor: per-rotation precision is finer than 1e-60. "
+            "Fix: raise delta or use fallback or mixed_fallback.")
     price = (receipt or {}).get("rotation_price")
-    if not isinstance(price, Mapping) or price.get("t_per_rotation") in (None, ""):
+    if isinstance(price, Mapping) and "t_per_rotation" in price and price["t_per_rotation"] is None:
         raise TableRefused(
             "direct_below_floor: no priced binary receipt for a rotation finer than the table "
-            "(per-rotation precision is finer than the live table or the 1e-60 floor). "
+            "(per-rotation precision is finer than the 1e-60 floor). "
             "Fix: raise delta or use fallback or mixed_fallback.")
+    if not isinstance(price, Mapping) or "t_per_rotation" not in price or price["t_per_rotation"] == "":
+        raise TableRefused(
+            "rotation_receipt_missing: fault: no binary rotation_price receipt for a direct rotation finer than 2^-56")
     rate = Fraction(str(price["t_per_rotation"]))
-    need(rate > 0, "direct_below_floor", f"the receipt names a non-positive price {price['t_per_rotation']!r}")
+    need(rate > 0, "rotation_receipt_missing", f"fault: the receipt names a non-positive price {price['t_per_rotation']!r}")
+    if eps_op is not None:
+        if price.get("eps") is not None and Fraction(str(price["eps"])) != eps_op:
+            raise TableRefused(
+                f"rotation_receipt_missing: fault: receipt eps {price['eps']!r} does not match rotation eps {eps_op}")
+        if price.get("k") is not None and int(price["k"]) != _expected_direct_k(eps_op):
+            raise TableRefused(
+                f"rotation_receipt_missing: fault: receipt k={price['k']!r} does not match expected k={_expected_direct_k(eps_op)} for eps {eps_op}")
     return {"rate": float(rate), "k": price.get("k"), "basis": price.get("basis"),
             "tableSha256": price.get("rotation_table_sha256") or (receipt or {}).get("rotation_table_sha256")}
 
@@ -135,14 +165,15 @@ def receipt_price(receipt: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
 def direct(eps_op, receipt: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """The `direct` rate and the statistics it is read from, at operator-norm tolerance `eps_op` per rotation. A
     target finer than the table is priced from the binary `receipt` (`rotation_price`), or refused as
-    `direct_below_floor`."""
+    `direct_below_floor` / `rotation_receipt_missing`."""
     table = load_table()
-    eps_dia = 2 * Fraction(eps_op)
+    eps_frac = Fraction(eps_op)
+    eps_dia = 2 * eps_frac
     pin = table["_pin"]
     try:
         grid, row = table_point(table, eps_dia)
     except TableRefused:
-        price = receipt_price(receipt)
+        price = receipt_price(receipt, eps_frac)
         return {"kind": KIND_BOUND, "rate": price["rate"], "n": 1, "mean": price["rate"], "sd": 0.0, "clt": 0.0,
                 "eb": 0.0, "upper": price["rate"], "epsDia": str(eps_dia), "basis": price["basis"], "k": price["k"],
                 "receiptTableSha256": price["tableSha256"], "table_sha256": table["sha256"],

@@ -360,7 +360,13 @@ def method_rates(methods, eps: Fraction, receipt: Optional[Dict[str, Any]] = Non
             try:
                 out[m] = synthesis_table.direct(eps, receipt)
             except synthesis_table.TableRefused as error:
-                refuse("limit" if str(error).startswith("direct_below_floor") else "R:synthesis-table", str(error))
+                msg = str(error)
+                cls = (
+                    "limit"
+                    if msg.startswith("direct_below_floor")
+                    else ("fault" if msg.startswith("rotation_receipt_missing") else "R:synthesis-table")
+                )
+                refuse(cls, msg)
     return out
 
 

@@ -3086,12 +3086,32 @@ def test_live_emitters_and_compose_export_site_v2(tmp_path: Path):
         assert "compose" not in {p["board"] for p in pub["priced"]} | set(pub["submission"]["boards"]), label
 
 
-# Receipts captured from `forshor --clean` (qft board, direct synthesis): delta 6e-22 gives k = 79, 5e-43 gives k = 149.
-_RECEIPT_TABLE_SHA = "35d286e99c6dab879ef564e5756e7b17ebb07e37bdd11617478664ffb43fe27d"
-RECEIPT_K79 = {"rotation_price": {"basis": "BOUND", "k": 79, "t_per_rotation": "326/1",
-                                  "rotation_table_sha256": _RECEIPT_TABLE_SHA}}
-RECEIPT_K149 = {"rotation_price": {"basis": "BOUND", "k": 149, "t_per_rotation": "606/1",
-                                   "rotation_table_sha256": _RECEIPT_TABLE_SHA}}
+# Receipts matching the binary's `rotation_price` shape (R26):
+RECEIPT_K64_LIVE = {
+    "rotation_price": {
+        "basis": "LIVE_TABLE",
+        "k": 64,
+        "t_per_rotation": "266/1",
+        "eps": f"1/{1 << 65}",
+        "rotation_table_sha256": export_site_v2.SYNTHESIS_TABLE_FILE_SHA256,
+    }
+}
+RECEIPT_K80 = {
+    "rotation_price": {
+        "basis": "BOUND",
+        "k": 80,
+        "t_per_rotation": "330/1",
+        "eps": f"1/{1 << 81}",
+    }
+}
+RECEIPT_K150 = {
+    "rotation_price": {
+        "basis": "BOUND",
+        "k": 150,
+        "t_per_rotation": "610/1",
+        "eps": f"1/{1 << 151}",
+    }
+}
 
 
 def test_direct_below_table_reads_the_binary_receipt_and_profile_gating():
@@ -3099,7 +3119,7 @@ def test_direct_below_table_reads_the_binary_receipt_and_profile_gating():
     from fractions import Fraction
 
     # No table copy outside the binary.
-    assert not hasattr(export_site_v2, "DIRECT_EXT_CERTIFIED")
+    assert not hasattr(export_site_v2, "DIRECT_EXT_72_CERTIFIED")
     assert str(1 << 72) not in Path(export_site_v2.__file__).read_text()
 
     # 1. Exact 56-bit boundary (eps_dia = 2^-56) hits the base pinned table with NO directExt block.
@@ -3107,30 +3127,56 @@ def test_direct_below_table_reads_the_binary_receipt_and_profile_gating():
     assert "directExt" not in r56
     assert r56["tableFileSha256"] == export_site_v2.SYNTHESIS_TABLE_FILE_SHA256
 
-    # 2. eps_dia = 2^-80: legacy refuses; forshor-rust-v1 reads 4 * 79 + 10 = 326 from the receipt.
+    # 2. (56, 72] live table (eps_dia = 2^-64): reads LIVE_TABLE receipt with direct table digest.
+    eps_64 = Fraction(1, 1 << 65)
+    r64 = export_site_v2.lookup_direct_rate(eps_64, allow_ext=True, receipt=RECEIPT_K64_LIVE)
+    assert r64["rate"] == 266.0 and r64["upper"] == 266.0
+    assert r64["directExt"]["enabled"] is True and r64["directExt"]["log2InvEps"] == 64.0
+    assert r64["directExt"]["tableSha256"] == export_site_v2.SYNTHESIS_TABLE_FILE_SHA256
+
+    # 3. eps_dia = 2^-80: legacy refuses; forshor-rust-v1 reads 4 * 80 + 10 = 330 from the receipt (BOUND, no tableSha256).
     eps_80 = Fraction(1, 1 << 81)
     with pytest.raises(ValueError, match="finer than pinned direct synthesis table"):
-        export_site_v2.lookup_direct_rate(eps_80, receipt=RECEIPT_K79)
-    r80 = export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=RECEIPT_K79)
-    assert r80["rate"] == 326.0 and r80["upper"] == 326.0
+        export_site_v2.lookup_direct_rate(eps_80, receipt=RECEIPT_K80)
+    r80 = export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=RECEIPT_K80)
+    assert r80["rate"] == 330.0 and r80["upper"] == 330.0
     ext80 = r80["directExt"]
     assert ext80["enabled"] is True and ext80["log2InvEps"] == 80.0
-    assert ext80["tableSha256"] == _RECEIPT_TABLE_SHA
+    assert "tableSha256" not in ext80
 
-    # 3. Far below: the receipt's price again, to the 1e-60 floor (k = 149 here).
-    r150 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 151), allow_ext=True, receipt=RECEIPT_K149)
-    assert r150["rate"] == 606.0 and r150["directExt"]["log2InvEps"] == 150.0
+    # 4. Far below: the receipt's price again, to the 1e-60 floor (k = 150 here).
+    r150 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 151), allow_ext=True, receipt=RECEIPT_K150)
+    assert r150["rate"] == 610.0 and r150["directExt"]["log2InvEps"] == 150.0
 
-    # 4. No priced receipt: refused as direct_below_floor, never priced from a copy.
-    for bad in (None, {}, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}):
+    # 5. Missing or mismatched receipt above the floor -> rotation_receipt_missing (fault).
+    for missing in (None, {}, {"rotation_price": {"mode": "ross_selinger_fit", "rotations": "10"}}):
+        with pytest.raises(ValueError, match="rotation_receipt_missing"):
+            export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=missing)
+    with pytest.raises(ValueError, match="rotation_receipt_missing"):
+        export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=RECEIPT_K64_LIVE)
+
+    # 6. Below the 1e-60 floor or explicit null t_per_rotation -> direct_below_floor.
+    for eps_bad, rec_bad in (
+        (Fraction(1, 10**61), None),
+        (eps_80, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}),
+    ):
         with pytest.raises(ValueError, match="direct_below_floor"):
-            export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=bad)
+            export_site_v2.lookup_direct_rate(eps_bad, allow_ext=True, receipt=rec_bad)
 
-    # 5. _build_leaf_block collects directExt metadata on forshor-rust-v1 and refuses on legacy.
+    # 7. _build_leaf_block collects directExt metadata on forshor-rust-v1 and refuses on legacy.
     leaf_decl = {"schema": "forshor.phase-leaf/v1", "form": "rotations", "method": "direct"}
-    huge_rots = 1 << 57  # with delta=1e-2 (pool=1/200), eps_dia = 1/(100 * 2^57) ~ 2^-63.64, below the table
+    huge_rots = 1 << 57  # with delta=1e-2 (pool=1/200), eps_op = 1/(200 * 2^57), eps_dia = 1/(100 * 2^57) -> k = 64
+    leaf_receipt = {
+        "rotation_price": {
+            "basis": "LIVE_TABLE",
+            "k": 64,
+            "t_per_rotation": "266/1",
+            "eps": f"1/{200 * huge_rots}",
+            "rotation_table_sha256": export_site_v2.SYNTHESIS_TABLE_FILE_SHA256,
+        }
+    }
     leaf_bill = {
-        "T": float(huge_rots) * 326.0,
+        "T": float(huge_rots) * 266.0,
         "Q": 4181,
         "attribution": {"rotations": huge_rots, "base_T": 0, "per_rotation_epsilon": 0.005 / huge_rots},
         "error_budget": {"per_use_down": 0.005 / huge_rots},
@@ -3139,9 +3185,9 @@ def test_direct_below_table_reads_the_binary_receipt_and_profile_gating():
         export_site_v2._build_leaf_block(leaf_decl, "pp", "1e-2", leaf_bill)
     ext_records: list[dict[str, Any]] = []
     blk = export_site_v2._build_leaf_block(
-        leaf_decl, "pp", "1e-2", leaf_bill, allow_ext=True, direct_ext_out=ext_records, rotation_receipt=RECEIPT_K79
+        leaf_decl, "pp", "1e-2", leaf_bill, allow_ext=True, direct_ext_out=ext_records, rotation_receipt=leaf_receipt
     )
-    assert blk["params"]["rate"] == 326.0
+    assert blk["params"]["rate"] == 266.0
     assert len(ext_records) == 1 and 56.0 < ext_records[0]["log2InvEps"] <= 199.0
     target_panel: dict[str, Any] = {}
     export_site_v2._attach_direct_ext(target_panel, ext_records)
