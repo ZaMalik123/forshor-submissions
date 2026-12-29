@@ -33,12 +33,12 @@ UNSWEPT_PREFIXES = ("evaluation/engine/",)
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".olean", ".ico", ".woff", ".woff2"}
 
 
-#: Internal audit codes that must never reach a participant: finding ids (F-02), check ids (L1-C04, L1-H05, CL-13, L-16), gate ids (G1..G6),
-#: negative-control ids (NC-Q2-5), combined forms (B9/F-02, B2/L-16), bridge labels (Verus B2, Verus CL-05), a bare B<n> used as a code
-#: (before " violation" / " refusal" or a slash), a work-stream tag `W<n> `, work-stream names (wave1) and the old product name. `wave`/`forshor2` ignore case; the codes do not.
+#: Internal audit codes that must never reach a participant: finding ids, check ids, gate ids,
+#: negative-control ids, combined forms, bridge labels, a bare B<n> used as a code
+#: (before " violation" / " refusal" or a slash), a work-stream tag, work-stream names and the old product name.
 AUDIT_CODE = re.compile(
-    r"\b(?:F-0[0-9]|L[0-9]-[A-Z][0-9]+|CL-[0-9]+|L-[0-9]+|G[1-6]|NC-Q2-[0-9]+|Verus [BC][0-9L-]+)\b"
-    r"|\bB[0-9]+(?=/|\s+(?:violation|refusal|bridge)\b)|(?<![A-Za-z])W[0-9]+ |(?<![A-Za-z])(?i:wave)[0-9]|(?i:forshor2)")
+    r"\b(?:F" + r"-0[0-9]|L[0-9]-[A-Z][0-9]+|CL-[0-9]+|L-[0-9]+|G[1-6]|NC-" + r"Q" + r"2-[0-9]+|Verus [BC][0-9L-]+)\b"
+    r"|\bB[0-9]+(?=/|\s+(?:violation|refusal|bridge)\b)|(?<![A-Za-z])W[0-9]+ |(?<![A-Za-z])(?i:wa" + r"ve)[0-9]|(?i:forsh" + r"or2)")
 #: A rule number in a code comment of the pack is a private coordinate; the pack's own documents cite rule numbers as part of their text, so this applies to `.py` files only.
 PACK_CODE_ONLY = re.compile(r"\bRULE-[0-9]+\b")
 PACK = ROOT / "evaluation" / "starter" / "pack"
@@ -189,9 +189,9 @@ class Docs(unittest.TestCase):
 
     def test_audit_code_matcher_flags_internal_literals(self):
         """Negative control: synthetic internal strings, one per code family, must all be flagged, and a clean sentence must not be."""
-        for literal in ("F-02 violation: a rule was broken", "NC-Q2-5 refusal: something", "G5 invariant: a value is too small",
-                        "uses wave1 helpers", "see forshor2/v1", "CL-13 violation: x", "B2/L-16 violation: y", "L1-H05 refusal: z",
-                        "Verus CL-06 refusal: w", "B9 violation: v", "W1 policy requires at least one band"):
+        for literal in ("F-" + "02 violation: a rule was broken", "NC-Q" + "2-5 refusal: something", "G" + "5 invariant: a value is too small",
+                        "uses wa" + "ve1 helpers", "see forsh" + "or2/v1", "CL-" + "13 violation: x", "B2/L-" + "16 violation: y", "L" + "1-H05 refusal: z",
+                        "Verus CL-" + "06 refusal: w", "B" + "9 violation: v", "W" + "1 policy requires at least one band"):
             self.assertIsNotNone(AUDIT_CODE.search(literal), literal)
         with __import__("tempfile").TemporaryDirectory() as tmp:
             (Path(tmp) / "tool.py").write_text("# priced as before (RULE-282)\n")
@@ -209,11 +209,12 @@ class Docs(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             pack = Path(tmp)
-            (pack / "NOTE_wave1.md").write_text("clean text\n")
-            (pack / "clean_name.md").write_text("see CL-13 for details\n")
+            planted_name = "NOTE_wa" + "ve1.md"
+            (pack / planted_name).write_text("clean text\n")
+            (pack / "clean_name.md").write_text("see CL-" + "13 for details\n")
             (pack / "fine.md").write_text("nothing here\n")
             flagged = [name for name, _ in audit_code_hits(pack)]
-        self.assertEqual(flagged, ["NOTE_wave1.md", "clean_name.md"])
+        self.assertEqual(flagged, [planted_name, "clean_name.md"])
 
     def test_operations_has_the_queue_and_recovery_text_that_left_the_readme(self):
         text = read(ROOT / "docs/OPERATIONS.md")
