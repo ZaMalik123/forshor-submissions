@@ -98,7 +98,7 @@ CARRIED = {
     # stay valid until then, and main's fingerprint at 5c2fffd (1d6d51e2, this change's merge base): Verify-time
     # PhaseProduct input check: stricter-earlier refusal of what the publisher already refused; no change to any
     # published score.
-    "2cf28c16d7898e5dd4ad2bcdfae0e048b0216a4474657016dc7258fcee1e5209": (
+    "0dc1936b66f7a2d4b83a241258a9ba4b2e361bdb66382ec59fc50d5d7de63bf6": (
         "098ed0fa94a3e67d446090a1ef4e74e2beb04d995b0ea9323f4e5b8067bb8859",
         "01d74b1e80519e2ce10c5b13ca101257f84c33c5332ad7481ff8c2fadaa95ced",
         "84eb85dea44af8f1ecf5d7653cf4c1222f6682a556582956f2b2d3fc888132b4",
