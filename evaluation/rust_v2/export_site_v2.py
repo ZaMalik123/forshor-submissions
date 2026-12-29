@@ -8771,6 +8771,7 @@ def export_publish_request(
     rust_release: Optional[dict[str, str]] = None,
     sealed_deltas: Optional[dict[str, list[str]]] = None,
     skipped_boards: Optional[list[dict[str, Any]]] = None,
+    derived_from: Optional[str] = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run `forshor --clean --envelope-v2` and produce `(publish_request_v2, signed_sidecar)`.
 
@@ -9145,6 +9146,10 @@ def export_publish_request(
         }
         if eff_primitive_from is not None:
             submission_obj["primitiveFrom"] = eff_primitive_from
+        if derived_from is not None:
+            if not COMMIT_RE.fullmatch(derived_from):
+                raise ValueError(f"derived_from must be 40 lowercase hex chars, got {derived_from!r}")
+            submission_obj["derivedFrom"] = derived_from
         if is_sliced:
             submission_obj["adder"] = "sliced"
         if is_scratch:
@@ -10281,6 +10286,10 @@ def export_publish_request(
         submission_obj["skippedBoards"] = skips
     if eff_primitive_from is not None:
         submission_obj["primitiveFrom"] = eff_primitive_from
+    if derived_from is not None:
+        if not COMMIT_RE.fullmatch(derived_from):
+            raise ValueError(f"derived_from must be 40 lowercase hex chars, got {derived_from!r}")
+        submission_obj["derivedFrom"] = derived_from
     if is_sliced and not is_shave:
         submission_obj["adder"] = "sliced"
     if is_scratch:

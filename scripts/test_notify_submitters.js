@@ -918,6 +918,23 @@ test('a rejected verification with a top-level refusal object shows Rejected and
   assert.match(body, /```text\nRejected: M\. Fix: F\n```/);
 });
 
+test('partial_pp_published_design_refused_and_pp_half_refused_comments', () => {
+  const ppId = 'e6a1bc9'.padEnd(40, '0');
+  const partial = notify.buildComment({
+    outcome: 'incomplete', cause: 'refused', stage: 'publisher', reason: 'r', login: 'alice', headSha: HEAD, runUrl: RUN_URL,
+    refusal: refused('rule', { message: 'Design problem', fix: 'Fix design.' }), ppPublished: ppId, route: 'rust',
+  });
+  assert.match(partial, /Your PhaseProduct policy was published as `e6a1bc9`/);
+  assert.match(partial, /Rejected: Design problem\. Fix: Fix design\./);
+  assert.match(partial, /your next push names it automatically/);
+
+  const ppRef = notify.buildComment({
+    outcome: 'incomplete', cause: 'refused', stage: 'publisher', reason: 'r', login: 'alice', headSha: HEAD, runUrl: RUN_URL,
+    refusal: refused('rule', { message: 'Bad PP', fix: 'Fix PP.' }), ppChainRefused: 'pp', route: 'rust',
+  });
+  assert.match(ppRef, /the PhaseProduct policy your design runs is refused: Rejected: Bad PP\. Fix: Fix PP\./);
+});
+
 test('no_internal_ids_in_templates', () => {
   for (const file of ['ci/notify_submitters.js', 'ci/pr_publication.js', '../evaluation/rust_v2/rules_v1.json']) {
     const hits = fs.readFileSync(path.join(__dirname, file), 'utf8').match(/\b(L[0-9]+-[0-9]+|WS[0-9]|wave|phase ?[0-9]+)\b/gi);

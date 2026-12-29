@@ -3213,9 +3213,9 @@ def verify_only(
                     result_out.write_text(json.dumps(json_safe, indent=2, sort_keys=True) + "\n", encoding="utf-8")
                     return pp_res
                 # Write a local catalog overlay containing the derived PP entry so `forshor` can bind `phaseProductEntry`.
+                pp_v_doc = json.loads(pp_ver_out.read_text(encoding="utf-8"))
                 try:
                     import pp_entry
-                    pp_v_doc = json.loads(pp_ver_out.read_text(encoding="utf-8"))
                     row = pp_entry.catalog_row(decision.entry_id, pp_v_doc)
                     if row is not None:
                         rows = [row]
@@ -3233,7 +3233,13 @@ def verify_only(
                 except Exception:  # noqa: BLE001
                     pass
             canonical_sub = {**canonical_sub, "phaseProductEntry": decision.entry_id}
-            pp_chain_receipt = {"action": "derive", "from": orig_from, "entryId": decision.entry_id}
+            pp_chain_receipt = {
+                "action": "derive",
+                "from": orig_from,
+                "entryId": decision.entry_id,
+                "ppVerification": pp_v_doc,
+                **({"headSha": head_sha} if head_sha else {}),
+            }
 
     boards, _ = _resolve_intake_boards(canonical_sub, submitted)
 
@@ -3425,7 +3431,9 @@ def verify_only(
 # ---------------------------------------------------------------- publish-from
 def reverify_record(v: Dict[str, Any], *, binary: Path, login: str, catalog_path: Optional[Path] = None,
                     pin_path: Optional[Path] = None, seal_key_file: Optional[Path] = None,
-                    ir_compiler_path: Optional[Path] = None, runner: Optional[export_site_v2.CliRunner] = None) -> Dict[str, Any]:
+                    ir_compiler_path: Optional[Path] = None, runner: Optional[export_site_v2.CliRunner] = None,
+                    state: Optional[Dict[str, Any]] = None, pp_chain_flag: Optional[str] = None,
+                    head_sha: Optional[str] = None) -> Dict[str, Any]:
     """Verify the exact source a record carries again, with `verify_only` under this checkout's rules and `binary`, and
     return that new verification (its `ciVerification` and `createdAt` carried over from `v`). `v` needs only the source:
     `sourceFormat`, `sourceText` (bound by `sourceSha256`) and, if the submission has one, `summarySource`. A refusal
@@ -3438,6 +3446,11 @@ def reverify_record(v: Dict[str, Any], *, binary: Path, login: str, catalog_path
     legacy = v.get("sourceFormat") == "Policy.lean"
     if not legacy and v.get("sourceFormat") != "policy.json":
         raise ValueError(f"unsupported sourceFormat {v.get('sourceFormat')!r}")
+    old_chain = v.get("ppChain") if isinstance(v.get("ppChain"), dict) else None
+    eff_flag = pp_chain_flag
+    if eff_flag is None and old_chain is not None and old_chain.get("action") in ("derive", "rebind"):
+        eff_flag = "derive"
+    eff_head = head_sha or (old_chain.get("headSha") if old_chain is not None else None)
     with tempfile.TemporaryDirectory(prefix="rust-reverify-") as tmp:
         work = Path(tmp)
         src = work / ("Policy.lean" if legacy else "policy.json")
@@ -3449,12 +3462,14 @@ def reverify_record(v: Dict[str, Any], *, binary: Path, login: str, catalog_path
         verify_only(source_path=src, binary=binary, login=login, verification_out=work / "verification.json",
                     result_out=work / "result.json", legacy_compat=legacy, summary_path=summary_path, catalog_path=catalog_path,
                     pin_path=pin_path, seal_key_file=seal_key_file, ir_compiler_path=ir_compiler_path, runner=runner,
-                    created_at=v.get("createdAt") if isinstance(v.get("createdAt"), str) else None)
+                    created_at=v.get("createdAt") if isinstance(v.get("createdAt"), str) else None,
+                    state=state, pp_chain_flag=eff_flag, head_sha=eff_head)
         fresh = json.loads((work / "verification.json").read_text(encoding="utf-8"))
     if fresh.get("sourceSha256") != v.get("sourceSha256"):
         raise ValueError("verifying again changed the source digest")
     if "ciVerification" in v:
         fresh["ciVerification"] = v["ciVerification"]
+    fresh["reverifiedFrom"] = (v.get("seal") or {}).get("sha256") or True
     return fresh
 
 
@@ -3536,6 +3551,8 @@ def publish_from(
     parity_archive: Optional[Path] = None,
     head_current: Optional[Callable[[], bool]] = None,
     reprice: bool = False,
+    check_request: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+    preflight_only: bool = False,
 ) -> Dict[str, Any]:
     """Cold re-verify `forshor.rust-policy-verification/v1`, archive append-only, and publish via `publish_v2_with_recovery`.
 
@@ -3582,8 +3599,8 @@ def publish_from(
     key_bytes = _read_seal_key(seal_key_file)
     call_cli = runner or export_site_v2.run_forshor_clean
     reverify_kw = dict(binary=binary, login=login, catalog_path=catalog_path, pin_path=pin_path, seal_key_file=seal_key_file,
-                       ir_compiler_path=ir_compiler_path, runner=call_cli)
-    reverified = False
+                       ir_compiler_path=ir_compiler_path, runner=call_cli, head_sha=head_sha)
+    reverified = bool(v.get("reverifiedFrom"))
     if reverify:
         v = reverify_record(v, **reverify_kw)
         reverified = True

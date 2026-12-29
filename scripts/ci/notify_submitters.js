@@ -289,14 +289,17 @@ const PASSED_LOWER = { lean: 'passed Lean verification', rust: 'passed verificat
 const NOT_AGAIN = { lean: 'Lean does not run again', rust: 'the ForShor-Rust verification does not run again' };
 const routeName = route => (route === 'rust' ? 'rust' : 'lean');
 
-function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, staleBase, route, refusal }) {
+function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, staleBase, route, refusal, ppPublished, ppChainRefused }) {
   const how = routeName(route);
   const who = mention(login);
   const hello = who ? `${who}, ` : '';
   const marker = markerOf(headSha, outcome);
   const text = reason ? neutralize(outcome === 'rejected' ? withoutVerdictPrefix(String(reason)) : reason) : '';
   const fence = value => (value ? `\n\`\`\`text\n${value}\n\`\`\`\n` : '');
-  const table = renderRefusal(refusal);
+  const rawTable = renderRefusal(refusal);
+  const table = rawTable && (ppChainRefused === 'pp' || refusal?.chainMember === 'pp')
+    ? `the PhaseProduct policy your design runs is refused: ${rawTable}`
+    : rawTable;
   const fenced = fence(table && (outcome === 'rejected' || cause === 'refused') ? table : text);
   const issue = `open an [issue](https://github.com/${REPOSITORY}/issues)`;
   if (['queued', 'verifying', 'verified'].includes(outcome)) {
@@ -354,6 +357,13 @@ function buildComment({ outcome, login, headSha, runUrl, stage, reason, cause, s
       + `You do not need to change anything: ${again(staleBase, runUrl)}.\n\n[Verification run](${runUrl})\n`;
   }
   if (cause === 'refused' && table) {
+    const ppId = typeof ppPublished === 'string' && SHA.test(ppPublished) ? ppPublished : null;
+    if (ppId && (refusal.class === 'rule' || refusal.class === 'limit')) {
+      return `${marker}\n### Rejected: publication refused\n\n`
+        + `${hello}Your PhaseProduct policy was published as \`${sha7(ppId)}\`, but the publisher refused to publish your order-finding design for commit \`${sha7(headSha)}\`.\n`
+        + `${fenced}\n`
+        + `After the fix, ${staleBase === false ? PUSH : NEW_PR}; your next push names it automatically.\n\n[Verification run](${runUrl})\n`;
+    }
     const [title, what] = {
       rule: ['Rejected: publication refused', `${PASSED[how]} for commit \`${sha7(headSha)}\`, but the publisher refused to publish it.`],
       limit: ['Rejected: publication refused', `${PASSED[how]} for commit \`${sha7(headSha)}\`, but the publisher refused to publish it.`],

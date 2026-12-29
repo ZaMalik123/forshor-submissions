@@ -1485,3 +1485,45 @@ def test_a_ptp_shave_entry_is_its_own_boards_result(tmp_path):
     assert (entry["boards"], entry["overflow"]) == (["ptp"], "shave")
     with pytest.raises(ap.DuplicatePolicy):
         put(checkout, ptp(SOURCE3, "2026-11-10T10:00:00Z"), head=HEAD3, source=SOURCE3, **SHAVE_KW)
+
+
+def test_archive_derived_entry_source_rederives(tmp_path):
+    checkout = plain(tmp_path)
+    pr569_path = Path(__file__).resolve().parent / "rust_v2" / "pytests" / "data" / "pr569_policy.json"
+    pr569_text = pr569_path.read_text(encoding="utf-8")
+    digest = ap._rederive_pp_digest(pr569_text)
+    assert digest is not None
+    design_head = "56" * 20
+    pp_id = ap._derived_entry_id(design_head, digest)
+    v = verification(pr569_text, digest=digest, created="2026-12-28T10:00:00Z")
+    assert ap.write_policy(checkout, v, login="tester", pull=569, head_sha=pp_id, run_id="1", source=pr569_text,
+                           derived_from=design_head) is True
+    entry = entry_of(checkout, pp_id)
+    assert entry["derived_from"] == design_head
+    index = ap.read_index(checkout)
+    parent = ap.check_pp_input(index, pp_id, digest=digest, mode="pair", route=ap.ROUTE_DEFAULT,
+                               kind={**ap.KIND_DEFAULT, "readout": "semiclassical"}, checkout=checkout)
+    assert parent["policy_id"] == pp_id and parent["derived_from"] == design_head
+
+
+def test_archive_derived_entry_tampered_refused(tmp_path):
+    checkout = plain(tmp_path)
+    pr569_path = Path(__file__).resolve().parent / "rust_v2" / "pytests" / "data" / "pr569_policy.json"
+    pr570_path = Path(__file__).resolve().parent / "rust_v2" / "pytests" / "data" / "pr570_policy.json"
+    pr569_text = pr569_path.read_text(encoding="utf-8")
+    pr570_text = pr570_path.read_text(encoding="utf-8")
+    digest = ap._rederive_pp_digest(pr569_text)
+    assert digest is not None
+    design_head = "56" * 20
+    pp_id = ap._derived_entry_id(design_head, digest)
+    v = verification(pr569_text, digest=digest, created="2026-12-28T10:00:00Z")
+    with pytest.raises(ap.PPInputRefused, match="R:pp-derived-id"):
+        ap.write_policy(checkout, v, login="tester", pull=569, head_sha=pp_id, run_id="1", source=pr570_text,
+                        derived_from=design_head)
+    assert ap.write_policy(checkout, v, login="tester", pull=569, head_sha=pp_id, run_id="1", source=pr569_text,
+                           derived_from=design_head) is True
+    index = ap.read_index(checkout)
+    with pytest.raises(ap.PPInputRefused, match="R:pp-derived-id"):
+        ap.check_pp_input(index, pp_id, digest=digest, mode="pair", route=ap.ROUTE_DEFAULT,
+                          kind={**ap.KIND_DEFAULT, "readout": "semiclassical"}, head_source=pr570_text)
+

@@ -97,8 +97,16 @@ function acceptedBody(state, result, metadata, author) {
   const snapshotPath = isPolicy ? `/results/v2/e/${metadata.epoch}/s/${result.snapshotId}/dashboard.json` : `/results/snapshots/${result.snapshotId}/dashboard.json`;
   const snapshot = result.snapshotId ? `\nSnapshot: [\`${result.snapshotId.slice(0, 12)}\`](${DASHBOARD}${snapshotPath}).` : '';
   const who = notify.mention(author);
+  const ppChain = result.ppChain && typeof result.ppChain === 'object' ? result.ppChain : null;
+  const chainNote = ppChain?.action === 'derive' && /^[a-f0-9]{40}$/.test(ppChain.entryId || '')
+    ? `Your PhaseProduct policy was entered on the PhaseProduct board as \`${ppChain.entryId.slice(0, 7)}\`. `
+    : ppChain?.action === 'rebind' && /^[a-f0-9]{40}$/.test(ppChain.entryId || '')
+      ? `Your order-finding design uses PhaseProduct entry \`${ppChain.entryId.slice(0, 7)}\`. `
+      : ppChain?.action === 'as_is' && /^[a-f0-9]{40}$/.test(ppChain.ignored || '')
+        ? `Note: \`phaseProductEntry\` (\`${ppChain.ignored.slice(0, 7)}\`) was ignored because this submission declares no order-finding design. `
+        : '';
   return `${marker}\n### Submission accepted and published\n\n`
-    + `${who ? `${who}, ` : ''}${notify.PASSED[rust ? 'rust' : 'lean']} and Google confirmed publication for commit \`${state.pr.headSha}\`.\n\n`
+    + `${who ? `${who}, ` : ''}${notify.PASSED[rust ? 'rust' : 'lean']} and Google confirmed publication for commit \`${state.pr.headSha}\`.${chainNote ? ` ${chainNote.trim()}` : ''}\n\n`
     + `[${rust ? 'ForShor-Rust verification' : 'Lean verification'}](${verification}) · [Qualtran and publication](${state.detailsUrl}) · [Archived ${isPolicy ? 'policy' : 'table'}](${archive}) · [Published dashboard](${DASHBOARD})${snapshot}\n\n`
     + (isPolicy ? `Refresh the dashboard to see ${result.name ? `\`${result.name}\`` : 'your policy'}. A valid policy need not take first place. ` : 'Refresh the dashboard to see the latest results. A valid table need not change the winning plan. ')
     + 'Accepted submission PRs are closed without merging; their results and source remain in the archive. '
@@ -191,11 +199,11 @@ async function commentOnce(github, context, state, result, metadata, author) {
  * Lean passed but publication did not finish: tell the author it is not their policy's fault. Best effort: a failure to post must never
  * change the check or hide the original failure, and it never claims acceptance.
  */
-async function tellPublicationIncomplete({ github, context, core, state, author, cause = 'publication', stage, reason, refusal }) {
+async function tellPublicationIncomplete({ github, context, core, state, author, cause = 'publication', stage, reason, refusal, ppPublished, ppChainRefused }) {
   try {
     const route = publicationRoute();
     await notify.upsert({ github, context, prNumber: state.pr.number, marker: notify.markerOf(state.pr.headSha, 'incomplete'),
-      body: notify.buildComment({ outcome: 'incomplete', cause, stage, reason, refusal, login: author, headSha: state.pr.headSha, runUrl: state.detailsUrl, route }) });
+      body: notify.buildComment({ outcome: 'incomplete', cause, stage, reason, refusal, ppPublished, ppChainRefused, login: author, headSha: state.pr.headSha, runUrl: state.detailsUrl, route }) });
   } catch (error) {
     core.warning?.(`Could not post the notification: ${error.message}`);
   }
@@ -226,9 +234,12 @@ function readDuplicate() {
 function refusalOf(result) {
   if (result?.stage === 'duplicate') return null;
   const refusal = notify.renderRefusal(result?.refusal_object) ? result.refusal_object : undefined;
-  if (refusal && (result.refused === true || result.failed === true)) return { stage: result.stage, reason: refusal.class, refusal };
+  const ppPublished = /^[a-f0-9]{40}$/.test(result?.ppPublished || '') ? result.ppPublished : undefined;
+  const ppChainRefused = result?.ppChainRefused === 'pp' ? 'pp' : undefined;
+  const chainExtra = { ...(ppPublished ? { ppPublished } : {}), ...(ppChainRefused ? { ppChainRefused } : {}) };
+  if (refusal && (result.refused === true || result.failed === true)) return { stage: result.stage, reason: refusal.class, refusal, ...chainExtra };
   if (result?.refused !== true || typeof result.reason !== 'string' || !result.reason.trim()) return null;
-  return { stage: result.stage, reason: result.reason };
+  return { stage: result.stage, reason: result.reason, ...chainExtra };
 }
 
 function readRefusal() {
