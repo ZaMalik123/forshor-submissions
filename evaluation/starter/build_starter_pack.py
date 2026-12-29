@@ -236,7 +236,7 @@ def project_starter_pin(canonical_pin: dict) -> dict:
             "tarball_sha256": str(spec["tarballSha256"]),
             "binary_sha256": str(spec["binarySha256"]),
         }
-    return {
+    out_pin = {
         "schema": "forshor-rust.starter-pin/v1",
         "repo": repo,
         "release": release,
@@ -245,6 +245,10 @@ def project_starter_pin(canonical_pin: dict) -> dict:
         "commit": str(canonical_pin["commit"]),
         "edition": str(canonical_pin["edition"]),
         "d1_sources_sha256": str(canonical_pin.get("d1SourcesSha256") or ("0" * 64)),
+    }
+    if "rulesSha256" in canonical_pin:
+        out_pin["rulesSha256"] = str(canonical_pin["rulesSha256"])
+    out_pin.update({
         "release_base_url": base_url,
         "provenance_asset": "PROVENANCE.json",
         "checksums_asset": "SHA256SUMS.txt",
@@ -255,7 +259,8 @@ def project_starter_pin(canonical_pin: dict) -> dict:
             "s5_kernels": [str(k["crate"]) for k in canonical_pin["s5Kernels"]],
             "qualtran_crosscheck": "CompiledCircuitIrBloq",
         },
-    }
+    })
+    return out_pin
 
 
 def vendor_rust_files(pack: Path) -> dict:

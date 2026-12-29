@@ -9,6 +9,10 @@
   {
    "source": "docs/references/windowed-reference.json",
    "dest": "references/windowed-reference.json"
+  },
+  {
+   "source": "evaluation/rust_v2/rules_v1.json",
+   "dest": "rules_v1.json"
   }
  ],
  "native_templates": [

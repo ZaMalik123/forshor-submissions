@@ -3624,10 +3624,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     except (StrictSubmissionError, legacy_lean_bridge.LegacyBridgeRejected, qualtran_crosscheck.QualtranCrosscheckError) as err:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        doc = {"refused": True, "fault": "verdict", "stage": "rust-intake", "reason": str(err)}
-        code = getattr(err, "code", None) or _reason_code(str(err))
+        doc: Dict[str, Any] = {"refused": True, "fault": "verdict", "stage": "rust-intake", "reason": str(err)}
+        ref_obj = getattr(err, "refusal_object", None)
+        code = (ref_obj.get("code") if isinstance(ref_obj, dict) else None) or getattr(err, "code", None) or _reason_code(str(err))
         if code:
             doc["code"] = code
+            if not isinstance(ref_obj, dict):
+                try:
+                    import rules as _rules_mod
+                    ref_obj = _rules_mod.refusal(code).to_json()
+                except Exception:  # noqa: BLE001
+                    ref_obj = None
+        if isinstance(ref_obj, dict):
+            doc["refusal_object"] = ref_obj
         args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         print(str(err), file=sys.stderr)
         return 1
@@ -3635,6 +3644,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         # The pinned binary answered: a REJECTION/UNSUPPORTED is a verdict on the policy (`Rejected: <reason>`); a
         # LIMIT/STOP is a deterministic stop of the same binary on the same input, never a verdict.
         args.out.parent.mkdir(parents=True, exist_ok=True)
+        ref_obj = getattr(err, "refusal_object", None)
+        if not isinstance(ref_obj, dict):
+            try:
+                import rules as _rules_mod
+                raw_code = err.code[2:] if err.code.startswith("E:") and err.code not in _rules_mod.load() else err.code
+                ref_obj = _rules_mod.refusal(raw_code).to_json()
+            except Exception:  # noqa: BLE001
+                ref_obj = None
         if err.is_verdict:
             doc = {"refused": True, "fault": "verdict", "stage": "rust-policy", "reason": err.sentence(), "code": err.code}
             ret = 1
@@ -3642,6 +3659,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             doc = {"failed": True, "fault": "deterministic", "deterministic": True, "stage": "rust-policy",
                    "error": err.sentence(), "code": err.code}
             ret = 2
+        if isinstance(ref_obj, dict):
+            doc["refusal_object"] = ref_obj
         args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         print(str(err), file=sys.stderr)
         return ret

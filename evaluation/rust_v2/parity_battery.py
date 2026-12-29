@@ -275,7 +275,8 @@ def decode_row_requests(item):
     docs = []
     for flag in ("--json", "--tokens"):
         try:
-            p = subprocess.run([args.new, "design-tree", flag], input=stdin, capture_output=True, timeout=args.timeout)
+            cmd = [args.new, "design-tree", flag] + (["--catalog", cat] if cat else [])
+            p = subprocess.run(cmd, input=stdin, capture_output=True, timeout=args.timeout)
         except subprocess.TimeoutExpired:
             return tag, {"code": "no_reply", "flag": flag, "rc": "timeout"}
         try:
@@ -297,7 +298,8 @@ def route_of(item):
         return "unbuilt"
     stdin = (ex.canonical_json(req) + "\n").encode()
     try:
-        p = subprocess.run([args.new, "design-tree", "--route"], input=stdin, capture_output=True, timeout=args.timeout)
+        cmd = [args.new, "design-tree", "--route"] + (["--catalog", cat] if cat else [])
+        p = subprocess.run(cmd, input=stdin, capture_output=True, timeout=args.timeout)
         d = json.loads(p.stdout.decode())
     except (subprocess.TimeoutExpired, ValueError):
         return "no_reply"
