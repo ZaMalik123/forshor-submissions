@@ -89,19 +89,23 @@ def policy_source_edit(text: str, old: str, ref: str) -> tuple[str, list[str]]:
 
 
 def check_theorems(forshor: Path, ref: str, theorems: list[str]) -> None:
-    """Every theorem is declared at REF: `git -C CHECKOUT grep -n "theorem <name>" REF`."""
+    """Every theorem is declared at REF: `git -C CHECKOUT grep` at REF."""
+    if not theorems:
+        return
+    lasts = [name.rsplit(".", 1)[-1] for name in theorems]
+    joined = "|".join(re.escape(last) for last in set(lasts))
+    pattern = rf"theorem[[:space:]]+([A-Za-z0-9_'.]*\.)?({joined})([^A-Za-z0-9_']|$)"
+    try:
+        done = subprocess.run(["git", "-C", str(forshor), "grep", "-h", "-E", pattern, ref],
+                              capture_output=True, text=True)
+    except OSError as exc:
+        raise RepinError(f"cannot run git in {forshor}: {exc}") from exc
+    if done.returncode == 128 or (done.returncode not in (0, 1)):
+        raise RepinError(f"git grep failed in {forshor} at {ref}: {done.stderr.strip()}")
+    haystack = done.stdout
     missing = []
-    for name in theorems:
-        last = name.rsplit(".", 1)[-1]
-        pattern = rf"theorem[[:space:]]+([A-Za-z0-9_'.]*\.)?{re.escape(last)}([^A-Za-z0-9_']|$)"
-        try:
-            done = subprocess.run(["git", "-C", str(forshor), "grep", "-n", "-E", pattern, ref],
-                                  capture_output=True, text=True)
-        except OSError as exc:
-            raise RepinError(f"cannot run git in {forshor}: {exc}") from exc
-        if done.returncode == 128 or (done.returncode not in (0, 1)):
-            raise RepinError(f"git grep failed in {forshor} at {ref}: {done.stderr.strip()}")
-        if done.returncode == 1:
+    for name, last in zip(theorems, lasts):
+        if not re.search(rf"theorem\s+([A-Za-z0-9_'.]*\.)?{re.escape(last)}([^A-Za-z0-9_']|$)", haystack):
             missing.append(name)
     if missing:
         shown = ", ".join(missing[:8]) + (f" and {len(missing) - 8} more" if len(missing) > 8 else "")

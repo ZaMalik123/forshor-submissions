@@ -25,7 +25,10 @@ class LocalStatus(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / 'participant'
-            subprocess.run(['git', 'clone', '--quiet', '--local', '--shared', ROOT, root], check=True)
+            subprocess.run(['git', 'clone', '--quiet', '--local', '--shared', '--no-checkout', ROOT, root], check=True)
+            subprocess.run(['git', '-C', str(root), 'config', 'core.sparseCheckout', 'true'], check=True)
+            (root / '.git/info/sparse-checkout').write_text('TableGeneration/Submission/\n')
+            subprocess.run(['git', '-C', str(root), 'read-tree', '-mu', 'HEAD'], check=True)
             (root / intake.POLICY).write_bytes((ROOT / 'docs/references/windowed.Policy.lean').read_bytes())
 
             def local(command, *args):

@@ -43,12 +43,13 @@ print(json.dumps({
 
 def copy_tree(dest: Path) -> Path:
     """A copy of the working tree (tracked and untracked files, as `git ls-files -co` lists them)."""
+    skip_prefixes = (('evaluation', 'rust_v2', 'pytests', 'data'), ('evaluation', 'export_v2', 'evidence-archive'))
     listing = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard', '-z'], cwd=ROOT, capture_output=True, check=True).stdout
     for raw in listing.split(b'\0'):
         if not raw:
             continue
         rel = Path(raw.decode())
-        if rel.parts[0] in SKIP_DIRS or not (ROOT / rel).is_file():
+        if rel.parts[0] in SKIP_DIRS or any(rel.parts[:len(p)] == p for p in skip_prefixes) or not (ROOT / rel).is_file():
             continue
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)

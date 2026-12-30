@@ -272,10 +272,18 @@ def observe_all(shapes) -> dict:
     return out
 
 
+_TWIN_CACHE: dict = {}
+
+
 def twin_observe(shape: TextShape) -> dict:
+    key = shape.id if shape.body or shape.twin_sources else None
+    if key and key in _TWIN_CACHE and _TWIN_CACHE[key][0] == (shape.twin, shape.twin_sources):
+        return _TWIN_CACHE[key][1]
     out = {}
     for name, src in text_sources(shape, twin=True).items():
         out[name] = sgs.observe(src)
+    if key:
+        _TWIN_CACHE[key] = ((shape.twin, shape.twin_sources), out)
     return out
 
 

@@ -48,8 +48,26 @@ def engine():
     return ENGINE
 
 
+_SHAPE_OBS: dict = {}
+_TWIN_OBS: dict = {}
+
+
 def observed(shape):
+    key = shape.id if shape in TEXTS else None
+    if key is not None:
+        if key not in _SHAPE_OBS:
+            _SHAPE_OBS[key] = {n: fc.sgs.observe(src) for n, src in fc.text_sources(shape).items()}
+        return _SHAPE_OBS[key]
     return {n: fc.sgs.observe(src) for n, src in fc.text_sources(shape).items()}
+
+
+def twin_observed(shape):
+    key = shape.id if shape in TEXTS else None
+    if key is not None:
+        if key not in _TWIN_OBS:
+            _TWIN_OBS[key] = fc.twin_observe(shape)
+        return _TWIN_OBS[key]
+    return fc.twin_observe(shape)
 
 
 # freeing:D1 begin  a row whose flips are live (pre_free_flips.json) changes the outcome of its own shapes: the base-frozen checks below
@@ -319,17 +337,20 @@ STAYS_REFUSED_TEXT = {"G1/coherent-data-family", "G1/coherent-work-scratch-famil
 STAYS_REFUSED = {"C5/cma-leaf-driver-reference", "C5/cma-bits-rest-leaf-driver-reference"}
 
 
+LIVE_FLIPS = fpf.load_flips()["rows"]
+DECLARED_ANY = [(d["source"], d.get("entry", "*")) for r in LIVE_FLIPS for k in ("flips", "textChanges") for d in r.get(k, [])]
+DECLARED_TEXT = [(d["source"], d.get("entry", "*")) for r in LIVE_FLIPS for d in r.get("textChanges", [])]
+
+
 def declared_pair(name, ep):
     """freeing:integration -- the pair is covered by a declaration of the live flip list (`freeing_pre_free check` proves it exact)."""
-    return any(fpf._matches(d["source"], name) and fpf._entry_matches(d.get("entry", "*"), ep)
-               for r in fpf.load_flips()["rows"] for k in ("flips", "textChanges") for d in r.get(k, []))
+    return any(fpf._matches(src, name) and fpf._entry_matches(entry, ep) for src, entry in DECLARED_ANY)
 
 
 def declared_text_pair(name, ep):
     """OR1 (owner rulings D1/D4, 2026-12-18) -- the pair's text change is declared in the live flip list (`freeing_pre_free check`
     proves it exact): an accepted pair whose text moved and stays accepted, such as `selector_cause` quoting a reworded refusal."""
-    return any(fpf._matches(d["source"], name) and fpf._entry_matches(d.get("entry", "*"), ep)
-               for r in fpf.load_flips()["rows"] for d in r.get("textChanges", []))
+    return any(fpf._matches(src, name) and fpf._entry_matches(entry, ep) for src, entry in DECLARED_TEXT)
 
 
 def after_problems(shape, base_surface, now_obs, twin_obs, exempt_declared=True) -> list:

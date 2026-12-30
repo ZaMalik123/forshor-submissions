@@ -266,15 +266,22 @@ def clean(report: dict) -> bool:
     return not any(report.values())
 
 
+_EXTRA_CACHE = None
+
+
 def extra_surfaces() -> tuple:
     """(baseline, current) gate surface of the FREED-SHAPE corpus (`freeing_corpus.py`, stage S2a: `extra|<ROW>/<case>|<Board>|<header>`
     sources), or ({}, {}) when that corpus has not been recorded. Same format as `surface()`, so a row's flips on those
     sources are declared in the same flip list."""
+    global _EXTRA_CACHE
     import freeing_corpus as fc
     if not fc.SURFACE.exists():
         return {}, {}
-    texts, _calls = fc.load_registry()
-    return fc.load_surface()["surface"], surface({n: sgs.observe(src) for s in texts for n, src in fc.text_sources(s).items()})
+    if _EXTRA_CACHE is None:
+        texts, _calls = fc.load_registry()
+        _EXTRA_CACHE = (fc.load_surface()["surface"], surface({n: sgs.observe(src) for s in texts for n, src in fc.text_sources(s).items()}))
+    base, now = _EXTRA_CACHE
+    return {k: dict(v) for k, v in base.items()}, {k: dict(v) for k, v in now.items()}
 
 
 # ---------------------------------------------------------------------------------------------------- 4. entry kind
