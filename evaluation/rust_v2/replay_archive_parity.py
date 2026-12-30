@@ -9,6 +9,7 @@ ForShor-Rust snapshot (or live CLI replay), asserting:
   - `|ΔT| / max(1, |T|) <= 1e-12` for every row
   - exact rank order parity (`0` rank swaps)
   - exact attribution parity (`name`, `origin`, `pullRequestUrl`, `submissionId`, `overflow`, `tKind`)
+  - with `--exact`: relative T tolerance 0, and `qubits`, `T` and every error field (`EXACT_FIELDS`) byte-equal as JSON text
   - optional 100% Qualtran `forshor.circuit_ir/v1` `Δ == 0` cross-check.
 """
 from __future__ import annotations
@@ -31,6 +32,8 @@ import qualtran_crosscheck  # noqa: E402
 BOARDS = ("pp", "ptp", "full")
 DELTAS = ("1e-2", "3e-4", "1e-4", "1e-6")
 DEFAULT_REL_TOL = 1e-12
+# Compared byte for byte (as JSON text) when `exact` is set: the bill and every error string a row carries.
+EXACT_FIELDS = ("qubits", "T", "tNum", "tDen", "t_exact", "error", "tError", "errorBudget")
 ATTRIBUTION_FIELDS = ("name", "origin", "pullRequestUrl", "submissionId", "overflow", "tKind")
 
 
@@ -64,9 +67,12 @@ def compare_snapshots(
     replayed: Dict[str, Any],
     *,
     rel_tol: float = DEFAULT_REL_TOL,
+    exact: bool = False,
     circuit_irs: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Compare `replayed` against `baseline` across every `(board, delta)` pair."""
+    if exact:
+        rel_tol = 0.0
     base_rows = _extract_board_rows(baseline)
     rep_rows = _extract_board_rows(replayed)
 
@@ -163,6 +169,21 @@ def compare_snapshots(
                         "relTol": rel_tol,
                     })
 
+            if exact:
+                for field in EXACT_FIELDS:
+                    if field in br or field in rr:
+                        b_txt = json.dumps(br.get(field), sort_keys=True)
+                        r_txt = json.dumps(rr.get(field), sort_keys=True)
+                        if b_txt != r_txt:
+                            findings.append({
+                                "boardDelta": label,
+                                "kind": "string_mismatch",
+                                "rowId": rid,
+                                "field": field,
+                                "baseline": b_txt,
+                                "replayed": r_txt,
+                            })
+
             b_attr = _attribution_of(br)
             r_attr = _attribution_of(rr)
             if b_attr != r_attr:
@@ -258,13 +279,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--replayed", required=True, type=Path, help="Replayed ForShor-Rust snapshot JSON")
     ap.add_argument("--circuit-irs", type=Path, default=None, help="Optional JSON mapping rowKey -> circuit_ir")
     ap.add_argument("--rel-tol", type=float, default=DEFAULT_REL_TOL)
+    ap.add_argument("--exact", action="store_true",
+                    help="relative T tolerance 0 and byte-equal Q/T/error strings (overrides --rel-tol)")
     ap.add_argument("--out", type=Path, default=None, help="Optional output path for JSON parity report")
     args = ap.parse_args(argv)
 
     base = json.loads(args.baseline.read_text(encoding="utf-8"))
     rep = json.loads(args.replayed.read_text(encoding="utf-8"))
     irs = json.loads(args.circuit_irs.read_text(encoding="utf-8")) if args.circuit_irs else None
-    report = compare_snapshots(base, rep, rel_tol=args.rel_tol, circuit_irs=irs)
+    report = compare_snapshots(base, rep, rel_tol=args.rel_tol, exact=args.exact, circuit_irs=irs)
 
     rendered = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.out is not None:

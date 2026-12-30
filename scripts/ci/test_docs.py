@@ -33,6 +33,33 @@ UNSWEPT_PREFIXES = ("evaluation/engine/",)
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".olean", ".ico", ".woff", ".woff2"}
 
 
+#: Internal audit codes that must never reach a participant: finding ids, check ids, gate ids,
+#: negative-control ids, combined forms, bridge labels, a bare B<n> used as a code
+#: (before " violation" / " refusal" or a slash), a work-stream tag, work-stream names and the old product name.
+AUDIT_CODE = re.compile(
+    r"\b(?:F" + r"-0[0-9]|L[0-9]-[A-Z][0-9]+|CL-[0-9]+|L-[0-9]+|G[1-6]|NC-" + r"Q" + r"2-[0-9]+|Verus [BC][0-9L-]+)\b"
+    r"|\bB[0-9]+(?=/|\s+(?:violation|refusal|bridge)\b)|(?<![A-Za-z])W[0-9]+ |(?<![A-Za-z])(?i:wa" + r"ve)[0-9]|(?i:forsh" + r"or2)")
+#: A rule number in a code comment of the pack is a private coordinate; the pack's own documents cite rule numbers as part of their text, so this applies to `.py` files only.
+PACK_CODE_ONLY = re.compile(r"\bRULE-[0-9]+\b")
+PACK = ROOT / "evaluation" / "starter" / "pack"
+PACK_SKIPPED_SUFFIXES = {".zip", ".pyc", ".gz", ".png", ".jpg", ".pdf"}
+
+
+def audit_code_hits(pack):
+    """The files of `pack` whose name or text matches AUDIT_CODE, as (relative name, matched text) pairs."""
+    hits = []
+    for f in sorted(Path(pack).rglob("*")):
+        if not f.is_file() or f.suffix in PACK_SKIPPED_SUFFIXES:
+            continue
+        rel = str(f.relative_to(pack))
+        for where in (rel, f.read_text(encoding="utf-8", errors="ignore")):
+            m = AUDIT_CODE.search(where) or (PACK_CODE_ONLY.search(where) if f.suffix == ".py" else None)
+            if m:
+                hits.append((rel, m.group(0)))
+                break
+    return hits
+
+
 def read(path):
     return path.read_text(encoding="utf-8")
 
@@ -159,6 +186,35 @@ class Docs(unittest.TestCase):
             self.assertTrue(agent_rules_check.problems(text.replace(f"| `{title}` |", "| `Other title` |"), ROOT), title)
         self.assertTrue(agent_rules_check.problems(text.replace("approve the GitHub Actions run.", "approve the run."), ROOT))
         self.assertTrue(agent_rules_check.problems(text.replace("The local message of `./forshor check` starts with `ForShor: <python> <path>/policy_source.py failed.`", "The local message of `./forshor check` starts with `Rejected:`"), ROOT))
+
+    def test_audit_code_matcher_flags_internal_literals(self):
+        """Negative control: synthetic internal strings, one per code family, must all be flagged, and a clean sentence must not be."""
+        for literal in ("F-" + "02 violation: a rule was broken", "NC-Q" + "2-5 refusal: something", "G" + "5 invariant: a value is too small",
+                        "uses wa" + "ve1 helpers", "see forsh" + "or2/v1", "CL-" + "13 violation: x", "B2/L-" + "16 violation: y", "L" + "1-H05 refusal: z",
+                        "Verus CL-" + "06 refusal: w", "B" + "9 violation: v", "W" + "1 policy requires at least one band"):
+            self.assertIsNotNone(AUDIT_CODE.search(literal), literal)
+        with __import__("tempfile").TemporaryDirectory() as tmp:
+            (Path(tmp) / "tool.py").write_text("# priced as before (RULE-282)\n")
+            (Path(tmp) / "doc.md").write_text("see RULE-282 in the table\n")
+            self.assertEqual([n for n, _ in audit_code_hits(tmp)], ["tool.py"])
+        self.assertIsNone(AUDIT_CODE.search("Set fresh_rng to true and give an rng_stream_id."))
+
+    def test_pack_docs_and_templates_carry_no_audit_code(self):
+        """Every text file of the participant pack (documents, templates, examples, harness) matches no audit-code pattern; file names are checked too."""
+        self.assertGreater(len([f for f in PACK.rglob("*") if f.is_file()]), 20, "the sweep read almost nothing, so it proves almost nothing")
+        self.assertEqual(audit_code_hits(PACK), [])
+
+    def test_the_sweep_itself_fails_on_an_internally_named_file(self):
+        """Negative control for the sweep, not only the matcher: a planted file with an internal name, and one with an internal line, are both reported."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = Path(tmp)
+            planted_name = "NOTE_wa" + "ve1.md"
+            (pack / planted_name).write_text("clean text\n")
+            (pack / "clean_name.md").write_text("see CL-" + "13 for details\n")
+            (pack / "fine.md").write_text("nothing here\n")
+            flagged = [name for name, _ in audit_code_hits(pack)]
+        self.assertEqual(flagged, [planted_name, "clean_name.md"])
 
     def test_operations_has_the_queue_and_recovery_text_that_left_the_readme(self):
         text = read(ROOT / "docs/OPERATIONS.md")

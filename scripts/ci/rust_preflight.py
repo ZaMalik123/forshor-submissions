@@ -63,9 +63,28 @@ NOT_A_VERDICT_PREFIXES = ("Request failed validation", "Unexpected ")
 WAITS_FOR_ENTRY = "(R:pp-input-unknown)"
 
 
-def classify_rejection(code: int, reason: Optional[str]) -> str:
+def classify_rejection(code: int, reason: Any) -> str:
     """'verdict' (the participant's), 'dependency' (waits for the named entry's publication) or 'publisher' (ours: could not complete)."""
-    if not isinstance(reason, str) or not reason.strip() or code in (404, 413) or reason.startswith(NOT_A_VERDICT_PREFIXES):
+    if code in (404, 413):
+        return "publisher"
+    if isinstance(reason, dict):
+        ref = reason.get("refusal") if isinstance(reason.get("refusal"), dict) else reason
+        klass = ref.get("class")
+        if klass == "rule":
+            return "verdict"
+        if klass == "wait":
+            return "dependency"
+        if klass in ("limit", "fault"):
+            return "publisher"
+        reason = reason.get("error") or reason.get("reason")
+    if isinstance(reason, str) and reason.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(reason)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            return classify_rejection(code, parsed)
+    if not isinstance(reason, str) or not reason.strip() or reason.startswith(NOT_A_VERDICT_PREFIXES):
         return "publisher"
     if WAITS_FOR_ENTRY in reason:
         return "dependency"

@@ -2545,7 +2545,8 @@ class ForShorRefusal(RuntimeError):
     VERDICT_CLASSES = ("REJECTION", "UNSUPPORTED")
 
     def __init__(self, message: str, *, code: str, refusal_class: str, reason: str, detail: Optional[str],
-                 board: Optional[str], delta: Optional[str], required_ppb: Optional[int] = None) -> None:
+                 board: Optional[str], delta: Optional[str], required_ppb: Optional[int] = None,
+                 refusal_object: Optional[dict[str, Any]] = None) -> None:
         super().__init__(message)
         self.code = code
         self.refusal_class = refusal_class
@@ -2556,6 +2557,7 @@ class ForShorRefusal(RuntimeError):
         # ForShor-Rust >= v1.1.0 refuses an over-budget composed ledger (`error_limit`) and states the ledger's total as
         # `required_ppb` (`parse_required_ppb`); None on every other refusal.
         self.required_ppb = required_ppb
+        self.refusal_object = refusal_object
 
     @property
     def is_verdict(self) -> bool:
@@ -2589,6 +2591,7 @@ class ForShorRefusal(RuntimeError):
         board = payload.get("board") if isinstance(payload, dict) else None
         delta = payload.get("delta") if isinstance(payload, dict) else None
         detail = detail if isinstance(detail, str) and detail else None
+        ref_obj = doc.get("refusal_object") if isinstance(doc.get("refusal_object"), dict) else None
         return cls(
             prefix + json.dumps(doc, sort_keys=True),
             code=code,
@@ -2598,6 +2601,7 @@ class ForShorRefusal(RuntimeError):
             board=board if isinstance(board, str) else None,
             delta=delta if isinstance(delta, str) else None,
             required_ppb=parse_required_ppb(reason, detail, ref.get("required_ppb", doc.get("required_ppb"))),
+            refusal_object=ref_obj,
         )
 
     @classmethod

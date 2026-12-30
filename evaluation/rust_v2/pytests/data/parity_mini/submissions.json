@@ -1,0 +1,86 @@
+{
+ "publication": {
+  "epoch": "mini"
+ },
+ "submissions": [
+  {
+   "boards": [
+    "pp"
+   ],
+   "id": "b4e01b635c0e8807400556cb0a44662a196a5d50",
+   "verification": {
+    "forshorRust": {
+     "commit": "06ad2505ef6548b28f93bb5b73269537869194de",
+     "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
+     "inputSha256": "5d9bd133687659d7a2c7e7469eacec7bcdcc8a392dc0c8ce13f6489dbacb7f17"
+    }
+   }
+  },
+  {
+   "boards": [
+    "ptp"
+   ],
+   "id": "177642bd84e54c6fae789510c17f080f9777c69a",
+   "verification": {
+    "forshorRust": {
+     "commit": "06ad2505ef6548b28f93bb5b73269537869194de",
+     "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
+     "inputSha256": "1233fa3217219a984237174755e8bc1454197cc25bc0bd8a02d8b316669ff9aa"
+    }
+   }
+  },
+  {
+   "boards": [
+    "full"
+   ],
+   "id": "bbe518f8b5a6d676d10ada34c9add85d1cdfd2e1",
+   "verification": {
+    "forshorRust": {
+     "commit": "06ad2505ef6548b28f93bb5b73269537869194de",
+     "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
+     "inputSha256": "a076631dc47cab5199e991431de3c767b98c1b5563c18e477201c6648952d540"
+    }
+   }
+  },
+  {
+   "boards": [
+    "full"
+   ],
+   "id": "0170d607606e4488b1f660b39f213d2cd4d6c3c1",
+   "verification": {
+    "forshorRust": {
+     "commit": "06ad2505ef6548b28f93bb5b73269537869194de",
+     "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
+     "inputSha256": "3ec8b3454a26ce141a2e70db2700707bd643f2f08f8552e07691c65a19d02c49"
+    }
+   }
+  },
+  {
+   "boards": [
+    "full"
+   ],
+   "id": "28953e3a18306ac89c35dfc6450616af771d908e",
+   "verification": {
+    "forshorRust": {
+     "commit": "06ad2505ef6548b28f93bb5b73269537869194de",
+     "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
+     "inputSha256": "6d5361ac54574c152168d050222d096cf59820c161fc92ed69e5a6ba43d9ec3d"
+    }
+   }
+  },
+  {
+   "boards": [
+    "pp",
+    "full"
+   ],
+   "id": "d940c4bf1e1868f56e58787d7aeb6f6058f971b8",
+   "verification": {
+    "forshorRust": {
+     "commit": "06ad2505ef6548b28f93bb5b73269537869194de",
+     "edition": "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",
+     "inputSha256": "150b9169eed451d278c4bae88fbb015fb9a102fb8c28c4cd6daafc69cad3525a"
+    }
+   }
+  }
+ ]
+}

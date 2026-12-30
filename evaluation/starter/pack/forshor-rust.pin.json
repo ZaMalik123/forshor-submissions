@@ -7,6 +7,7 @@
  "commit": "a10178c9b56036ddd91058b3a1183dcceef8726e",
  "edition": "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",
  "d1_sources_sha256": "96775e45dc25b4001fa0910dee36159826eb9b738a03f06efc03e90a019c57c9",
+ "rulesSha256": "655896715c8c5d3d1c957e60156134f22009e06934a4c6215f88b4b75990f231",
  "release_base_url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.1.1",
  "provenance_asset": "PROVENANCE.json",
  "checksums_asset": "SHA256SUMS.txt",
