@@ -4369,11 +4369,12 @@ def test_upfront_refusals_batch2_name_their_rule_before_any_work():
             accepted({**doc, "request": {**doc["request"], key: [2048] * n_ops}})
     assert intake_rust.widths_refusal("request.widths", [1, 2], "PhaseProduct").startswith("widths_not_board: ")
 
-    # 4. merged controlled taps
+    # 4. merged controlled taps (`tap_merge` / `u4_merge` accepted on shave, refused on grow as shave_node_options)
     shave_pp = {**pp, "request": {**pp["request"], "overflow": "shave"}}
     for key in ("tap_merge", "u4_merge"):
-        refused({**shave_pp, "request": {**shave_pp["request"], key: True}}, intake_rust.TAP_MERGE_REFUSAL)
+        accepted({**shave_pp, "request": {**shave_pp["request"], key: True}})
         accepted({**shave_pp, "request": {**shave_pp["request"], key: False}})
+        refused({**pp, "request": {**pp["request"], key: True}}, "request: shave_node_options cannot be enabled on grow-only overflow")
 
 
 def test_catalytic_cutoff_keeps_no_leaf_reads_the_step_geometry_without_the_cutoff():
@@ -4652,3 +4653,108 @@ def test_refusal_sentences_say_what_the_pinned_release_offers():
     assert q == starter.QUOTIENT_STREAM_REFUSAL == export_site_v2.QUOTIENT_STREAM_REFUSAL
     assert "not offered on any board" not in q and "release" in q
     assert epoch_rust.quotient_stream_priced() is True        # the pinned verifier offers it, so intake never prints the sentence
+
+
+def test_asymmetric_toom_rect_widths_and_tap_merge_intake_and_starter():
+    """Asymmetric `(kx, kz)` / `(kx, ky, kz)` bands, rectangular `widths` with `experiment: true`, and `tap_merge` / `u4_merge`."""
+    sys.path.insert(0, str(EVAL_DIR / "starter" / "pack"))
+    import starter
+
+    # 1. Equal-k canonicalization: `kx = kz = 2` canonicalizes to `k = 2`
+    pp_eq = {
+        "schema": "forshor-rust.submission/v1",
+        "board": "pp",
+        "request": {
+            "mode": "PhaseProduct",
+            "bands": [
+                {
+                    "threshold": 64,
+                    "kx": 2,
+                    "kz": 2,
+                    "points": [[False, 0], [True, 0], [False, 1]],
+                    "ops": [[4, 0], [4, 1], [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0]],
+                }
+            ],
+        },
+        "submitted": {},
+    }
+    in_eq = intake_rust.validate_submission_doc(pp_eq, allow_experiment=False)
+    st_eq = starter.validate_native_submission(pp_eq, allow_experiment=False)
+    assert in_eq["request"]["bands"][0]["k"] == 2 and "kx" not in in_eq["request"]["bands"][0]
+    assert st_eq["request"]["bands"][0]["k"] == 2 and "kx" not in st_eq["request"]["bands"][0]
+
+    # 2. Asymmetric PP band `(kx=2, kz=3)` (`4` points) and PTP band `(kx=2, ky=2, kz=3)` (`5` points)
+    pp_asym = {
+        "schema": "forshor-rust.submission/v1",
+        "board": "pp",
+        "request": {
+            "mode": "PhaseProduct",
+            "bands": [
+                {
+                    "threshold": 64,
+                    "kx": 2,
+                    "kz": 3,
+                    "points": [[False, 0], [True, 0], [False, 1], [False, -1]],
+                }
+            ],
+        },
+        "submitted": {},
+    }
+    in_pp_a = intake_rust.validate_submission_doc(pp_asym, allow_experiment=False)
+    st_pp_a = starter.validate_native_submission(pp_asym, allow_experiment=False)
+    assert in_pp_a["request"]["bands"][0]["kx"] == 2 and in_pp_a["request"]["bands"][0]["kz"] == 3
+    assert st_pp_a["request"]["bands"][0]["kx"] == 2 and st_pp_a["request"]["bands"][0]["kz"] == 3
+
+    ptp_asym = {
+        "schema": "forshor-rust.submission/v1",
+        "board": "ptp",
+        "request": {
+            "mode": "PhaseTripleProduct",
+            "bands": [
+                {
+                    "threshold": 64,
+                    "kx": 2,
+                    "ky": 2,
+                    "kz": 3,
+                    "points": [[False, 0], [True, 0], [False, 1], [False, -1], [False, 2]],
+                }
+            ],
+        },
+        "submitted": {},
+    }
+    in_ptp_a = intake_rust.validate_submission_doc(ptp_asym, allow_experiment=False)
+    st_ptp_a = starter.validate_native_submission(ptp_asym, allow_experiment=False)
+    assert (
+        in_ptp_a["request"]["bands"][0]["kx"] == 2
+        and in_ptp_a["request"]["bands"][0]["ky"] == 2
+        and in_ptp_a["request"]["bands"][0]["kz"] == 3
+    )
+    assert st_ptp_a["request"]["bands"][0]["kz"] == 3
+
+    # 3. Rectangular `widths` accepted when `allow_experiment=True`, refused as `widths_not_board` when `allow_experiment=False`
+    pp_rect = {**pp_asym, "request": {**pp_asym["request"], "widths": [2048, 3072]}}
+    assert intake_rust.validate_submission_doc(pp_rect, allow_experiment=True)["request"]["widths"] == [2048, 3072]
+    assert starter.validate_native_submission(pp_rect, allow_experiment=True)["request"]["widths"] == [2048, 3072]
+    with pytest.raises(intake_rust.StrictSubmissionError, match="widths_not_board"):
+        intake_rust.validate_submission_doc(pp_rect, allow_experiment=False)
+
+    # 4. `export_site_v2.CompiledPolicy` and `_build_shave_block` handle asymmetric bands and `tapMerging`
+    cp = export_site_v2.CompiledPolicy(in_pp_a["request"], "AsymPP")
+    assert cp.band_records[0]["asymmetric"] is True
+    assert cp.policy_json["bands"][0]["kx"] == 2 and cp.policy_json["bands"][0]["kz"] == 3
+    shave_req = {**in_pp_a["request"], "overflow": "shave", "tap_merge": True}
+    cp_shave = export_site_v2.CompiledPolicy(shave_req, "AsymShave")
+    shave_blk = export_site_v2._build_shave_block(
+        "pp",
+        cp_shave,
+        {"cnot": 100, "toffoli": 200, "rotation": 300},
+        1000.0,
+        1e-5,
+        None,
+        None,
+        1000.0,
+        4097,
+        "0" * 64,
+    )
+    assert shave_blk["construction"]["tapMerging"] is True
+

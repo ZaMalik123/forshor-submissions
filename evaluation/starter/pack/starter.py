@@ -174,7 +174,7 @@ REQUEST_KEYS = frozenset({
     "pp_modmul_score", "ptp_squarer_a2z",
 })
 MODULE_OVERLAY_KEYS = frozenset({"leaf_method", "max_error", "max_leaf_bits", "rest"})
-BAND_KEYS = frozenset({"threshold", "k", "points", "ops", "inv_cert"})
+BAND_KEYS = frozenset({"threshold", "k", "kx", "ky", "kz", "points", "ops", "inv_cert"})
 INV_CERT_KEYS = frozenset({"inv_t_flat", "scale_d"})
 SLICE_POLICY_KEYS = frozenset({
     "name", "mode", "bands", "tree", "exact_widths", "scratch_negation", "sliced_add", "overflow",
@@ -343,7 +343,7 @@ _AF_COMPOSE_KEYS = frozenset({
     "use", "readout", "power_order", "synthesis", "pool_ppb", "shares_ppb", "limit_ppb", "sizes", "plan_sha256", "fourier",
     "transforms", "leaf", "multiplier",
 })
-_AF_MODULE_KEYS = frozenset({"mode", "bands", "exact_widths", "overflow", "scratch_negation", "sliced_add"})
+_AF_MODULE_KEYS = frozenset({"mode", "bands", "exact_widths", "overflow", "scratch_negation", "sliced_add", "tap_merge", "u4_merge"})
 _AF_TRANSFORM_KEYS = frozenset({"modulus", "selective_kick", "catalytic"})
 _AF_UNCONTROLLED_STEPS = frozenset({"step2", "step4"})
 # The multipliers an ancilla-free composed design may name, by topology alone (no profile): the reference multiplier and
@@ -631,10 +631,15 @@ def _validate_tree(tree: Any, bands: List[Dict[str, Any]], mode: str, where: str
             band_idx, arity = tree[pos + 1], tree[pos + 2]
             if band_idx >= len(bands):
                 raise StarterError(f"{where}: node references band {band_idx}, but only {len(bands)} band(s) exist")
-            k = bands[band_idx]["k"]
-            want_arity = (2 * k - 1) if mode == "PhaseProduct" else (3 * k - 2)
+            b_rec = bands[band_idx]
+            if "k" in b_rec and b_rec["k"] is not None:
+                k = b_rec["k"]
+                want_arity = (2 * k - 1) if mode == "PhaseProduct" else (3 * k - 2)
+            else:
+                kx, ky, kz = b_rec["kx"], b_rec.get("ky", b_rec["kx"]), b_rec["kz"]
+                want_arity = (kx + kz - 1) if mode == "PhaseProduct" else (kx + ky + kz - 2)
             if arity != want_arity:
-                raise StarterError(f"{where}: node for band {band_idx} (k={k}) has arity {arity}, expected {want_arity}")
+                raise StarterError(f"{where}: node for band {band_idx} has arity {arity}, expected {want_arity}")
             pos += 3
             pending = pending - 1 + arity
         else:
@@ -686,20 +691,37 @@ def _validate_band(band: Any, mode: str, prev_threshold: Optional[int], idx: int
     _ = allow_high_k  # Native ForShor-Rust supports 2 <= k <= 64 across both bands and trees.
     where = f"{where_prefix}[{idx}]"
     b = _check_keys(band, BAND_KEYS, where)
-    for req in ("threshold", "k", "points", "ops"):
+    for req in ("threshold", "points"):
         if req not in b:
             raise StarterError(f"{where}: missing required key {req!r}")
-    thr, k = b["threshold"], b["k"]
+    thr = b["threshold"]
     if not _is_strict_int(thr) or thr < 0:
         raise StarterError(f"{where}.threshold: expected a non-negative integer")
     if prev_threshold is not None and not (thr < prev_threshold):
         raise StarterError(f"{where}.threshold: thresholds must strictly decrease ({thr} is not < {prev_threshold})")
-    if not _is_strict_int(k) or not (MIN_ARITY <= k <= MAX_ARITY):
-        raise StarterError(f"{where}.k: expected integer k in [{MIN_ARITY}, {MAX_ARITY}], got {k!r}")
+    triple = mode == "PhaseTripleProduct"
+    k_val, kx_val, ky_val, kz_val = b.get("k"), b.get("kx"), b.get("ky"), b.get("kz")
+    if k_val is None and kx_val is None and ky_val is None and kz_val is None:
+        raise StarterError(f"{where}: missing required key 'k'")
+    if not triple and ky_val is not None:
+        raise StarterError(f"{where}.ky is not allowed on PhaseProduct")
+    for rname, rval in (("k", k_val), ("kx", kx_val), ("ky", ky_val), ("kz", kz_val)):
+        if rval is not None:
+            if not _is_strict_int(rval) or not (MIN_ARITY <= rval <= MAX_ARITY):
+                raise StarterError(f"{where}.{rname}: expected integer in [{MIN_ARITY}, {MAX_ARITY}], got {rval!r}")
+    rx = kx_val if kx_val is not None else k_val
+    rz = kz_val if kz_val is not None else k_val
+    ry = (ky_val if ky_val is not None else k_val) if triple else rx
+    if rx is None or rz is None or (triple and ry is None):
+        raise StarterError(f"{where}: must specify 'k' or per-side radices ('kx', 'kz' on PP; 'kx', 'ky', 'kz' on PTP)")
+    asymmetric = (not (rx == ry == rz)) if triple else (rx != rz)
+    if not asymmetric and k_val is not None and rx != k_val:
+        raise StarterError(f"{where}: conflicting k={k_val} and kx={rx}")
+    k = max(rx, ry, rz) if triple else max(rx, rz)
     pts = b["points"]
-    want_pts = (2 * k - 1) if mode == "PhaseProduct" else (3 * k - 2)
+    want_pts = (rx + rz - 1) if not triple else (rx + ry + rz - 2)
     if not isinstance(pts, list) or len(pts) != want_pts:
-        raise StarterError(f"{where}.points: expected list of {want_pts} points for {mode} k={k}")
+        raise StarterError(f"{where}.points: expected list of {want_pts} points for {mode}")
     seen_pts = set()
     for p_idx, p in enumerate(pts):
         if not isinstance(p, list) or len(p) != 2 or type(p[0]) is not bool or not _is_strict_int(p[1]):
@@ -712,36 +734,39 @@ def _validate_band(band: Any, mode: str, prev_threshold: Optional[int], idx: int
         if key in seen_pts:
             raise StarterError(f"{where}.points[{p_idx}]: duplicate evaluation point {p!r}")
         seen_pts.add(key)
-    ops = b["ops"]
-    if not isinstance(ops, list) or not (1 <= len(ops) <= 65536):
-        raise StarterError(f"{where}.ops: expected 1 to 65536 operations")
-    pp_count = 0
-    for o_idx, op in enumerate(ops):
-        if not isinstance(op, list) or not op:
-            raise StarterError(f"{where}.ops[{o_idx}]: malformed operation {op!r}")
-        for x in op:
-            if not _is_strict_int(x) or x < 0:
-                raise StarterError(f"{where}.ops[{o_idx}]: operation entries must be non-negative integers")
-        code = op[0]
-        if code not in OP_ARITY or len(op) != OP_ARITY[code]:
-            raise StarterError(f"{where}.ops[{o_idx}]: unknown opcode or wrong arity in {op!r}")
-        if code in (0, 1, 2, 4):
-            if op[1] >= k:
-                raise StarterError(f"{where}.ops[{o_idx}]: register {op[1]} out of range 0..{k - 1}")
-            if code in (0, 1) and not (0 <= op[2] <= MAX_SHIFT):
-                raise StarterError(f"{where}.ops[{o_idx}]: shift {op[2]} out of range 0..{MAX_SHIFT}")
-            if code == 4:
-                pp_count += 1
-        elif code == 3:
-            dst, src, neg, shift = op[1], op[2], op[3], op[4]
-            if dst >= k or src >= k or dst == src:
-                raise StarterError(f"{where}.ops[{o_idx}]: invalid addScaled registers dst={dst}, src={src} for k={k}")
-            if neg not in (0, 1):
-                raise StarterError(f"{where}.ops[{o_idx}]: addScaled neg flag must be 0 or 1")
-            if not (0 <= shift <= MAX_SHIFT):
-                raise StarterError(f"{where}.ops[{o_idx}]: addScaled shift {shift} out of range 0..{MAX_SHIFT}")
-    if pp_count != want_pts:
-        raise StarterError(f"{where}.ops: expected {want_pts} phaseProduct checkpoints, found {pp_count}")
+    if "ops" in b and b["ops"] is not None:
+        ops = b["ops"]
+        if not isinstance(ops, list) or (not asymmetric and not (1 <= len(ops) <= 65536)) or (asymmetric and len(ops) > 65536):
+            raise StarterError(f"{where}.ops: expected 1 to 65536 operations")
+        pp_count = 0
+        for o_idx, op in enumerate(ops):
+            if not isinstance(op, list) or not op:
+                raise StarterError(f"{where}.ops[{o_idx}]: malformed operation {op!r}")
+            for x in op:
+                if not _is_strict_int(x) or x < 0:
+                    raise StarterError(f"{where}.ops[{o_idx}]: operation entries must be non-negative integers")
+            code = op[0]
+            if code not in OP_ARITY or len(op) != OP_ARITY[code]:
+                raise StarterError(f"{where}.ops[{o_idx}]: unknown opcode or wrong arity in {op!r}")
+            if code in (0, 1, 2, 4):
+                if op[1] >= k:
+                    raise StarterError(f"{where}.ops[{o_idx}]: register {op[1]} out of range 0..{k - 1}")
+                if code in (0, 1) and not (0 <= op[2] <= MAX_SHIFT):
+                    raise StarterError(f"{where}.ops[{o_idx}]: shift {op[2]} out of range 0..{MAX_SHIFT}")
+                if code == 4:
+                    pp_count += 1
+            elif code == 3:
+                dst, src, neg, shift = op[1], op[2], op[3], op[4]
+                if dst >= k or src >= k or dst == src:
+                    raise StarterError(f"{where}.ops[{o_idx}]: invalid addScaled registers dst={dst}, src={src} for k={k}")
+                if neg not in (0, 1):
+                    raise StarterError(f"{where}.ops[{o_idx}]: addScaled neg flag must be 0 or 1")
+                if not (0 <= shift <= MAX_SHIFT):
+                    raise StarterError(f"{where}.ops[{o_idx}]: addScaled shift {shift} out of range 0..{MAX_SHIFT}")
+        if ops and pp_count != want_pts:
+            raise StarterError(f"{where}.ops: expected {want_pts} phaseProduct checkpoints, found {pp_count}")
+    elif not asymmetric:
+        raise StarterError(f"{where}: missing required key 'ops'")
     if "inv_cert" in b:
         _validate_inv_cert(b["inv_cert"], want_pts, f"{where}.inv_cert")
     return thr
@@ -796,13 +821,38 @@ def _validate_slice_policy(sp: Any, where: str) -> None:
     total_ops = 0
     for idx, band in enumerate(bands):
         prev = _validate_band(band, "PhaseProduct", prev, idx, where_prefix=f"{where}.bands")
-        total_ops += len(band["ops"])
+        total_ops += len(band.get("ops") or [])
         if total_ops > MAX_COMBINED_BAND_OPS:
             raise StarterError(
                 f"{where}.bands: combined ops count {total_ops} exceeds limit {MAX_COMBINED_BAND_OPS}"
             )
     if "tree" in obj:
         _validate_tree(obj["tree"], bands, "PhaseProduct", f"{where}.tree")
+
+
+def _canonicalize_band_dict(b: Dict[str, Any], triple: bool) -> Dict[str, Any]:
+    k_val, kx_val, ky_val, kz_val = b.get("k"), b.get("kx"), b.get("ky"), b.get("kz")
+    rx = kx_val if kx_val is not None else k_val
+    rz = kz_val if kz_val is not None else k_val
+    ry = (ky_val if ky_val is not None else k_val) if triple else rx
+    asymmetric = (not (rx == ry == rz)) if triple else (rx != rz)
+    out = dict(b)
+    if asymmetric:
+        out.pop("k", None)
+        out["kx"] = rx
+        if triple:
+            out["ky"] = ry
+        else:
+            out.pop("ky", None)
+        out["kz"] = rz
+        if "ops" in out and not out["ops"]:
+            out.pop("ops", None)
+    else:
+        out["k"] = rx
+        out.pop("kx", None)
+        out.pop("ky", None)
+        out.pop("kz", None)
+    return out
 
 
 def _validate_request(req: Any, board: Optional[str], *, allow_high_k: bool = True, allow_module_overlays: bool = False, where: str = "request") -> Dict[str, Any]:
@@ -869,7 +919,7 @@ def _validate_request(req: Any, board: Optional[str], *, allow_high_k: bool = Tr
     total_ops = 0
     for idx, band in enumerate(bands):
         prev = _validate_band(band, mode, prev, idx, where_prefix=f"{where}.bands", allow_high_k=allow_high_k)
-        total_ops += len(band["ops"])
+        total_ops += len(band.get("ops") or [])
         if total_ops > MAX_COMBINED_BAND_OPS:
             raise StarterError(
                 f"{where}.bands: combined ops count {total_ops} exceeds limit {MAX_COMBINED_BAND_OPS}"
@@ -904,7 +954,7 @@ def _validate_request(req: Any, board: Optional[str], *, allow_high_k: bool = Tr
             for j, wv in enumerate(ws):
                 if not _is_strict_int(wv) or not (1 <= wv <= MAX_ROOT_WIDTH):
                     raise StarterError(f"{where}.{w_key}[{j}]: expected integer width in 1..{MAX_ROOT_WIDTH}")
-            if ws != [N] * want_len:
+            if allow_module_overlays and ws != [N] * want_len:
                 raise StarterError(widths_refusal(f"{where}.{w_key}", list(ws), mode))
 
     tap_m = r.get("tap_merge")
@@ -914,8 +964,6 @@ def _validate_request(req: Any, board: Optional[str], *, allow_high_k: bool = Tr
             raise StarterError(f"{where}.{k_b}: expected boolean")
     if tap_m is not None and u4_m is not None and tap_m != u4_m:
         raise StarterError(f"{where}: conflicting_tap_merge between tap_merge and u4_merge")
-    if tap_m or u4_m:
-        raise StarterError(TAP_MERGE_REFUSAL)
     cnot_m_bool: Optional[bool] = None
     if "cnot_mode" in r:
         cm = r["cnot_mode"]
@@ -959,7 +1007,9 @@ def _validate_request(req: Any, board: Optional[str], *, allow_high_k: bool = Tr
                     raise StarterError(f"{where}.rest: cma_rest_without_cutoff requires max_leaf_bits")
         elif any(k in r for k in ("max_error", "max_leaf_bits", "rest")):
             raise StarterError(f"{where}: max_error/max_leaf_bits/rest require leaf_method='cma'")
-    return r
+    norm_r = dict(r)
+    norm_r["bands"] = [_canonicalize_band_dict(b, triple) for b in bands]
+    return norm_r
 
 
 def _validate_multiplier(val: Any, where: str) -> str:
@@ -1804,6 +1854,12 @@ def validate_native_submission(doc: Any, *, allow_high_k: bool = True, allow_exp
             raise StarterError("request: required unless inheriting a published phaseProductEntry on board 'full'")
     else:
         req = _validate_request(doc["request"], board, allow_high_k=allow_high_k)
+        if not allow_experiment:
+            for w_key in ("widths", "operand_widths"):
+                if w_key in req:
+                    want_len = 3 if board == "ptp" else 2
+                    if req[w_key] != [N] * want_len:
+                        raise StarterError(widths_refusal(f"request.{w_key}", list(req[w_key]), req["mode"]))
         norm_req = dict(req)
         norm_req.setdefault("exact_widths", True)
         norm_req.setdefault("scratch_negation", False)
