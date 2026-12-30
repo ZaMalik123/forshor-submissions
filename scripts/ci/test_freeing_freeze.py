@@ -149,7 +149,7 @@ class NegativeControls(unittest.TestCase):
         return ff.violations(self.tmp, self.manifest, trees=False, **kw)
 
     def test_copy_is_clean(self):
-        self.assertEqual(self.check(registered_edits={}), [])
+        self.assertEqual(self.check(), [])
 
     def test_one_byte_in_a_frozen_module_is_caught(self):
         for rel in (ff.EXPORT + "qft_overlay.py", ff.EXPORT + "comparator_overlay.py", ff.EXPORT + "hybrid_census.py",
@@ -164,7 +164,7 @@ class NegativeControls(unittest.TestCase):
         path = self.tmp / (ff.EXPORT + "readout_overlay.py")
         original = path.read_bytes()
         path.write_bytes(original.replace(b"418d77d2540f070c0623e456d160221189027275", b"0" * 40))
-        self.assertEqual(self.check(registered_edits={}), [], "the repin tool's edit must be allowed")
+        self.assertEqual(self.check(), [], "the repin tool's edit must be allowed")
         path.write_bytes(original + b"# a comment\n")
         self.assertTrue(any("readout_overlay.py" in v for v in self.check(registered_edits={})))
         path.write_bytes(original.replace(b'VERIFIER_PIN = "418d77d2540f070c0623e456d160221189027275"', b"VERIFIER_PIN = 'x'"))
@@ -189,7 +189,7 @@ class NegativeControls(unittest.TestCase):
             data = path.read_bytes()
             self.assertTrue(ff.PIN_LINE.search(data), name)
             path.write_bytes(ff.PIN_LINE.sub(rb"\g<1>" + b"1" * 40 + rb"\g<2>", data))
-        self.assertEqual(self.check(registered_edits={}), [])
+        self.assertEqual(self.check(), [])
 
     def _tree_setup(self):
         for rel in ff.LOCKED_FILES:
@@ -207,7 +207,7 @@ class NegativeControls(unittest.TestCase):
 
     def test_a_locked_file_edit_is_caught(self):
         tree, manifest = self._tree_setup()
-        self.assertEqual(ff.violations(self.tmp, manifest, registered_edits={}), [])
+        self.assertEqual(ff.violations(self.tmp, manifest), [])
         for rel in ff.LOCKED_FILES:
             path = self.tmp / rel
             original = path.read_bytes()
@@ -232,7 +232,7 @@ class NegativeControls(unittest.TestCase):
 
     def test_a_tree_edit_is_caught_whatever_its_shape(self):
         tree, manifest = self._tree_setup()
-        self.assertEqual(ff.violations(self.tmp, manifest, registered_edits={}), [])
+        self.assertEqual(ff.violations(self.tmp, manifest), [])
         for name in self._tree_edits(tree):
             shutil.rmtree(self.tmp / "evaluation")  # a fresh tree per shape
             tree, manifest = self._tree_setup()

@@ -96,7 +96,7 @@ CARRIED = {
     # rules), and main's fingerprint at a368012 (2abe7fef, this change's merge base): ForShor-Rust v1.1.0 (every Q and T
     # priced from one circuit) moves the board by a re-pricing epoch migration; verifications made under main's inputs
     # stay valid until then.
-    "a16c2f561d759a10d03cf32d728073ab8e4df5995e0ca3fa482be7b331d47581": (
+    "1171395fb3d533b2aca0b7981008f5566c0e4d964f89f854816da9336856dad3": (
         "098ed0fa94a3e67d446090a1ef4e74e2beb04d995b0ea9323f4e5b8067bb8859",
         "01d74b1e80519e2ce10c5b13ca101257f84c33c5332ad7481ff8c2fadaa95ced",
         "84eb85dea44af8f1ecf5d7653cf4c1222f6682a556582956f2b2d3fc888132b4",
