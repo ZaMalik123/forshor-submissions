@@ -29,7 +29,7 @@ const INTAKE_STATES = new Set(['open', 'paused', 'closed']);
 const WINDOWING_INTAKE_STATES = new Set(['open', 'closed']);
 const RUST_INTAKE_STATES = new Set(['staged', 'open', 'closed']);
 const LEGACY_COMPAT_STATES = new Set(['open', 'deprecated', 'closed']);
-const PP_CHAIN_STATES = new Set(['on', 'off']);
+const PP_CHAIN_STATES = new Set(['off', 'rebind', 'derive']);
 const INTAKE_KEYS = new Set(['state', 'reason', 'updatedAt', 'windowingIntake', 'rustIntake', 'legacyLeanCompat', 'ppChain']);
 const coded = (code, message) => Object.assign(new Error(`[admission:${code}] ${message}`), { code });
 const keyOf = (id, attempt) => `${id}:${attempt}`;

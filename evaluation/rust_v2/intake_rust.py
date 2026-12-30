@@ -2022,8 +2022,7 @@ def _validate_compose_submission(
             raise StrictSubmissionError("plan_sha256 must be 64 lowercase hex chars")
         out["plan_sha256"] = ps
 
-    eff_flag = _intake_pp_chain_flag()
-    if "phaseProductEntry" not in out and "experiment" not in out and eff_flag == "off":
+    if "phaseProductEntry" not in out and "experiment" not in out:
         raise StrictSubmissionError(PP_ENTRY_MISSING_REFUSAL)
     if compose_ancilla_free_refused(out):
         raise StrictSubmissionError(COMPOSE_ANCILLA_FREE_REFUSAL)

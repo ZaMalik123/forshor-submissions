@@ -5,5 +5,5 @@
   "windowingIntake": "open",
   "rustIntake": "staged",
   "legacyLeanCompat": "open",
-  "ppChain": "off"
+  "ppChain": "derive"
 }
