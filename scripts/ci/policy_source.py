@@ -534,6 +534,9 @@ SHAVE_PINS = {
             "Shor.PhaseProductLowerer.ReferenceAF.j5TreeSemiclassical_peak2048",
             "Shor.IR.HRSHybrid.ShaveCert.afTreeHybrid_measured_peak2048",
             "Shor.IR.HRSHybrid.ShaveCert.afTreeHybrid_coherent_peak2048_printed",
+            "ForShor.Lowering.Tree.width_geometry_universal",
+            "ForShor.Lowering.Tree.peak_universal",
+            "ForShor.Lowering.Tree.measuredHybrid_universal",
         ],
     },
 }

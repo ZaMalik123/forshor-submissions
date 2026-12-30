@@ -324,7 +324,7 @@ def decide(
         if mod is not None and mod.get("mode") == "PhaseTripleProduct":
             return ChainDecision(action="refuse", refusal=rules.pp_rule_refusal("input-ptp"))
 
-    # Row: the file has phaseProductEntry but no design (R:pp-input-unused)
+    # Row: the file has phaseProductEntry but no design (pp-input-unused)
     if board in ("pp", "full") and not export_site_v2.has_full_only_design(canonical_sub):
         if declared is not None:
             if flag == "off":

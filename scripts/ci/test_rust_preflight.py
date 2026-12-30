@@ -109,11 +109,11 @@ class Preflight(unittest.TestCase):
         publish_from.assert_not_called()
 
     def test_classify_rejection_uses_class_then_falls_back(self):
-        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "fault"}}), "publisher")
-        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "limit"}}), "publisher")
-        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "wait"}}), "dependency")
-        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "rule"}}), "verdict")
-        self.assertEqual(rust_preflight.classify_rejection(422, "Rejected: ..."), "verdict")
+        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "fault"}}), "fault")
+        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "limit"}}), "limit")
+        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "wait"}}), "wait")
+        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "rule"}}), "rule")
+        self.assertEqual(rust_preflight.classify_rejection(422, "Rejected: ..."), "rule")
 
 
 if __name__ == "__main__":
