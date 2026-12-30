@@ -345,9 +345,9 @@ def exact_eps(base) -> Fraction:
     return eps
 
 
-def method_rates(methods, eps: Fraction) -> Dict[str, Dict[str, Any]]:
+def method_rates(methods, eps: Fraction, receipt: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str, Any]]:
     """{method: what its rate is and why}: a law (fallback, mixed fallback) at the run's tolerance eps, or the pinned
-    table's statistics at eps_dia = 2 eps (direct)."""
+    table's statistics at eps_dia = 2 eps (direct), or, finer than the table, the binary `receipt`'s price."""
     from . import synthesis_table
     out: Dict[str, Dict[str, Any]] = {}
     for m in sorted(set(methods) - {DEFAULT}):
@@ -358,9 +358,15 @@ def method_rates(methods, eps: Fraction) -> Dict[str, Dict[str, Any]]:
                       "eps": float(eps), "epsDia": float(2 * eps), "rate": rate}
         else:
             try:
-                out[m] = synthesis_table.direct(eps)
+                out[m] = synthesis_table.direct(eps, receipt)
             except synthesis_table.TableRefused as error:
-                refuse("R:synthesis-table", str(error))
+                msg = str(error)
+                cls = (
+                    "limit"
+                    if msg.startswith("direct_below_floor")
+                    else ("fault" if msg.startswith("rotation_receipt_missing") else "R:synthesis-table")
+                )
+                refuse(cls, msg)
     return out
 
 

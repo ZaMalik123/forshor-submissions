@@ -549,12 +549,19 @@ def _qualtran_recount_composable_schedule(
     }
 
 
+def selected_workspace(design: Dict[str, Any]) -> int:
+    """The largest helper any selected site provider needs: the run's peak is its base plus this."""
+    pp_spec = PP_PROVIDERS[design["ppProvider"]]
+    ptp_spec = PTP_PROVIDERS[design["ptpProvider"]]
+    return max(pp_spec["u2Workspace"], ptp_spec["u1Workspace"], ptp_spec["u5Workspace"])
+
+
 def build_composable_resolver(
     request: Dict[str, Any],
     design: Dict[str, Any],
     *,
     t_kind: str = "exact",
-    reserve_available: int = NATIVE_WORKSPACE_Q,
+    reserve_available: Optional[int] = None,
     site_seg_hashes: Optional[Dict[str, str]] = None,
     dirty_host: bool = False,
     extra_dead_provider: bool = False,
@@ -566,6 +573,8 @@ def build_composable_resolver(
     pp_name = design["ppProvider"]
     ptp_name = design["ptpProvider"]
     shifted_mode = "on" if design["shiftedAdd"] else "off"
+    if reserve_available is None:
+        reserve_available = selected_workspace(design)
     validate_provider_widths(pp_name, ptp_name)
 
     pp_spec = PP_PROVIDERS[pp_name]
@@ -711,7 +720,8 @@ def price_composable_windowed_design(
     else:
         modulus, phases_t, workspace_q, ticks = IF_N, NATIVE_PHASES_T, NATIVE_WORKSPACE_Q, NATIVE_IF_TICKS
 
-    base_peak_q, per_width_total = wc.window_charges(widths, modulus, phases_t, workspace_q, ticks)
+    selected_ws_q = selected_workspace(design)
+    base_peak_q, per_width_total = wc.window_charges(widths, modulus, phases_t, selected_ws_q, ticks)
     per_width_intervening = {w: per_width_total[w] - phases_t for w in set(widths)}
     baseline_body_t = sum(per_width_total[w] for w in widths)
     baseline_total_t = baseline_body_t + NATIVE_READOUT_T + 2 * NATIVE_PREP_T
@@ -809,7 +819,9 @@ def price_composable_windowed_design(
         preview_req,
         design,
         t_kind=t_kind,
-        reserve_available=workspace_q,
+        # The reserve equals the selected max the peak already carries, so W07's reserve check cannot fail for
+        # these designs: the bound is the peak, not this check.
+        reserve_available=selected_ws_q,
         consumer_label=f"windowed:preview:{screen['scheduleDigest'][:12]}",
     )
 
@@ -1358,7 +1370,7 @@ def emit_windowed_submission_result(
         request,
         comp["design"],
         t_kind=priced["tKind"],
-        reserve_available=NATIVE_WORKSPACE_Q,
+        reserve_available=selected_workspace(comp["design"]),
         site_seg_hashes=site_seg_hashes,
         consumer_label=f"windowed:staging:{screen['scheduleDigest'][:12]}",
     )

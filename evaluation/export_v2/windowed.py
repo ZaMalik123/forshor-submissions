@@ -47,6 +47,16 @@ DEFAULT_READOUT = 'semiclassical'
 SYNTHESIS_METHODS = ('ross_selinger', 'fallback', 'mixed_fallback')
 READOUT_MODES = ('semiclassical', 'coherent')
 
+# Site workspaces (helper peaks of the phase-site roots U1, U2, U5). The reviewed ForShor pin carries ONE selected
+# phase-site DAG per role (the native one): ForShor/Extensions/VE2/TreePeakData.lean at 6230a6a (sha256
+# 90cfc61a927e1f6075626e71aa4b9339060e52b708d140dd48a540e3156589dd), whose roots 260, 503, 763 peak at these
+# values above their inputs. Every catalog provider declares these values: equal to the native DAG by declaration,
+# because the pin has no DAG of its own for the others. This is the one place the rule lives.
+NATIVE_SITE_WORKSPACES = {'U1': 358_579, 'U2': 96_886, 'U5': 358_228}
+# The source those numbers were read from (vendored so tests need no checkout).
+NATIVE_SITE_SOURCE = {'path': 'ForShor/Extensions/VE2/TreePeakData.lean', 'rev': '6230a6a4981a3395f9d195edd571e5e3b91863c9',
+                      'sha256': '90cfc61a927e1f6075626e71aa4b9339060e52b708d140dd48a540e3156589dd'}
+
 # Pinned per-site provider catalogs sized explicitly to U2 (2106x2049) and U1/U5 (2048x2048x2106, 2049x2048x2106).
 # Shifted-add per-window savings are computed at width 2106 via ShiftsFit board_levels.
 PP_PROVIDERS = {
@@ -58,7 +68,7 @@ PP_PROVIDERS = {
         'u2ExactTdg': 1_312_078,
         'u2TotalT': 2_635_376,
         'u2Measurements': 656_039,
-        'u2Workspace': 96_886,
+        'u2Workspace': NATIVE_SITE_WORKSPACES['U2'],
         'u2ShiftedAddSavingT': 6_192,
         'policyDigest': 'f547d1b4fae776b8114b92aca1c1e32d3c51d266f4a661d16df8fbfa5e2904a2',
     },
@@ -72,7 +82,7 @@ PP_PROVIDERS = {
         'u2ExactTdg': 127_941_902,
         'u2TotalT': 255_883_804,
         'u2Measurements': 506_088,
-        'u2Workspace': 96_886,
+        'u2Workspace': NATIVE_SITE_WORKSPACES['U2'],
         'u2ShiftedAddSavingT': 14_976,
         'policyDigest': sha256_hex(['forshor.pp-provider/v1', 'shaved-pp', 2106, 2049, 506_088, 2_098_012, 14_976]),
     },
@@ -86,7 +96,7 @@ PP_PROVIDERS = {
         'u2ExactTdg': 139_723_669,
         'u2TotalT': 279_447_338,
         'u2Measurements': 392_528,
-        'u2Workspace': 96_886,
+        'u2Workspace': NATIVE_SITE_WORKSPACES['U2'],
         'u2ShiftedAddSavingT': 2_304,
         'policyDigest': sha256_hex(['forshor.pp-provider/v1', 'shaved-tree-pp', 2106, 2049, 392_528, 2_296_506, 2_304]),
     },
@@ -102,12 +112,12 @@ PTP_PROVIDERS = {
         'u1ExactTdg': 9_182_292,
         'u1TotalT': 18_381_624,
         'u1Measurements': 4_591_146,
-        'u1Workspace': 358_579,
+        'u1Workspace': NATIVE_SITE_WORKSPACES['U1'],
         'u5ExactT': 9_199_650,
         'u5ExactTdg': 9_182_610,
         'u5TotalT': 18_382_260,
         'u5Measurements': 4_591_305,
-        'u5Workspace': 358_228,
+        'u5Workspace': NATIVE_SITE_WORKSPACES['U5'],
         'u1ShiftedAddSavingT': 6_192,
         'u5ShiftedAddSavingT': 6_192,
         'policyDigest': sha256_hex([
@@ -124,12 +134,12 @@ PTP_PROVIDERS = {
         'u1ExactTdg': 41_838_548_772,
         'u1TotalT': 84_373_052_601,
         'u1Measurements': 40_622_676,
-        'u1Workspace': 358_579,
+        'u1Workspace': NATIVE_SITE_WORKSPACES['U1'],
         'u5ExactT': 42_622_050_663,
         'u5ExactTdg': 41_924_670_860,
         'u5TotalT': 84_546_721_523,
         'u5Measurements': 40_941_340,
-        'u5Workspace': 358_228,
+        'u5Workspace': NATIVE_SITE_WORKSPACES['U5'],
         'u1ShiftedAddSavingT': 8_184,
         'u5ShiftedAddSavingT': 8_184,
         'policyDigest': sha256_hex([
@@ -145,12 +155,12 @@ PTP_PROVIDERS = {
         'u1ExactTdg': 67_717_095_516,
         'u1TotalT': 136_557_563_009,
         'u1Measurements': 157_388_448,
-        'u1Workspace': 358_579,
+        'u1Workspace': NATIVE_SITE_WORKSPACES['U1'],
         'u5ExactT': 67_918_812_606,
         'u5ExactTdg': 66_810_453_084,
         'u5TotalT': 134_729_265_690,
         'u5Measurements': 154_440_882,
-        'u5Workspace': 358_228,
+        'u5Workspace': NATIVE_SITE_WORKSPACES['U5'],
         'u1ShiftedAddSavingT': 34_428,
         'u5ShiftedAddSavingT': 34_428,
         'policyDigest': sha256_hex([
