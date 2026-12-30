@@ -1,0 +1,26 @@
+# The archive and recovery test suite, once per main commit. publish-results.yml reuses a successful run of the exact commit it checked out
+# instead of running the suite again, so the commands here and there must stay the same (scripts/ci/test_policy_ci_workflows.py).
+name: Trusted Tests
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout trusted code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # export_v2/epoch.py reads `git log`.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test archive and recovery trust boundaries
+        run: |
+          node scripts/test_report_trust.js
+          node --test scripts/test_publication.js
+          node --test scripts/test_pr_publication.js scripts/test_policy_publication.js
+          node --test scripts/test_notify_submitters.js
+          python3 -m unittest discover -s scripts/ci -p 'test_*.py'

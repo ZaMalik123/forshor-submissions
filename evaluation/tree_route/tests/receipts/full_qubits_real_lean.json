@@ -7,7 +7,7 @@
  "extra": 416,
  "roots": 64,
  "lean": "leanprover/lean4:v4.36.0-rc1",
- "forshorPin": "6230a6a4981a3395f9d195edd571e5e3b91863c9",
+ "forshorPin": "418d77d2540f070c0623e456d160221189027275",
  "exitCode": 0,
  "errors": 0,
  "axioms": {

@@ -42,8 +42,8 @@ class MigrationRequest(unittest.TestCase):
     def test_the_request_carries_the_pinned_model_and_both_epochs(self):
         body = migrate_epoch.build_request(dry_run=True)
         self.assertEqual(body["schema"], "forshor.migrate-epoch/v2")
-        # The live epoch it moves from is the v1.0.1 Rust epoch; every Rust model still names the Lean root it descends from.
-        self.assertEqual(body["expectedLegacyEpoch"], "ea4e888f79dda488")
+        # The live epoch it moves from is the v1.1.0 Rust epoch; every Rust model still names the Lean root it descends from.
+        self.assertEqual(body["expectedLegacyEpoch"], "663aa3a09a89b5e6")
         self.assertEqual(body["model"]["legacyEpoch"], "ab1f8887b1b50e56")
         self.assertNotEqual(body["expectedTargetEpoch"], body["expectedLegacyEpoch"])
         pin = json.loads(self.pin_path.read_text())
@@ -55,11 +55,10 @@ class MigrationRequest(unittest.TestCase):
         self.assertIs(migrate_epoch.build_request(dry_run=False)["dryRun"], False)
 
     def test_the_live_epoch_is_the_epoch_of_the_previous_pin(self):
-        # Main's pin before the v1.1.0 move (v1.0.1's epoch, served by the compatible release v1.0.3), frozen as a fixture:
+        # Main's pin before the v1.2.0 move (v1.1.0's epoch, served by the compatible release v1.1.1), frozen as a fixture:
         # its compatible releases do not change the epoch, so the live epoch is the epoch of its model.
-        previous = json.loads((REPO / "evaluation/rust_v2/pytests/data/pin-epoch-ea4e888f-v1.0.1-verifier-v1.0.3.json").read_text())
-        self.assertEqual(previous["verifier"]["version"], "1.0.3")
-        self.assertEqual([s["version"] for s in previous["verifier"]["supersedes"]], ["1.0.2"])
+        previous = json.loads((REPO / "evaluation/rust_v2/pytests/data/pin-epoch-663aa3a0-v1.1.0-verifier-v1.1.1.json").read_text())
+        self.assertEqual(previous["verifier"]["version"], "1.1.1")
         self.assertEqual(migrate_epoch.epoch_rust.rust_epoch_of(migrate_epoch.epoch_rust.forshor_rust_model(previous)),
                          migrate_epoch.EXPECTED_LIVE_EPOCH)
         self.assertEqual(previous["verifier"]["compatibleWith"], migrate_epoch.EXPECTED_LIVE_EPOCH)
@@ -137,7 +136,7 @@ class MigrationRequest(unittest.TestCase):
         body = sent[0]
         self.assertEqual(body["schema"], "forshor.reprice-epoch/v2")
         self.assertEqual(body["mode"], "reprice")
-        self.assertEqual((body["inputSha256"], body["expectedLegacySnapshot"], body["expectedLegacyEpoch"]), ("c" * 64, "d" * 64, "ea4e888f79dda488"))
+        self.assertEqual((body["inputSha256"], body["expectedLegacySnapshot"], body["expectedLegacyEpoch"]), ("c" * 64, "d" * 64, "663aa3a09a89b5e6"))
         self.assertIs(body["dryRun"], True)
         self.assertNotIn("model", body)   # the publisher's strict re-pricing schema carries no model; the staged input does
         self.assertEqual(body["expectedTargetEpoch"], migrate_epoch.build_request(True)["expectedTargetEpoch"])

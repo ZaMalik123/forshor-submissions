@@ -574,7 +574,7 @@ function validWindowedResult(overrides = {}) {
       mode: 'forshor_windowed_policy_submission',
       compiledSubmission: true,
       verified: true,
-      forshor: '6230a6a4981a3395f9d195edd571e5e3b91863c9',
+      forshor: '418d77d2540f070c0623e456d160221189027275',
     },
     pricingBreakdown: {
       totalT: 7945488060,

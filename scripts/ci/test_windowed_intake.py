@@ -19,9 +19,13 @@ TRUSTED = ('scripts/verifier.py', 'scripts/policy_verifier.py', 'scripts/rust_ve
            'evaluation/summary_tex.py', 'evaluation/archive_policy.py', 'evaluation/publish.py', 'evaluation/publish_v2.py',
            'evaluation/rust_v2/__init__.py', 'evaluation/rust_v2/intake_rust.py', 'evaluation/rust_v2/epoch_rust.py',
            'evaluation/rust_v2/export_site_v2.py', 'evaluation/rust_v2/legacy_lean_bridge.py',
+           'evaluation/rust_v2/pp_chain.py', 'evaluation/rust_v2/program_identity.py', 'evaluation/rust_v2/refusal.py',
+           'evaluation/rust_v2/rules.py', 'evaluation/rust_v2/rules_v1.json',
            'evaluation/rust_v2/qualtran_crosscheck.py', 'evaluation/rust_v2/forshor-rust.pin.json',
+           'evaluation/rust_v2/b3_atlases_v1.json', 'evaluation/rust_v2/geometry.py',
            'evaluation/export_v2/__init__.py', 'evaluation/export_v2/attempt.py',
-           'evaluation/export_v2/canon.py', 'evaluation/export_v2/windowed.py')
+           'evaluation/export_v2/canon.py', 'evaluation/export_v2/windowed.py',
+           'evaluation/forshor_pin.py', 'evaluation/policy-trees.json')
 
 
 class WindowedIntake(unittest.TestCase):

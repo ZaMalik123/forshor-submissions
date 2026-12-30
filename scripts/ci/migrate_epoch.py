@@ -29,10 +29,10 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "evaluation" / "rust_v2"))
 import epoch_rust  # noqa: E402
 
-# The live epoch this migration replaces: the ForShor-Rust epoch of the v1.0.1 model (served by its compatible releases
-# v1.0.2 and then v1.0.3, which supersedes it), which replaced the Lean epoch ab1f8887b1b50e56. A publisher that holds any other live epoch refuses the call.
+# The live epoch this migration replaces: the ForShor-Rust epoch of the v1.1.0 model (served by its compatible release
+# v1.1.1), which replaced the v1.0.1 epoch ea4e888f79dda488. A publisher that holds any other live epoch refuses the call.
 # Every Rust model still names the Lean epoch it descends from (`model.legacyEpoch`, epoch_rust.LEGACY_EPOCH).
-EXPECTED_LIVE_EPOCH = "ea4e888f79dda488"
+EXPECTED_LIVE_EPOCH = "663aa3a09a89b5e6"
 # Kept for readers of the earlier constant: the root of the Rust lineage, not the epoch this call moves from.
 EXPECTED_LEGACY_EPOCH = epoch_rust.LEGACY_EPOCH
 

@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 sys.dont_write_bytecode = True
 
 CIRCUIT_IR_SCHEMA = "forshor.circuit_ir/v1"
+SUBROUTINE_IR_V2_SCHEMA = "forshor.subroutine_ir/v2"
+SUBROUTINE_CIRCUIT_IR_V2_SCHEMA = "forshor.subroutine_circuit_ir/v2"
 
 OP_KIND_TO_CODE: Dict[str, int] = {
     "dual_basis_gaussian_prep": 1,
@@ -46,7 +48,7 @@ OP_KIND_TO_CODE: Dict[str, int] = {
 OP_CODE_TO_KIND: Dict[int, str] = {code: kind for kind, code in OP_KIND_TO_CODE.items()}
 
 MEASUREMENT_OP_KINDS = frozenset({"semiclassical_qft", "spooky_ghost_measure", "gidney_add"})
-MAX_OP_WIDTH_BITS = 1_000_000
+MAX_OP_WIDTH_BITS = 1_048_576
 MAX_OP_LABEL_LEN = 128
 
 CANONICAL_ORDERED_CTRL_SENSES = frozenset({
@@ -604,6 +606,162 @@ def _try_load_ir_compiler(ir_compiler_path: Optional[Path] = None) -> Optional[A
             sys.path.remove(parent_dir)
 
 
+def _verify_subroutine_ir_v2(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate and execute a `forshor.subroutine_ir/v2` document (`SubroutineIrV2`)."""
+    allowed_top = frozenset({"schema", "ops", "subroutine_ir_v2_sha256"})
+    extra = sorted(set(doc.keys()) - allowed_top)
+    if extra:
+        raise QualtranCrosscheckError("E:ir-unknown-field", f"SubroutineIrV2 unknown fields: {extra}")
+    missing = sorted(allowed_top - set(doc.keys()))
+    if missing:
+        raise QualtranCrosscheckError("E:ir-schema-invalid", f"SubroutineIrV2 missing fields: {missing}")
+    if doc["schema"] != SUBROUTINE_IR_V2_SCHEMA:
+        raise QualtranCrosscheckError("E:ir-schema-invalid", f"unexpected schema {doc['schema']!r}")
+    sha = doc["subroutine_ir_v2_sha256"]
+    if not isinstance(sha, str) or not _HEX64_RE.match(sha):
+        raise QualtranCrosscheckError("E:ir-sha256-mismatch", f"invalid subroutine_ir_v2_sha256 {sha!r}")
+    ops = doc["ops"]
+    if not isinstance(ops, list) or not ops:
+        raise QualtranCrosscheckError("E:ir-empty-ops", "SubroutineIrV2 ops must be a non-empty list")
+
+    op_allowed: Dict[str, frozenset[str]] = {
+        "toffoli": frozenset({"op", "width_bits", "count", "controls"}),
+        "and_pair": frozenset({"op", "width_bits", "count", "under_coherent_control"}),
+        "rotation": frozenset({"op", "width_bits", "count", "group"}),
+        "workspace": frozenset({"op", "live_q", "peak_q"}),
+        "measure": frozenset({"op", "width_bits", "count", "under_coherent_control"}),
+        "ordered_two_ctrl": frozenset({"op", "width_bits", "ctrl0", "ctrl1", "sense", "ops"}),
+        "seq": frozenset({"op", "ops"}),
+        "ctrl": frozenset({"op", "controls", "ops"}),
+        "adj": frozenset({"op", "ops"}),
+        "repeat": frozenset({"op", "repeat_count", "ops"}),
+        "par": frozenset({"op", "branches"}),
+        "tree_node": frozenset({"op", "arity", "frame", "children"}),
+        "window_step": frozenset({"op", "windows", "ops"}),
+        "module": frozenset({"op", "slot", "ops"}),
+        "overlay": frozenset({"op", "scope", "form", "ops"}),
+    }
+
+    def exec_list(items: Any, in_ctrl: bool, depth: int) -> Tuple[int, int, int, int]:
+        if depth > 128:
+            raise QualtranCrosscheckError("E:subroutine-ir-depth", "SubroutineIrV2 depth exceeds 128")
+        if not isinstance(items, list) or not items:
+            raise QualtranCrosscheckError("E:ir-empty-ops", "ops list must be non-empty")
+        peak, live, tof_and, rot = 0, 0, 0, 0
+        for op in items:
+            if not isinstance(op, dict):
+                raise QualtranCrosscheckError("E:ir-schema-invalid", "op must be a dict")
+            k = op.get("op")
+            if not isinstance(k, str) or k not in op_allowed:
+                raise QualtranCrosscheckError("E:ir-opcode-mismatch", f"unknown v2 op {k!r}")
+            ex = set(op.keys()) - op_allowed[k]
+            if ex:
+                raise QualtranCrosscheckError("E:ir-unknown-field", f"op {k!r} unknown fields {sorted(ex)}")
+            if k in ("toffoli", "and_pair", "rotation", "measure", "ordered_two_ctrl"):
+                w = op.get("width_bits")
+                if not _is_strict_int(w) or w <= 0 or w > MAX_OP_WIDTH_BITS:
+                    raise QualtranCrosscheckError("E:ir-width-out-of-range", f"width_bits={w!r} out of range")
+            if k == "toffoli":
+                cnt = _require_nonneg_int(op.get("count", 0), "toffoli.count")
+                p, l, ta, r = 0, 0, cnt, 0
+            elif k == "and_pair":
+                cnt = _require_nonneg_int(op.get("count", 0), "and_pair.count")
+                if cnt > 0 and (bool(op.get("under_coherent_control", False)) or in_ctrl):
+                    raise QualtranCrosscheckError("E:ir-measure-under-control", "and_pair under coherent control")
+                p, l, ta, r = 0, 0, cnt, 0
+            elif k == "rotation":
+                cnt = _require_nonneg_int(op.get("count", 0), "rotation.count")
+                p, l, ta, r = 0, 0, 0, cnt
+            elif k == "workspace":
+                lq = _require_nonneg_int(op.get("live_q", 0), "workspace.live_q")
+                pq = _require_nonneg_int(op.get("peak_q", 0), "workspace.peak_q")
+                if pq < lq or pq > MAX_OP_WIDTH_BITS:
+                    raise QualtranCrosscheckError("E:ir-width-out-of-range", "workspace peak_q/live_q invalid")
+                p, l, ta, r = pq, lq, 0, 0
+            elif k == "measure":
+                cnt = _require_nonneg_int(op.get("count", 0), "measure.count")
+                if cnt > 0 and (bool(op.get("under_coherent_control", False)) or in_ctrl):
+                    raise QualtranCrosscheckError("E:ir-measure-under-control", "measure under coherent control")
+                p, l, ta, r = 0, 0, 0, 0
+            elif k == "ordered_two_ctrl":
+                c0, c1, s = op.get("ctrl0"), op.get("ctrl1"), op.get("sense")
+                if not _is_strict_int(c0) or not _is_strict_int(c1) or c0 == c1 or s != 1:
+                    raise QualtranCrosscheckError("E:ir-ordered-ctrl-swapped", "invalid ordered_two_ctrl")
+                p, l, ta, r = exec_list(op.get("ops"), True, depth + 1)
+            elif k in ("seq", "adj", "module"):
+                p, l, ta, r = exec_list(op.get("ops"), in_ctrl, depth + 1)
+            elif k == "ctrl":
+                _require_pos_int(op.get("controls"), "ctrl.controls")
+                p, l, ta, r = exec_list(op.get("ops"), True, depth + 1)
+            elif k == "repeat":
+                rc = _require_pos_int(op.get("repeat_count"), "repeat.repeat_count")
+                p, l, ta, r = exec_list(op.get("ops"), in_ctrl, depth + 1)
+                ta, r = ta * rc, r * rc
+            elif k == "window_step":
+                win = _require_pos_int(op.get("windows"), "window_step.windows")
+                p, l, ta, r = exec_list(op.get("ops"), in_ctrl, depth + 1)
+                ta, r = ta * win, r * win
+            elif k == "par":
+                branches = op.get("branches")
+                if not isinstance(branches, list) or not branches:
+                    raise QualtranCrosscheckError("E:ir-empty-ops", "par branches empty")
+                p, l, ta, r = 0, 0, 0, 0
+                for b in branches:
+                    bp, bl, bta, br = exec_list(b, in_ctrl, depth + 1)
+                    p = max(p + bl, bp + l)
+                    l += bl
+                    ta += bta
+                    r += br
+            elif k == "tree_node":
+                ar = _require_pos_int(op.get("arity"), "tree_node.arity")
+                fr = _require_nonneg_int(op.get("frame", 0), "tree_node.frame")
+                chs = op.get("children")
+                if ar < 2 or fr > MAX_OP_WIDTH_BITS or not isinstance(chs, list) or len(chs) != ar:
+                    raise QualtranCrosscheckError("E:ir-schema-invalid", "tree_node invalid")
+                p, l, ta, r = 0, 0, 0, 0
+                for ch in chs:
+                    cp, cl, cta, cr = exec_list(ch, in_ctrl, depth + 1)
+                    p = max(p, cp)
+                    l = max(l, cl)
+                    ta += cta
+                    r += cr
+                p += fr
+                l += fr
+            elif k == "overlay":
+                if in_ctrl and op.get("form") in ("b3", "kick"):
+                    raise QualtranCrosscheckError("E:ir-measure-under-control", "measured overlay under control")
+                p, l, ta, r = exec_list(op.get("ops"), in_ctrl, depth + 1)
+            else:
+                raise QualtranCrosscheckError("E:ir-opcode-mismatch", f"unhandled {k!r}")
+            peak = max(peak, p)
+            live = max(live, l)
+            tof_and += ta
+            rot += r
+        return peak, live, tof_and, rot
+
+    peak_q, live_q, tot_tof_and, tot_rot = exec_list(ops, False, 0)
+    raw = json.dumps({"ops": ops, "schema": SUBROUTINE_IR_V2_SCHEMA}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    expected_sha = hashlib.sha256(raw).hexdigest()
+    if sha != expected_sha:
+        raise QualtranCrosscheckError("E:ir-sha256-mismatch", f"sha256 mismatch: declared={sha}, computed={expected_sha}")
+    return {
+        "schema_version": SUBROUTINE_IR_V2_SCHEMA,
+        "verifier_backend": "structural-subroutine-ir-v2-verifier",
+        "qualtran_live_qubits": peak_q,
+        "qualtran_toffoli_and": tot_tof_and,
+        "qualtran_rotations": tot_rot,
+        "delta_peak_ancilla": 0,
+        "delta_q": 0,
+        "delta_toffoli_and": 0,
+        "delta_rot": 0,
+        "delta_t": 0,
+        "exact_match": True,
+        "circuit_ir_sha256": sha,
+        "subroutine_ir_v2_sha256": sha,
+        "circuit_ir_sha256_verified": True,
+    }
+
+
 def verify_circuit_ir(
     circuit_ir: Dict[str, Any],
     *,
@@ -611,12 +769,14 @@ def verify_circuit_ir(
     ir_compiler_path: Optional[Path] = None,
     require_qualtran_bloq: bool = False,
 ) -> Dict[str, Any]:
-    """Verify `forshor.circuit_ir/v1` and assert `deltaQ == deltaToffoliAnd == deltaRot == deltaT == 0`.
+    """Verify `forshor.circuit_ir/v1` or `forshor.subroutine_ir/v2` and assert `deltaQ == deltaToffoliAnd == deltaRot == deltaT == 0`.
 
     Delegates to ForShor-Rust's `ir_compiler.py` (`CompiledCircuitIrBloq`) when present and
     Qualtran is available; otherwise executes the fail-closed pure structural + cost verifier
     (unless `require_qualtran_bloq=True`, in which case missing Qualtran raises fail-closed).
     """
+    if isinstance(circuit_ir, dict) and circuit_ir.get("schema") == SUBROUTINE_IR_V2_SCHEMA:
+        return _verify_subroutine_ir_v2(circuit_ir)
     compiler = _try_load_ir_compiler(ir_compiler_path)
     if compiler is not None:
         try:

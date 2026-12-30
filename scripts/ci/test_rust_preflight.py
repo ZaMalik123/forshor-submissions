@@ -71,34 +71,49 @@ class Preflight(unittest.TestCase):
         """G21: deploy skew, a schema fault, an unexpected publisher error and a body the publisher would not read are ours (could not
         complete), and an entry not yet published is waited for; none of them is reported as the participant's refusal."""
         cases = [
-            (PublisherRejected(400, "Request failed validation: priced.0.panel: unrecognized_keys"), "publisher"),
-            (PublisherRejected(400, "Request failed validation: priced.0.panel.widths: invalid_value"), "publisher"),
-            (PublisherRejected(400, "Unexpected Error"), "publisher"),
-            (PublisherRejected(400), "publisher"),
-            (PublisherRejected(413, "Publication too large"), "publisher"),
-            (PublisherRejected(400, "The PhaseProduct-board entry this variant takes as its input is not published (R:pp-input-unknown)"), "dependency"),
-            (PublisherRejected(400, "The PhaseProduct-board entry ... (R:pp-input-policy)"), "verdict"),
+            (PublisherRejected(400, "Request failed validation: priced.0.panel: unrecognized_keys"), "fault"),
+            (PublisherRejected(400, "Request failed validation: priced.0.panel.widths: invalid_value"), "fault"),
+            (PublisherRejected(400, "Unexpected Error"), "fault"),
+            (PublisherRejected(400), "fault"),
+            (PublisherRejected(413, "Publication too large"), "fault"),
+            (PublisherRejected(400, "The PhaseProduct-board entry this variant takes as its input is not published (R:pp-input-unknown)"), "wait"),
+            (PublisherRejected(400, "The PhaseProduct-board entry ... (R:pp-input-policy)"), "rule"),
         ]
         for effect, kind in cases:
             self.assertEqual(self.outcome_with(effect)["kind"], kind, effect)
         from publish import RequestTooLarge
-        self.assertEqual(self.outcome_with(RequestTooLarge("too big"))["kind"], "publisher")
+        self.assertEqual(self.outcome_with(RequestTooLarge("too big"))["kind"], "fault")
 
     def test_a_waiting_design_names_the_entry_it_waits_for(self):
         entry = "e" * 40
         got = self.outcome_with(PublisherRejected(400, "... is not published (R:pp-input-unknown)"),
                                 record={"canonicalSubmission": {"board": "compose", "phaseProductEntry": entry}})
-        self.assertEqual((got["kind"], got["waitsFor"]), ("dependency", entry))
+        self.assertEqual((got["kind"], got["waitsFor"]), ("wait", entry))
 
     def test_preflight_returns_a_reason_only_for_a_verdict(self):
         self.assertIsNone(self.run_with(PublisherRejected(400, "Request failed validation: x: unrecognized_keys"))[0])
         self.assertIsNone(self.run_with(PublisherRejected(400, "x (R:pp-input-unknown)"))[0])
+
+    def test_the_refusal_object_decides_and_travels(self):
+        for cls, reason in (("rule", "r"), ("limit", "r"), ("fault", None), ("wait", None)):
+            obj = {"code": "X", "class": cls, "rule_id": "X", "message": "M", "fix": "F"}
+            error = PublisherRejected(400, "Publication failed", obj)
+            got = self.outcome_with(error)
+            self.assertEqual((got["kind"], got["refusal_object"]), (cls, obj))
+            self.assertEqual(self.run_with(error)[0], "Publication failed" if reason else None, cls)
 
     def test_experiment_is_refused_by_name_without_pricing(self):
         self.verification.write_text(json.dumps({"canonicalSubmission": {"board": "full", "experiment": True}}))
         reason, publish_from = self.run_with(AssertionError("must not price"))
         self.assertTrue(reason.startswith("experiment_not_publishable: "))
         publish_from.assert_not_called()
+
+    def test_classify_rejection_uses_class_then_falls_back(self):
+        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "fault"}}), "fault")
+        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "limit"}}), "limit")
+        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "wait"}}), "wait")
+        self.assertEqual(rust_preflight.classify_rejection(422, {"refusal": {"class": "rule"}}), "rule")
+        self.assertEqual(rust_preflight.classify_rejection(422, "Rejected: ..."), "rule")
 
 
 if __name__ == "__main__":

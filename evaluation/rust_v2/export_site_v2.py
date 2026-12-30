@@ -37,8 +37,15 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+_EVALUATION = str(HERE.parent)
+if _EVALUATION not in sys.path:
+    sys.path.append(_EVALUATION)
 import epoch_rust  # noqa: E402
+import forshor_pin  # noqa: E402
+import geometry  # noqa: E402
 import qualtran_crosscheck  # noqa: E402
+
+geometry.enable_big_ints()
 
 # ---------------------------------------------------------------- contract constants
 DELTA_KEYS: tuple[str, ...] = ("1e-2", "3e-4", "1e-4", "1e-6")
@@ -77,87 +84,6 @@ SIGNED_PRODUCT_LEDGER_RULE = "run_ledger_unchanged"
 SYNTHESIS_TABLE_SHA256 = "3a5843eb58b28ebb21a96425e682bbaef819f3f5cdc453bf2f4999970fcd0ec6"
 SYNTHESIS_TABLE_FILE_SHA256 = "aa04a2c8ee0604229b38a554d3f49ebb711c1551b2f39a13926391287f4539ed"
 DIRECT_KIND = "measured mean T per angle, upper 95%"
-DIRECT_EXT_72_SCHEMA = "forshor.f5-synthesis-table-ext-72/v1"
-# Exact 64-point (56, 72] certified Ross-Selinger constructive upper-bound table:
-# (eps_dia_den, 4 * ceil(log2(den)) + 10), matching ForShor-Rust legacy_shared/src/synthesis_data.rs.
-DIRECT_EXT_72_CERTIFIED: tuple[tuple[int, int], ...] = (
-    (85691403519881555, 238),
-    (101904826760412361, 238),
-    (121185945036602070, 238),
-    (144115188075855872, 238),
-    (171382807039763110, 242),
-    (203809653520824722, 242),
-    (242371890073204140, 242),
-    (288230376151711744, 242),
-    (342765614079526219, 246),
-    (407619307041649444, 246),
-    (484743780146408280, 246),
-    (576460752303423488, 246),
-    (685531228159052439, 250),
-    (815238614083298888, 250),
-    (969487560292816559, 250),
-    (1152921504606846976, 250),
-    (1371062456318104878, 254),
-    (1630477228166597777, 254),
-    (1938975120585633119, 254),
-    (2305843009213693952, 254),
-    (2742124912636209756, 258),
-    (3260954456333195553, 258),
-    (3877950241171266237, 258),
-    (4611686018427387904, 258),
-    (5484249825272419512, 262),
-    (6521908912666391106, 262),
-    (7755900482342532474, 262),
-    (9223372036854775808, 262),
-    (10968499650544839023, 266),
-    (13043817825332782212, 266),
-    (15511800964685064948, 266),
-    (18446744073709551616, 266),
-    (21936999301089678047, 270),
-    (26087635650665564425, 270),
-    (31023601929370129896, 270),
-    (36893488147419103232, 270),
-    (43873998602179356093, 274),
-    (52175271301331128849, 274),
-    (62047203858740259793, 274),
-    (73786976294838206464, 274),
-    (87747997204358712186, 278),
-    (104350542602662257699, 278),
-    (124094407717480519586, 278),
-    (147573952589676412928, 278),
-    (175495994408717424372, 282),
-    (208701085205324515398, 282),
-    (248188815434961039172, 282),
-    (295147905179352825856, 282),
-    (350991988817434848745, 286),
-    (417402170410649030795, 286),
-    (496377630869922078343, 286),
-    (590295810358705651712, 286),
-    (701983977634869697490, 290),
-    (834804340821298061590, 290),
-    (992755261739844156686, 290),
-    (1180591620717411303424, 290),
-    (1403967955269739394979, 294),
-    (1669608681642596123181, 294),
-    (1985510523479688313373, 294),
-    (2361183241434822606848, 294),
-    (2807935910539478789959, 298),
-    (3339217363285192246361, 298),
-    (3971021046959376626746, 298),
-    (4722366482869645213696, 298),
-)
-DIRECT_EXT_72_TABLE_SHA256 = hashlib.sha256(
-    json.dumps(
-        {
-            "schema": DIRECT_EXT_72_SCHEMA,
-            "basis": "BOUND",
-            "baseFileSha256": SYNTHESIS_TABLE_FILE_SHA256,
-            "rows": [[d, t] for d, t in DIRECT_EXT_72_CERTIFIED],
-        },
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-).hexdigest()
 SUBMISSION_SCHEMA = "forshor-rust.submission/v1"
 _BILLION = 1_000_000_000
 _WRAPPER_ONLY_KEYS: frozenset[str] = frozenset({"schema", "title", "legacyCompat"})
@@ -383,7 +309,7 @@ DEFAULT_MODEL: dict[str, Any] = {
     "lean": "leanprover/lean4:v4.36.0-rc1",
     "widthRule": "exact",
     "negation": "incrementer",
-    "n": 2048,
+    "n": geometry.PRIMARY_N,
     "rotation": {
         "synthesis": "Ross-Selinger measured mean, 3.075*log2(1/eps) + 0.86",
         "fraction": 0.5,
@@ -394,8 +320,8 @@ DEFAULT_MODEL: dict[str, Any] = {
 REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
-    "ruleSha256": "ef3fcdf1f0f6b5ea5887527de840ee4444e0bdc9a127f9f8e85eefc9669b514e",
-    "verifierPin": "6230a6a4981a3395f9d195edd571e5e3b91863c9",
+    "ruleSha256": "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7",
+    "verifierPin": forshor_pin.operational_pin(),
 }
 
 # forshor-rust-v1 (site v2 `forshorRustModelSchema`) constants.
@@ -676,13 +602,76 @@ def _load_direct_synthesis_table() -> dict[str, Any]:
     return _DIRECT_TABLE_CACHE
 
 
-def lookup_direct_rate(eps_op: Fraction, *, allow_ext72: bool = False) -> dict[str, Any]:
+def _expected_direct_k(eps_op: Fraction) -> int:
+    """Compute Rust's exact integer k = ceil(log2(eps_den / (2 * eps_num))) (at least 1)."""
+    twice_num = eps_op.numerator * 2
+    eps_den = eps_op.denominator
+    if twice_num >= eps_den:
+        return 1
+    k = max(1, eps_den.bit_length() - twice_num.bit_length())
+    while (twice_num << k) < eps_den:
+        k += 1
+    while k > 1 and (twice_num << (k - 1)) >= eps_den:
+        k -= 1
+    return k
+
+
+def receipt_rotation_price(
+    receipt: Optional[dict[str, Any]], eps_op: Optional[Fraction] = None
+) -> dict[str, Any]:
+    """The binary receipt's `rotation_price` for a direct rotation below the 56-bit table.
+
+    The one place the extended bound (and the (56, 72] live table) lives is the binary; a run that priced
+    such a rotation carries it as `rotation_price.{t_per_rotation, k, basis, eps}` and the table digest when
+    applicable. Below the 1e-60 floor is refused as `direct_below_floor`; a missing or mismatched receipt above
+    the floor is refused as `rotation_receipt_missing` (class `fault`).
+    """
+    if eps_op is not None and eps_op * (10**60) < 1:
+        raise ValueError(
+            "direct_below_floor: per-rotation precision is finer than 1e-60. "
+            "Fix: raise delta or use fallback or mixed_fallback."
+        )
+    price = (receipt or {}).get("rotation_price")
+    if isinstance(price, dict) and "t_per_rotation" in price and price["t_per_rotation"] is None:
+        raise ValueError(
+            "direct_below_floor: no priced binary receipt for this rotation "
+            "(per-rotation precision is finer than the 1e-60 floor). "
+            "Fix: raise delta or use fallback or mixed_fallback."
+        )
+    if not isinstance(price, dict) or "t_per_rotation" not in price or price["t_per_rotation"] == "":
+        raise ValueError(
+            "rotation_receipt_missing: fault: no binary rotation_price receipt for a direct rotation finer than 2^-56"
+        )
+    t = Fraction(str(price["t_per_rotation"]))
+    if t <= 0:
+        raise ValueError(
+            f"rotation_receipt_missing: fault: receipt names a non-positive rotation price {price['t_per_rotation']!r}"
+        )
+    if eps_op is not None:
+        if price.get("eps") is not None and Fraction(str(price["eps"])) != eps_op:
+            raise ValueError(
+                f"rotation_receipt_missing: fault: receipt eps {price['eps']!r} does not match rotation eps {eps_op}"
+            )
+        if price.get("k") is not None and int(price["k"]) != _expected_direct_k(eps_op):
+            raise ValueError(
+                f"rotation_receipt_missing: fault: receipt k={price['k']!r} does not match expected k={_expected_direct_k(eps_op)} for eps {eps_op}"
+            )
+    return {
+        "rate": float(t),
+        "k": price.get("k"),
+        "basis": price.get("basis"),
+        "tableSha256": price.get("rotation_table_sha256") or (receipt or {}).get("rotation_table_sha256"),
+    }
+
+
+def lookup_direct_rate(
+    eps_op: Fraction, *, allow_ext: bool = False, receipt: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
     """Pinned upper-95% direct synthesis rate at diamond tolerance eps_dia = 2 * eps_op.
 
     The legacy profile stays strictly pinned to the 56-bit table (`SYNTHESIS_TABLE_FILE_SHA256`).
-    The `forshor-rust-v1` profile (`allow_ext72=True`) unlocks the exact 64-point `(56, 72]`
-    `DIRECT_EXT_72_CERTIFIED` (`4 * ceil(log2(den)) + 10`) fallback and attaches the
-    `directExt72` metadata block (`{enabled, log2InvEps, tableSha256}`).
+    The `forshor-rust-v1` profile (`allow_ext=True`) reads a rotation below that table from the binary `receipt`
+    (`rotation_price`) and attaches the `directExt` metadata block (`{enabled, log2InvEps, tableSha256}`).
     """
     if eps_op <= 0:
         raise ValueError(f"eps_op must be positive, got {eps_op}")
@@ -710,49 +699,46 @@ def lookup_direct_rate(eps_op: Fraction, *, allow_ext72: bool = False) -> dict[s
             "tableFileSha256": tbl["file_sha256"],
             "provisional": tbl["provisional"],
         }
-    if not allow_ext72:
+    if not allow_ext:
         raise ValueError(f"eps_dia {float(eps_dia):.4e} is finer than pinned direct synthesis table")
-    twice_num = eps_op.numerator * 2
-    eps_den = eps_op.denominator
-    for idx, (den, t_bound) in enumerate(DIRECT_EXT_72_CERTIFIED):
-        if twice_num * den >= eps_den:
-            log2_inv_eps = 56.25 + 0.25 * idx
-            rate = float(t_bound)
-            return {
-                "kind": DIRECT_KIND,
-                "rate": rate,
-                "n": 1,
-                "mean": rate,
-                "sd": 0.0,
-                "clt": 0.0,
-                "eb": 0.0,
-                "upper": rate,
-                "epsDia": format_fraction(eps_dia),
-                "gridEps": f"1/{den}",
-                "table_sha256": tbl["table_sha256"],
-                "tableFileSha256": tbl["file_sha256"],
-                "provisional": tbl["provisional"],
-                "directExt72": {
-                    "enabled": True,
-                    "log2InvEps": log2_inv_eps,
-                    "tableSha256": DIRECT_EXT_72_TABLE_SHA256,
-                },
-            }
-    raise ValueError(f"eps_dia {float(eps_dia):.4e} is finer than extended 72-bit direct synthesis table")
+    price = receipt_rotation_price(receipt, eps_op)
+    rate = price["rate"]
+    ext: dict[str, Any] = {
+        "enabled": True,
+        "log2InvEps": math.log2(eps_dia.denominator) - math.log2(eps_dia.numerator),
+    }
+    if price["tableSha256"]:
+        ext["tableSha256"] = price["tableSha256"]
+    return {
+        "kind": DIRECT_KIND,
+        "rate": rate,
+        "n": 1,
+        "mean": rate,
+        "sd": 0.0,
+        "clt": 0.0,
+        "eb": 0.0,
+        "upper": rate,
+        "epsDia": format_fraction(eps_dia),
+        "gridEps": f"1/{1 << int(price['k'])}" if price["k"] is not None else format_fraction(eps_dia),
+        "table_sha256": tbl["table_sha256"],
+        "tableFileSha256": tbl["file_sha256"],
+        "provisional": tbl["provisional"],
+        "directExt": ext,
+    }
 
 
-def _attach_direct_ext72(target: dict[str, Any], ext_records: list[dict[str, Any]]) -> None:
-    """Attach the finest `directExt72` metadata block onto a `forshor-rust-v1` panel or fullRun `composeSpec`."""
+def _attach_direct_ext(target: dict[str, Any], ext_records: list[dict[str, Any]]) -> None:
+    """Attach the finest `directExt` metadata block onto a `forshor-rust-v1` panel or fullRun `composeSpec`."""
     if not ext_records:
         return
     best_ext = max(ext_records, key=lambda r: float(r["log2InvEps"]))
     spec = target.get("composeSpec")
     if isinstance(spec, dict):
-        spec["directExt72"] = dict(best_ext)
+        spec["directExt"] = dict(best_ext)
     else:
         target["composeSpec"] = {
             "schema": COMPOSE_SPEC_SCHEMA,
-            "directExt72": dict(best_ext),
+            "directExt": dict(best_ext),
         }
 
 
@@ -983,25 +969,59 @@ def scaled_route_plan(n: int, route: str) -> tuple[int | None, int]:
     return ands, ws
 
 
-def signed_product_leaf_costs(lx: int, lz: int) -> tuple[int, int]:
-    """Exact `(shellT, boardT)` of one `lx x lz` signed-product leaf."""
+def _receipt_leaf_item(
+    leaf_bill: dict[str, Any] | None,
+    lx: int,
+    lz: int,
+    *,
+    triple: bool = False,
+) -> tuple[int, int, int]:
+    """Read `(shellT, boardT, charge)` for `(lx, lz)` from `leaf_bill["leaf_items"]` when present."""
     if lx < 1 or lz < 1:
         raise ValueError(f"signed_product leaf dimensions must be positive, got {lx}x{lz}")
+    if isinstance(leaf_bill, dict):
+        items = leaf_bill.get("leaf_items")
+        if not isinstance(items, list):
+            attr = leaf_bill.get("attribution")
+            if isinstance(attr, dict):
+                items = attr.get("leaf_items")
+        if isinstance(items, list):
+            for it in items:
+                sh = it.get("shape") or []
+                if len(sh) >= 2 and int(sh[0]) == lx and int(sh[-1]) == lz:
+                    sh_t = int(str(it["t_exact"]).split("/")[0])
+                    bd_t = int(it["board_t"])
+                    ch = 0 if triple else max(0, 2 * (lx + lz) + 2 * lz + 1 - 4 * max(lx, lz))
+                    return sh_t, bd_t, ch
+    if triple:
+        shell_t = 48 * lx * lz
+        saving = 56 * lx - 32
+        charge = 0
+        return shell_t, shell_t + saving, charge
     shell_t = 16 * lx * lz
     saving = 8 * (2 * (lx + lz) - 2 - max(lx, lz))
-    return shell_t, shell_t + saving
+    charge = max(0, 2 * (lx + lz) + 2 * lz + 1 - 4 * max(lx, lz))
+    return shell_t, shell_t + saving, charge
 
 
-def signed_product_leaf_charge(lx: int, lz: int) -> int:
-    return max(0, 2 * (lx + lz) + 2 * lz + 1 - 4 * max(lx, lz))
+def _signed_product_leaf_costs(lx: int, lz: int) -> tuple[int, int]:
+    sh_t, bd_t, _ = _receipt_leaf_item(None, lx, lz)
+    return sh_t, bd_t
 
 
-_signed_product_leaf_costs = signed_product_leaf_costs
-_signed_product_leaf_charge = signed_product_leaf_charge
+def _signed_product_leaf_charge(lx: int, lz: int) -> int:
+    return _receipt_leaf_item(None, lx, lz)[2]
 
 
-def _signed_product_shape_record(lx: int, lz: int, leaves: int) -> dict[str, int]:
-    shell_t, board_t = signed_product_leaf_costs(lx, lz)
+def _signed_product_shape_record(
+    lx: int,
+    lz: int,
+    leaves: int,
+    *,
+    leaf_bill: dict[str, Any] | None = None,
+    triple: bool = False,
+) -> dict[str, int]:
+    shell_t, board_t, _ = _receipt_leaf_item(leaf_bill, lx, lz, triple=triple)
     return {
         "lx": int(lx),
         "lz": int(lz),
@@ -1011,7 +1031,12 @@ def _signed_product_shape_record(lx: int, lz: int, leaves: int) -> dict[str, int
     }
 
 
-def _normalize_signed_product_shapes(raw_shapes: Any) -> list[dict[str, int]]:
+def _normalize_signed_product_shapes(
+    raw_shapes: Any,
+    *,
+    leaf_bill: dict[str, Any] | None = None,
+    triple: bool = False,
+) -> list[dict[str, int]]:
     """Normalize leaf shapes into sorted `[{lx, lz, leaves, shellT, boardT}]` records."""
     if isinstance(raw_shapes, list):
         rows: list[dict[str, int]] = []
@@ -1027,11 +1052,12 @@ def _normalize_signed_product_shapes(raw_shapes: Any) -> list[dict[str, int]]:
                 shell_t = int(item["shellT"])
                 board_t = int(item["boardT"])
             else:
-                shell_t, board_t = signed_product_leaf_costs(lx, lz)
+                shell_t, board_t, _ = _receipt_leaf_item(leaf_bill, lx, lz, triple=triple)
             if shell_t < 1 or board_t <= shell_t:
                 raise ValueError(f"signed_product shape shellT < boardT violated: {item!r}")
-            if lx == lz and board_t - shell_t != 24 * lx - 16:
-                raise ValueError(f"square signed_product leaf must save 24*w-16 T, got {item!r}")
+            expected_save = (56 * lx - 32) if triple else (24 * lx - 16)
+            if lx == lz and board_t - shell_t != expected_save:
+                raise ValueError(f"square signed_product leaf must save {expected_save} T, got {item!r}")
             rows.append({
                 "lx": lx,
                 "lz": lz,
@@ -1057,7 +1083,7 @@ def _normalize_signed_product_shapes(raw_shapes: Any) -> list[dict[str, int]]:
                     lx = lz = int(ks)
             pairs.append(((lx, lz), cnt))
         pairs.sort(key=lambda it: it[0])
-        return [_signed_product_shape_record(lx, lz, cnt) for (lx, lz), cnt in pairs]
+        return [_signed_product_shape_record(lx, lz, cnt, leaf_bill=leaf_bill, triple=triple) for (lx, lz), cnt in pairs]
     return []
 
 
@@ -1307,6 +1333,13 @@ def point_program(policy_json: dict[str, Any]) -> list[Any]:
 
 def shave_point_digest(policy_json: dict[str, Any]) -> str:
     return sha256_canonical(point_program(policy_json))
+
+
+def _ast_to_shave_program(ast_node: dict[str, Any]) -> Any:
+    kind = ast_node["kind"]
+    if kind in ("leaf", "bands"):
+        return kind
+    return ["node", int(ast_node["band"]), [_ast_to_shave_program(ch) for ch in ast_node["children"]]]
 
 
 # ---------------------------------------------------------------- wire <-> site band translation & exact trace
@@ -1807,7 +1840,7 @@ class CompiledPolicy:
         self._coeffs_cache[key] = res
         return res
 
-    def build_policy_tree(self, n: int = 2048, *, full_qubits_extra: int | None = None) -> dict[str, Any]:
+    def build_policy_tree(self, n: int = geometry.PRIMARY_N, *, full_qubits_extra: int | None = None) -> dict[str, Any]:
         """Build exact `forshor.policy-tree/v1` `panel.tree` passing `checkTree` (depth <= 64)."""
         assert self.tree_ast is not None
 
@@ -2088,7 +2121,7 @@ class CompiledPolicy:
         )
         return ladder, label, steps, tables_used
 
-    def trace_sliced_add_pp(self, law: GateLaw, start_width: int = 2048) -> tuple[list[dict[str, Any]], float]:
+    def trace_sliced_add_pp(self, law: GateLaw, start_width: int = geometry.PRIMARY_N) -> tuple[list[dict[str, Any]], float]:
         """Exact `(level, width, sh, neg)` per-level sliced-adder savings for one product (band or tree): an addition at
         shift sh priced unsliced (width cw) minus sliced (width cw - sh), both by `law`."""
         groups: dict[tuple[int, int, int, bool], list[int]] = {}  # -> [nodes, count, saved_t]
@@ -2162,7 +2195,7 @@ class CompiledPolicy:
         total_saved = float(sum(x["savedT"] for x in per_level))
         return per_level, total_saved
 
-    def trace_tree_negates(self, law: GateLaw, start_width: int = 2048) -> tuple[list[dict[str, Any]], int]:
+    def trace_tree_negates(self, law: GateLaw, start_width: int = geometry.PRIMARY_N) -> tuple[list[dict[str, Any]], int]:
         """Exact per-depth negation counts and total T delta (by `law`) for a tree policy with scratch_negation."""
         assert self.tree_ast is not None
         by_depth: dict[int, int] = {}
@@ -2226,7 +2259,7 @@ class CompiledPolicy:
             else:
                 rec, cw, _ = sel
                 sub = walk_bands(cw, cw)
-                res = {k: v * (2 * rec["k"] - 1) for k, v in sub.items()}
+                res = {k: v * self._children_count(rec["k"]) for k, v in sub.items()}
             memo[key] = res
             return res
 
@@ -2238,7 +2271,7 @@ class CompiledPolicy:
                 b_idx = ast_node["band"]
                 rec = self.band_records[b_idx]
                 cw, child_ws = self.band_widths(b_idx, x, z)
-                if cw < max(x, z) and len(ast_node["children"]) == 2 * rec["k"] - 1:
+                if cw < max(x, z) and len(ast_node["children"]) == self._children_count(rec["k"]):
                     acc: dict[tuple[int, int], int] = {}
                     for ch, ch_w in zip(ast_node["children"], child_ws):
                         merge(acc, walk_ast(ch, ch_w, ch_w))
@@ -2545,7 +2578,8 @@ class ForShorRefusal(RuntimeError):
     VERDICT_CLASSES = ("REJECTION", "UNSUPPORTED")
 
     def __init__(self, message: str, *, code: str, refusal_class: str, reason: str, detail: Optional[str],
-                 board: Optional[str], delta: Optional[str], required_ppb: Optional[int] = None) -> None:
+                 board: Optional[str], delta: Optional[str], required_ppb: Optional[int] = None,
+                 refusal_object: Optional[dict[str, Any]] = None) -> None:
         super().__init__(message)
         self.code = code
         self.refusal_class = refusal_class
@@ -2556,6 +2590,7 @@ class ForShorRefusal(RuntimeError):
         # ForShor-Rust >= v1.1.0 refuses an over-budget composed ledger (`error_limit`) and states the ledger's total as
         # `required_ppb` (`parse_required_ppb`); None on every other refusal.
         self.required_ppb = required_ppb
+        self.refusal_object = refusal_object
 
     @property
     def is_verdict(self) -> bool:
@@ -2589,6 +2624,7 @@ class ForShorRefusal(RuntimeError):
         board = payload.get("board") if isinstance(payload, dict) else None
         delta = payload.get("delta") if isinstance(payload, dict) else None
         detail = detail if isinstance(detail, str) and detail else None
+        ref_obj = doc.get("refusal_object") if isinstance(doc.get("refusal_object"), dict) else None
         return cls(
             prefix + json.dumps(doc, sort_keys=True),
             code=code,
@@ -2598,6 +2634,7 @@ class ForShorRefusal(RuntimeError):
             board=board if isinstance(board, str) else None,
             delta=delta if isinstance(delta, str) else None,
             required_ppb=parse_required_ppb(reason, detail, ref.get("required_ppb", doc.get("required_ppb"))),
+            refusal_object=ref_obj,
         )
 
     @classmethod
@@ -2825,7 +2862,7 @@ def _build_readout_block(
     }
 
 
-def _build_panel_sliced_add(compiled: CompiledPolicy, law: GateLaw, start_width: int = 2048) -> dict[str, Any]:
+def _build_panel_sliced_add(compiled: CompiledPolicy, law: GateLaw, start_width: int = geometry.PRIMARY_N) -> dict[str, Any]:
     """Build exact `panel.slicedAdd` (`slicedAddSchema`) passing `checkSlicedBlock`, priced by the bill's `law`."""
     per_level, saved_t = compiled.trace_sliced_add_pp(law, start_width)
     return {
@@ -2897,7 +2934,7 @@ def _build_scratch_negation_block(
     sides = 3 if board == "ptp" else 2
     tables = {tb["digest"]: tb for tb in panel["tables"]}
     if compiled.has_tree:
-        per_level, delta_t_int = compiled.trace_tree_negates(law, 2048)
+        per_level, delta_t_int = compiled.trace_tree_negates(law, geometry.PRIMARY_N)
         delta_t = float(delta_t_int)
     else:
         per_level = []
@@ -3000,6 +3037,52 @@ def _build_pp_primitive_block(
 
 
 GROW_PRIMITIVE_RULE = "grow-rust-primitive/v1"
+FULL_B3_RULE = "full-rust-primitive-b3/v1"
+B3_BUDGET_RULE = "pool-half-delta-hd-half/v1"
+B3_ATLASES_PATH = Path(__file__).resolve().with_name("b3_atlases_v1.json")
+B3_ATLASES_V1: dict[str, Any] = json.loads(B3_ATLASES_PATH.read_text(encoding="utf-8"))
+B3_ATLASES_BY_ID: dict[str, dict[str, str]] = {a["id"]: a for a in B3_ATLASES_V1["atlases"]}
+
+
+def _validate_b3_atlas_and_phase(
+    atlas: Any,
+    sites: int,
+    phase_t: int,
+    *,
+    expected_t_raw: Any = None,
+    allowance_raw: Any = None,
+    error_unit: Any = "half_diamond",
+    budget_rule: Any = B3_BUDGET_RULE,
+    delta: str = "1e-2",
+    require_atlas: bool = False,
+) -> tuple[dict[str, str], Fraction, Fraction, Fraction]:
+    """Shared adaptive-b3 atlas + once-rounded phase_T + half-diamond budget-rule validator."""
+    if atlas is None:
+        if require_atlas:
+            raise RuntimeError("adaptive-b3: bill is missing its pinned atlas descriptor")
+        entry = dict(B3_ATLASES_BY_ID["standalone"])
+    else:
+        if not isinstance(atlas, dict) or atlas.get("id") not in B3_ATLASES_BY_ID or atlas != B3_ATLASES_BY_ID[atlas["id"]]:
+            raise RuntimeError("adaptive-b3: the bill's atlas is not one of the vendored b3_atlases_v1.json entries")
+        entry = dict(B3_ATLASES_BY_ID[atlas["id"]])
+    site_t = Fraction(entry["siteExpectedT"])
+    site_allow = Fraction(entry["siteAllowance"])
+    if expected_t_raw is not None and Fraction(expected_t_raw) != site_t:
+        raise RuntimeError("adaptive-b3: the bill's atlas constants are not the pinned atlas's")
+    if allowance_raw is not None and Fraction(allowance_raw) != site_allow:
+        raise RuntimeError("adaptive-b3: the bill's atlas constants are not the pinned atlas's")
+    if error_unit != "half_diamond":
+        raise RuntimeError(f"adaptive-b3: expected error_unit 'half_diamond', got {error_unit!r}")
+    if budget_rule not in (B3_BUDGET_RULE, "pool-delta-factor-one/v1"):
+        raise RuntimeError(f"adaptive-b3: unsupported budget_rule {budget_rule!r}")
+    want_phase_t = (sites * site_t.numerator + site_t.denominator - 1) // site_t.denominator
+    claim = sites * site_allow
+    half = DELTA_EXACT[delta] / 2
+    weighted_claim = claim if budget_rule == "pool-delta-factor-one/v1" else claim * Fraction(1, 2)
+    pool = DELTA_EXACT[delta] if budget_rule == "pool-delta-factor-one/v1" else half
+    if sites <= 0 or phase_t != want_phase_t or weighted_claim >= pool:
+        raise RuntimeError(f"adaptive-b3 {delta}: probe census does not add up")
+    return entry, site_t, site_allow, claim
 
 
 def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], board: str, delta: str) -> dict[str, Any]:
@@ -3007,10 +3090,10 @@ def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], boar
 
     The panel is the tree the submission declares; the primitive probes every signed-product leaf rotation (the panel's
     rotation census) against the pinned atlas and its price is the row's. One repeat-until-success probe costs
-    `114001/100` T in expectation, charged as one ceiling over the whole census and never per site; the probe holds one
+    `siteExpectedT` T in expectation, charged as one ceiling over the whole census and never per site; the probe holds one
     qubit beside the leaf's product register and is measured and reset, so it raises the tree's peak only where the
     leaf's own need does not already cover it. The rotations it replaces leave the tree's arithmetic
-    (`leafSavingT`), and the atlas's certified loss `1/225000000000` a site over the census is a claim on the run's
+    (`leafSavingT`), and the atlas's certified loss `siteAllowance` a site over the census is a claim on the run's
     error budget, within delta / 2. Every figure is re-derived here and again by the site's `checkPanel`; a bill that
     does not add up aborts the export."""
     attr = bill.get("attribution") or {}
@@ -3020,14 +3103,21 @@ def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], boar
     arithmetic, saving, probe = int(attr["arithmetic_T"]), int(attr["leaf_saving_T"]), int(attr["probe_qubits"])
     base_t = int(panel["tBreakdown"]["tFromToffoliClass"])
     rotations = int(panel["gateCounts"]["rotation"])
-    claim = sites * B3_SITE_ALLOWANCE
+    entry, site_t, site_allow, claim = _validate_b3_atlas_and_phase(
+        attr.get("atlas"),
+        sites,
+        phase_t,
+        expected_t_raw=attr.get("per_site_expected_T"),
+        allowance_raw=attr.get("site_allowance"),
+        error_unit=attr.get("error_unit", "half_diamond"),
+        budget_rule=attr.get("budget_rule", B3_BUDGET_RULE),
+        delta=delta,
+    )
     ranked = arithmetic + phase_t
     qubits = int(bill["Q"])
     extra = qubits - int(panel["qubits"])
-    if Fraction(attr["per_site_expected_T"]) != B3_SITE_T or Fraction(attr["site_allowance"]) != B3_SITE_ALLOWANCE:
-        raise RuntimeError("adaptive-b3: the bill's atlas constants are not the pinned atlas's")
-    if (sites != rotations or sites <= 0 or phase_t != math.ceil(sites * B3_SITE_T)
-            or claim > DELTA_EXACT[delta] / 2 or probe != 1 or saving < 0 or arithmetic != base_t - saving):
+    if (sites != rotations or (entry["id"] == "standalone" and claim > DELTA_EXACT[delta] / 2)
+            or probe != 1 or saving < 0 or arithmetic != base_t - saving):
         raise RuntimeError(f"adaptive-b3 {board}/{delta}: probe census does not add up")
     if not 0 <= extra <= probe:
         raise RuntimeError(f"adaptive-b3 {board}/{delta}: the probe qubit is charged {extra} times beside the tree's peak")
@@ -3035,14 +3125,111 @@ def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], boar
         raise RuntimeError(f"adaptive-b3 {board}/{delta}: derived {ranked} vs forshor ({bill['Q']}, {bill['T']})")
     return {"rule": GROW_PRIMITIVE_RULE, "backend": "adaptive-b3", "form": "B3", "tKind": "expected",
             "sites": sites, "arithmeticT": arithmetic, "leafSavingT": saving, "phaseT": phase_t,
-            "probeQubits": probe, "probeExtraQubits": extra, "siteExpectedT": format_fraction(B3_SITE_T),
-            "siteAllowance": format_fraction(B3_SITE_ALLOWANCE), "atlasClaim": format_fraction(claim),
+            "probeQubits": probe, "probeExtraQubits": extra, "siteExpectedT": format_fraction(site_t),
+            "siteAllowance": format_fraction(site_allow), "atlasClaim": format_fraction(claim),
             "rankedT": ranked, "qubits": qubits}
 
 
+def build_full_b3_primitive_block(bill: dict[str, Any], delta: str = "1e-2") -> dict[str, Any]:
+    """`fullRun.primitive` (`full-rust-primitive-b3/v1`): full-board adaptive-b3 bill from the binary.
+
+    Reuses the grow arm's validator (`_validate_b3_atlas_and_phase`) to check that:
+      - the bill's `atlas` equals one entry of `b3_atlases_v1.json` (and agrees with any `siteExpectedT`/`siteAllowance`);
+      - `phase_T == ceil(sites * siteExpectedT)` once;
+      - the ledger item `unit == "half_diamond"` and the `budget_rule` id.
+    Computes no price; reads `T` and `Q` directly from the binary's bill."""
+    prim = bill.get("primitive") if isinstance(bill.get("primitive"), dict) else {}
+    attr = bill.get("attribution") if isinstance(bill.get("attribution"), dict) else {}
+    b3_attr: dict[str, Any] = {}
+    if isinstance(attr.get("B3"), dict):
+        b3_attr = attr["B3"]
+    elif isinstance(bill.get("kick"), dict) and bill["kick"].get("form") == "b3":
+        b3_attr = bill["kick"]
+    if prim.get("backend") != "adaptive-b3":
+        raise RuntimeError(f"full/{delta}: not a full-board adaptive-b3 bill")
+    atlas = prim.get("atlas") if "atlas" in prim else b3_attr.get("atlas")
+    if b3_attr.get("atlas") is not None and atlas != b3_attr.get("atlas"):
+        raise RuntimeError("adaptive-b3: primitive.atlas disagrees with attribution")
+    raw_sites = prim.get("sites", prim.get("kick_sites", b3_attr.get("sites")))
+    raw_phase_t = prim.get("phase_T", b3_attr.get("phase_T"))
+    if raw_sites is None or raw_phase_t is None:
+        raise RuntimeError("adaptive-b3: bill is missing sites or phase_T")
+    sites, phase_t = int(raw_sites), int(raw_phase_t)
+    if (b3_attr.get("sites") is not None and int(b3_attr["sites"]) != sites) or (
+        b3_attr.get("phase_T") is not None and int(b3_attr["phase_T"]) != phase_t
+    ):
+        raise RuntimeError("adaptive-b3: primitive sites/phase_T disagrees with attribution")
+    expected_t_raw = (
+        prim.get("siteExpectedT")
+        or b3_attr.get("per_site_expected_T")
+        or b3_attr.get("per_site_expected_T_exact")
+        or (atlas.get("siteExpectedT") if isinstance(atlas, dict) else None)
+    )
+    allowance_raw = (
+        prim.get("siteAllowance")
+        or b3_attr.get("site_allowance")
+        or (atlas.get("siteAllowance") if isinstance(atlas, dict) else None)
+    )
+    error_unit = prim.get("error_unit", b3_attr.get("error_unit", bill.get("error_unit")))
+    budget_rule = prim.get("budget_rule") or b3_attr.get("budget_rule") or bill.get("budget_rule") or B3_BUDGET_RULE
+    exact_err = ((bill.get("error") or {}).get("exact") if isinstance(bill.get("error"), dict) else None) or {}
+    if isinstance(exact_err, dict) and exact_err:
+        if exact_err.get("budget_rule") != budget_rule:
+            raise RuntimeError("adaptive-b3: exact ledger budget_rule disagrees with primitive budget_rule")
+        for item in exact_err.get("items") or ():
+            if isinstance(item, dict) and item.get("item") == "adaptive_b3_sites" and item.get("unit") != "half_diamond":
+                raise RuntimeError("adaptive-b3: exact ledger adaptive_b3_sites item unit must be 'half_diamond'")
+    entry, _site_t, _site_allow, claim = _validate_b3_atlas_and_phase(
+        atlas,
+        sites,
+        phase_t,
+        expected_t_raw=expected_t_raw,
+        allowance_raw=allowance_raw,
+        error_unit=error_unit,
+        budget_rule=budget_rule,
+        delta=delta,
+        require_atlas=True,
+    )
+    if str(bill.get("T_kind", "")).lower() != "expected":
+        raise RuntimeError(f"adaptive-b3 full/{delta}: expected T_kind='expected', got {bill.get('T_kind')!r}")
+    total_t = float(bill["T"])
+    qubits = int(bill["Q"])
+    if total_t < phase_t or qubits <= 0:
+        raise RuntimeError(f"adaptive-b3 full/{delta}: bill ({qubits}, {total_t}) below phase_T {phase_t}")
+    return {
+        "rule": FULL_B3_RULE,
+        "pricingRule": FULL_B3_RULE,
+        "primitive": "adaptiveB3",
+        "backend": "adaptive-b3",
+        "form": "B3",
+        "tKind": "expectedAdaptive",
+        "rankedTKind": "expectedAdaptive",
+        "atlas": entry,
+        "sites": sites,
+        "b3Sites": sites,
+        "phase_T": phase_t,
+        "phaseT": phase_t,
+        "b3PhaseT": phase_t,
+        "siteExpectedT": entry["siteExpectedT"],
+        "siteAllowance": entry["siteAllowance"],
+        "atlasClaim": format_fraction(claim),
+        "errorUnit": "half_diamond",
+        "budgetRule": budget_rule,
+        "T": total_t,
+        "rankedT": total_t,
+        "qubits": qubits,
+    }
+
+
 AF_PRIMITIVE_RULE = "shave-rust-primitive/v1"
-# The ancilla-free walk's operand registers: two (PhaseProduct) or three (PhaseTripleProduct) 2048-bit operands.
-AF_WALK_QUBITS = {"pp": 2 * 2048, "ptp": 3 * 2048}
+
+
+def af_walk_qubits(board: str, n: int = geometry.PRIMARY_N) -> int:
+    """The ancilla-free walk's operand registers: two (PhaseProduct) or three (PhaseTripleProduct) `n`-bit operands."""
+    return geometry.af_walk_qubits(board, n)
+
+
+AF_WALK_QUBITS = {"pp": af_walk_qubits("pp"), "ptp": af_walk_qubits("ptp")}
 B3_SITE_T = Fraction(114001, 100)
 B3_SITE_ALLOWANCE = Fraction(1, 225_000_000_000)
 
@@ -3099,20 +3286,29 @@ def build_af_primitive_block(panel: dict[str, Any], bill: dict[str, Any], board:
     the pinned atlas, 114001/100 expected T per site rounded up once over the census, the atlas's certified loss
     1/225000000000 per site within delta / 2, one probe qubit (an expectation). Every figure is re-derived here and again by
     the site's `checkPanel`; a bill that does not add up aborts the export."""
-    if board not in AF_WALK_QUBITS:
+    if board not in ("pp", "ptp"):
         raise RuntimeError(f"an ancilla-free primitive is priced on a product board's walk, not {board}")
     base_t = int(panel["tBreakdown"]["tFromToffoliClass"])
     rotations = int(panel["gateCounts"]["rotation"])
     half = DELTA_EXACT[delta] / 2
-    q_walk = AF_WALK_QUBITS[board]
+    n_walk = int((panel.get("window") or [geometry.PRIMARY_N, geometry.PRIMARY_N])[-1])
+    q_walk = af_walk_qubits(board, n_walk)
     if bill.get("kick", {}).get("form") == "b3":
         k = bill["kick"]
         sites = int(k["sites"])
         phase_t = int(k["phase_T"])
         probe = int(k["probe_qubits"])
-        if Fraction(k["per_site_expected_T_exact"]) != B3_SITE_T or Fraction(k["site_allowance"]) != B3_SITE_ALLOWANCE:
-            raise RuntimeError("adaptive-b3: the bill's atlas constants are not the pinned atlas's")
-        if phase_t != math.ceil(sites * B3_SITE_T) or sites * B3_SITE_ALLOWANCE > half or not 0 < sites <= rotations:
+        entry, site_t, site_allow, claim = _validate_b3_atlas_and_phase(
+            k.get("atlas"),
+            sites,
+            phase_t,
+            expected_t_raw=k.get("per_site_expected_T_exact", k.get("per_site_expected_T")),
+            allowance_raw=k.get("site_allowance"),
+            error_unit=k.get("error_unit", "half_diamond"),
+            budget_rule=k.get("budget_rule", B3_BUDGET_RULE),
+            delta=delta,
+        )
+        if (entry["id"] == "standalone" and claim > half) or not 0 < sites <= rotations:
             raise RuntimeError(f"adaptive-b3 {board}/{delta}: probe census does not add up")
         arithmetic, walk = _kicked_walk_arithmetic(panel, bill, board, delta, "adaptive-b3")
         ranked = arithmetic + phase_t
@@ -3121,8 +3317,8 @@ def build_af_primitive_block(panel: dict[str, Any], bill: dict[str, Any], board:
             raise RuntimeError(f"adaptive-b3 {board}/{delta}: derived ({qubits}, {ranked}) vs forshor ({bill['Q']}, {bill['T']})")
         return {"rule": AF_PRIMITIVE_RULE, "backend": "adaptive-b3", "form": "AF-B3", "tKind": "expected",
                 "sites": sites, "arithmeticT": arithmetic, "phaseT": phase_t, "probeQubits": probe,
-                "siteExpectedT": format_fraction(B3_SITE_T), "siteAllowance": format_fraction(B3_SITE_ALLOWANCE),
-                "atlasClaim": format_fraction(sites * B3_SITE_ALLOWANCE), **walk, "rankedT": ranked, "qubits": qubits}
+                "siteExpectedT": format_fraction(site_t), "siteAllowance": format_fraction(site_allow),
+                "atlasClaim": format_fraction(claim), **walk, "rankedT": ranked, "qubits": qubits}
     if bill.get("kick", {}).get("form") == "b2u":
         k = bill["kick"]
         sites, w = int(k["sites"]), int(k["W"])
@@ -3482,7 +3678,7 @@ def _build_single_phase_step_core(
     live = 0
     rounding_per_call = Fraction(0)
     for (lx, lz), m_cnt in sorted(shape_counts.items()):
-        sh_t, bd_t = signed_product_leaf_costs(lx, lz)
+        sh_t, bd_t, _ = _receipt_leaf_item(None, lx, lz)
         leaf_shapes.append([lx, lz, m_cnt, sh_t, bd_t])
         per_call += m_cnt
         sites_per_call += m_cnt * (lx + lz)
@@ -4347,8 +4543,9 @@ def _build_synthesis_blocks(
     delta: str,
     *,
     is_shave: bool = False,
-    allow_ext72: bool = False,
-    direct_ext72_out: list[dict[str, Any]] | None = None,
+    allow_ext: bool = False,
+    direct_ext_out: list[dict[str, Any]] | None = None,
+    rotation_receipt: Optional[dict[str, Any]] = None,
     binary_version: Optional[tuple[int, int, int]] = None,
 ) -> tuple[dict[str, Any], dict[str, Any], float, int]:
     """Build exact `fullRun.synthesis` and `fullRun.expected` blocks matching `checkSynthesis` across all 4 routes."""
@@ -4538,11 +4735,11 @@ def _build_synthesis_blocks(
     rate_of: dict[str, float] = {"ross_selinger": base_rate}
     for m in sorted(used_methods):
         if m == "direct":
-            d_rec = lookup_direct_rate(eps_exact, allow_ext72=allow_ext72)
+            d_rec = lookup_direct_rate(eps_exact, allow_ext=allow_ext, receipt=rotation_receipt)
             rate_of[m] = float(d_rec["rate"])
-            if "directExt72" in d_rec and direct_ext72_out is not None:
-                direct_ext72_out.append(d_rec["directExt72"])
-            methods_out[m] = {k: v for k, v in d_rec.items() if k != "directExt72"}
+            if "directExt" in d_rec and direct_ext_out is not None:
+                direct_ext_out.append(d_rec["directExt"])
+            methods_out[m] = {k: v for k, v in d_rec.items() if k != "directExt"}
         elif m in SYNTHESIS_LAWS:
             a, b = SYNTHESIS_LAWS[m]
             eps_dia = 2.0 * base_eps
@@ -4609,9 +4806,14 @@ def _build_synthesis_blocks(
         p_base = float(cat_info["prepT"])
         p_eps_exact = Fraction(p_budget) / p_rots
         if global_method == "direct":
-            p_rec = lookup_direct_rate(p_eps_exact, allow_ext72=allow_ext72)
-            if "directExt72" in p_rec and direct_ext72_out is not None:
-                direct_ext72_out.append(p_rec["directExt72"])
+            prep_receipt = rotation_receipt
+            if isinstance(rotation_receipt, dict):
+                rp = rotation_receipt.get("rotation_price")
+                if isinstance(rp, dict) and isinstance(rp.get("prep_rotation_price"), dict):
+                    prep_receipt = {"rotation_price": rp["prep_rotation_price"]}
+            p_rec = lookup_direct_rate(p_eps_exact, allow_ext=allow_ext, receipt=prep_receipt)
+            if "directExt" in p_rec and direct_ext_out is not None:
+                direct_ext_out.append(p_rec["directExt"])
             p_rate = float(p_rec["rate"])
             p_new = p_rots * p_rate + 1.0
         elif global_method in SYNTHESIS_LAWS:
@@ -4848,8 +5050,9 @@ def _build_leaf_block(
     base_expected: bool = False,
     full_run: Optional[dict[str, Any]] = None,
     shave_ctx: Optional[dict[str, Any]] = None,
-    allow_ext72: bool = False,
-    direct_ext72_out: list[dict[str, Any]] | None = None,
+    allow_ext: bool = False,
+    direct_ext_out: list[dict[str, Any]] | None = None,
+    rotation_receipt: Optional[dict[str, Any]] = None,
     binary_version: Optional[tuple[int, int, int]] = None,
 ) -> dict[str, Any]:
     """Build exact `panel.leaf` (pp/ptp) or `fullRun.leaf` (full) (`forshor.phase-leaf-price/v1`).
@@ -4907,37 +5110,63 @@ def _build_leaf_block(
         raise ValueError(f"unsupported board for uniform leaf export: {board!r}")
 
     if form == "signed_product":
-        if board == "ptp":
-            raise ValueError("R:signed-product-ptp: signed_product leaf is priced on the pp and full boards only")
         raw_attr = leaf_bill.get("attribution")
         attr = raw_attr if isinstance(raw_attr, dict) else {}
         rule_sha = sha256_canonical({"rule": SIGNED_PRODUCT_RULE, "engine": "forshor-rust"})
 
-        if board == "pp":
-            shapes_list = _normalize_signed_product_shapes(attr.get("shapes"))
+        if board in ("pp", "ptp"):
+            is_triple = board == "ptp"
+            items = leaf_bill.get("leaf_items") or attr.get("leaf_items")
+            if isinstance(items, list) and items:
+                shapes_list = []
+                for it in items:
+                    sh = it["shape"]
+                    lx, lz = int(sh[0]), int(sh[-1])
+                    sh_t = int(str(it["t_exact"]).split("/")[0])
+                    bd_t = int(it["board_t"])
+                    shapes_list.append({
+                        "lx": lx,
+                        "lz": lz,
+                        "leaves": int(it["count"]),
+                        "shellT": sh_t,
+                        "boardT": bd_t,
+                    })
+            else:
+                shapes_list = _normalize_signed_product_shapes(
+                    attr.get("shapes"), leaf_bill=leaf_bill, triple=is_triple
+                )
             if not shapes_list and compiled is not None:
-                shapes_list = _normalize_signed_product_shapes(compiled.trace_leaf_shapes_rect(2048, 2048))
+                shapes_list = _normalize_signed_product_shapes(
+                    compiled.trace_leaf_shapes_rect(geometry.PRIMARY_N, geometry.PRIMARY_N), leaf_bill=leaf_bill, triple=is_triple
+                )
             if not shapes_list:
-                raise ValueError("signed_product pp leaf requires shapes in bill attribution or compiled policy")
+                raise ValueError(f"signed_product {board} leaf requires shapes in bill attribution or compiled policy")
             shell_delta_t = sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in shapes_list)
             if shell_delta_t >= 0:
-                raise ValueError(f"signed_product pp shellDeltaT must be negative, got {shell_delta_t}")
+                raise ValueError(f"signed_product {board} shellDeltaT must be negative, got {shell_delta_t}")
             if "shell_saving_T" in attr and int(attr["shell_saving_T"]) != -shell_delta_t:
                 raise RuntimeError(
-                    f"signed_product pp shellDeltaT mismatch: shapes={-shell_delta_t} vs forshor={attr['shell_saving_T']}"
+                    f"signed_product {board} shellDeltaT mismatch: shapes={-shell_delta_t} vs forshor={attr['shell_saving_T']}"
                 )
             eff_base_t = float(base_t) if base_t is not None else (
                 float(attr["baseT"]) if "baseT" in attr else (ranked_t - shell_delta_t)
             )
-            eff_base_q = int(base_q) if base_q is not None else (
-                int(attr["baseQubits"]) if "baseQubits" in attr else (qubits - int(attr.get("extra_Q", 0)))
+            eff_base_q = (
+                qubits - int(attr.get("extra_Q", 0))
+                if is_triple
+                else (
+                    int(base_q)
+                    if base_q is not None
+                    else (int(attr["baseQubits"]) if "baseQubits" in attr else (qubits - int(attr.get("extra_Q", 0))))
+                )
             )
             extra_q = qubits - eff_base_q
-            max_charge = max(signed_product_leaf_charge(s["lx"], s["lz"]) for s in shapes_list)
-            if extra_q < 0 or extra_q > max_charge:
-                raise RuntimeError(f"signed_product pp extraQubits={extra_q} outside [0, {max_charge}]")
+            if board == "pp":
+                max_charge = max(_receipt_leaf_item(leaf_bill, s["lx"], s["lz"])[2] for s in shapes_list)
+                if extra_q < 0 or extra_q > max_charge:
+                    raise RuntimeError(f"signed_product pp extraQubits={extra_q} outside [0, {max_charge}]")
             if not math.isclose(ranked_t, eff_base_t + shell_delta_t, rel_tol=1e-9):
-                raise RuntimeError(f"signed_product pp rankedT mismatch: {ranked_t} != {eff_base_t} + {shell_delta_t}")
+                raise RuntimeError(f"signed_product {board} rankedT mismatch: {ranked_t} != {eff_base_t} + {shell_delta_t}")
             block_pp: dict[str, Any] = {
                 "schema": "forshor.phase-leaf-price/v1",
                 "form": "signed_product",
@@ -4955,7 +5184,7 @@ def _build_leaf_block(
                 },
                 "ledger": {"rule": SIGNED_PRODUCT_LEDGER_RULE},
             }
-            if extra_q > 0:
+            if extra_q > 0 or is_triple:
                 block_pp["qubits"] = eff_base_q + extra_q
             return block_pp
 
@@ -5015,12 +5244,12 @@ def _build_leaf_block(
             if hybrid["mode"] == "hrs-pp-hybrid-coherent" and "exponent" not in designed_member_slots:
                 hyb_site_list.append(("hybrid_iqft", 1, False, compiled.trace_qft_leaf_shapes(x_w)))
             for sname, calls, ctrl, hist in hyb_site_list:
-                sh_rows = _normalize_signed_product_shapes(hist)
+                sh_rows = _normalize_signed_product_shapes(hist, leaf_bill=leaf_bill)
                 per_call_delta = sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in sh_rows)
                 if per_call_delta == 0:
                     continue
                 per_call_leaves = sum(s["leaves"] for s in sh_rows)
-                max_ch = max(signed_product_leaf_charge(s["lx"], s["lz"]) for s in sh_rows)
+                max_ch = max(_receipt_leaf_item(leaf_bill, s["lx"], s["lz"])[2] for s in sh_rows)
                 sites_out[sname] = {
                     "calls": calls,
                     "controlled": ctrl,
@@ -5050,7 +5279,7 @@ def _build_leaf_block(
             if not site_entries:
                 raise ValueError("signed_product full leaf requires shell_sites in bill attribution or compiled policy")
 
-            default_rounds = int(full_run["widths"]["xW"]) if full_run is not None else 4096
+            default_rounds = int(full_run["widths"]["xW"]) if full_run is not None else int(geometry.board_sizes()[0]["rounds"])
             default_calls = {
                 "step1": default_rounds,
                 "step2": default_rounds,
@@ -5081,16 +5310,16 @@ def _build_leaf_block(
                     raise ValueError(f"signed_product site {raw_name!r} missing positive call count")
                 if "controlled" in ss_rec:
                     controlled = bool(ss_rec["controlled"])
-                shape_rows = _normalize_signed_product_shapes(ss_rec.get("shapes"))
+                shape_rows = _normalize_signed_product_shapes(ss_rec.get("shapes"), leaf_bill=leaf_bill)
                 if not shape_rows and compiled is not None and full_run is not None:
                     shape_rows = _normalize_signed_product_shapes(
-                        _trace_full_site_shapes(compiled, full_run, raw_name)
+                        _trace_full_site_shapes(compiled, full_run, raw_name), leaf_bill=leaf_bill
                     )
                 if not shape_rows:
                     raise ValueError(f"signed_product site {raw_name!r} missing leaf shapes")
                 per_call_delta = sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in shape_rows)
                 per_call_leaves = sum(s["leaves"] for s in shape_rows)
-                site_charge = max(signed_product_leaf_charge(s["lx"], s["lz"]) for s in shape_rows)
+                site_charge = max(_receipt_leaf_item(leaf_bill, s["lx"], s["lz"])[2] for s in shape_rows)
                 site_delta_t = calls * per_call_delta
                 if "saving_T" in ss_rec and int(ss_rec["saving_T"]) != -site_delta_t:
                     raise RuntimeError(
@@ -5172,9 +5401,9 @@ def _build_leaf_block(
             af_products = int(shave_ctx["products"])
             if method == "direct":
                 eps_op_rat = (Fraction(1, 2) * DELTA_EXACT[delta]) / af_rots
-                d_rec = lookup_direct_rate(eps_op_rat, allow_ext72=allow_ext72)
-                if "directExt72" in d_rec and direct_ext72_out is not None:
-                    direct_ext72_out.append(d_rec["directExt72"])
+                d_rec = lookup_direct_rate(eps_op_rat, allow_ext=allow_ext, receipt=rotation_receipt)
+                if "directExt" in d_rec and direct_ext_out is not None:
+                    direct_ext_out.append(d_rec["directExt"])
                 m_rate = float(d_rec["rate"])
                 rate_params: dict[str, Any] = {
                     "rateKind": "table",
@@ -5244,9 +5473,9 @@ def _build_leaf_block(
         rot_cnt = int(attr.get("rotations", 0))
         if method == "direct":
             eps_op_rat = Fraction(1, 2) * DELTA_EXACT[delta] / max(1, rot_cnt)
-            d_rec = lookup_direct_rate(eps_op_rat, allow_ext72=allow_ext72)
-            if "directExt72" in d_rec and direct_ext72_out is not None:
-                direct_ext72_out.append(d_rec["directExt72"])
+            d_rec = lookup_direct_rate(eps_op_rat, allow_ext=allow_ext, receipt=rotation_receipt)
+            if "directExt" in d_rec and direct_ext_out is not None:
+                direct_ext_out.append(d_rec["directExt"])
             params: dict[str, Any] = {
                 "eps": eps_val,
                 "rate": float(d_rec["rate"]),
@@ -6124,7 +6353,7 @@ def _build_af_hybrid_block(
     if not math.isclose(total_t, float(hyb_bill["T"]), rel_tol=1e-5):
         raise RuntimeError(f"afHybrid T mismatch: derived={total_t} vs forshor={hyb_bill['T']}")
 
-    tl_base = 4399 if measured else (4398 + rounds)
+    tl_base = (d + w + 4) if measured else (d + w + 3 + rounds)
     tl_peak = 0 if measured else 2
     qubits = tl_base + tl_peak
     if qubits != int(hyb_bill["Q"]):
@@ -6395,7 +6624,7 @@ def _build_shave_block(
     measured = bool(full_run and full_run.get("readout"))
     is_ptp = board == "ptp"
     is_full = board == "full"
-    n = 2048
+    n = geometry.PRIMARY_N
 
     af_hybrid = full_run.get("afHybrid") if full_run else None
     af_aqft = full_run.get("afAqft") if full_run else None
@@ -6409,6 +6638,13 @@ def _build_shave_block(
     def _maybe_admission(doc: dict[str, Any]) -> dict[str, Any]:
         if compiled.non_dyadic and product_ladder is not None:
             doc["admissionLadder"] = product_ladder
+        if compiled.has_tree and compiled.tree_ast is not None:
+            sh_levels, sh_ladder, _, _ = compiled.trace_levels_shave(n, panel_t, pp_gate_counts["rotation"])
+            doc["tree"] = {
+                "program": _ast_to_shave_program(compiled.tree_ast),
+                "irSha256": sha256_canonical({"tree": compiled.tree_wire, "policy": compiled.policy_digest, "kind": "shave_ir"}),
+                "leaves": [[len(sh_ladder) - 1, int(sh_levels[-1]["width"]), int(sh_levels[-1]["nodes"])]],
+            }
         return doc
 
     if is_ptp:
@@ -6422,9 +6658,9 @@ def _build_shave_block(
             "toffoli": pp_gate_counts["toffoli"],
             "rz": pp_gate_counts["rotation"],
         }]
-        theorem = "Shor.PTP.AF.shaved_qubits"
-        cert = "PTPPolicySubmission.correct_shave"
-        ir_schema = "forshor.ptp-policy-submission/v1"
+        theorem = "Shor.PTP.AF.shaved_tree_qubits" if compiled.has_tree else "Shor.PTP.AF.shaved_qubits"
+        cert = "PTPPolicySubmission.correct_shave_tree" if compiled.has_tree else "PTPPolicySubmission.correct_shave"
+        ir_schema = "forshor.shave-tree/v1" if compiled.has_tree else "forshor.ptp-policy-submission/v1"
         in_place_tof = pp_gate_counts["toffoli"]
         rots = pp_gate_counts["rotation"]
         eps = panel_eps
@@ -6522,8 +6758,16 @@ def _build_shave_block(
     ]
 
     if not is_full:
-        theorem = "Shor.PhaseProductLowerer.ofPolicyShaved_signedPhaseProductQubits"
-        cert = f"Shor.PhaseProductLowerer.ofPolicyShaved (2n: {theorem})"
+        theorem = (
+            "Shor.PhaseProductLowerer.ofTreeShaved_signedPhaseProductQubits"
+            if compiled.has_tree
+            else "Shor.PhaseProductLowerer.ofPolicyShaved_signedPhaseProductQubits"
+        )
+        cert = (
+            f"Shor.PhaseProductLowerer.ofTreeShaved (2n: {theorem})"
+            if compiled.has_tree
+            else f"Shor.PhaseProductLowerer.ofPolicyShaved (2n: {theorem})"
+        )
         in_place_tof = pp_gate_counts["toffoli"]
         rots = pp_gate_counts["rotation"]
         eps = panel_eps
@@ -6536,7 +6780,7 @@ def _build_shave_block(
             "claim": "counted-in-python-checked-against-lean-ir",
             "board": "pp",
             "certificate": cert,
-            "schema": "forshor.shave/v2",
+            "schema": "forshor.shave-tree/v1" if compiled.has_tree else "forshor.shave/v2",
             "roots": roots,
         }
         pp_shave: dict[str, Any] = {
@@ -6631,7 +6875,11 @@ def _build_shave_block(
     else:
         syn_str = "ross-selinger"
 
-    exp_bits = int((full_bill.get("widths") or {}).get("xW") or (full_run.get("widths") or {}).get("xW") or 4096)
+    exp_bits = int(
+        (full_bill.get("widths") or {}).get("xW")
+        or (full_run.get("widths") or {}).get("xW")
+        or geometry.board_sizes()[0]["rounds"]
+    )
     base_j5_doc = full_run["readout"] if measured else full_run
     q_rs_base = int(base_j5_doc["qubits"])
     shave_label = "ancilla-free PhaseProduct arithmetic" + (", plus one measured ancilla" if channel else "")
@@ -6639,7 +6887,7 @@ def _build_shave_block(
         "label": "kernel-checked",
         "package": "P-AF7b",
         "theorems": [proof_theorem],
-        "states": f"J5 ancilla-free reference circuit ({readout_str}): {q_rs_base} qubits at n = 2048",
+        "states": f"J5 ancilla-free reference circuit ({readout_str}): {q_rs_base} qubits at n = {n}",
     }
 
     full_sites_checked = [
@@ -7125,7 +7373,7 @@ def _build_product_panel_core(
     requires it."""
     req = compiled.request
     req_widths = req.get("widths") or req.get("operand_widths")
-    n = int(max(req_widths)) if isinstance(req_widths, list) and req_widths else 2048
+    n = int(max(req_widths)) if isinstance(req_widths, list) and req_widths else geometry.PRIMARY_N
     exact_widths = bool(req.get("exact_widths", True))
 
     if is_extended_product:
@@ -7427,7 +7675,7 @@ def _build_verification(
             "stoCommit": model["sto"]["commit"],
             "forshorPin": model["forshor"]["pin"],
         }
-        if compiled.has_tree and not compiled.shave and not is_ptp:
+        if compiled.has_tree:
             sto_mirror: dict[str, Any] = {
                 "harness": "forshor_tree_check",
                 "widths": "exact",
@@ -7443,7 +7691,7 @@ def _build_verification(
                         "TreePolicyWidths.widths",
                     ],
                     "statement": "Shor.Board.tableObligation (Shor.ShorTreeSubmission.policy TreePolicySubmission.policy) = true",
-                    "width": 2048,
+                    "width": geometry.PRIMARY_N,
                     "widthsModuleSha256": compiled.widths_module_sha256,
                 },
             }
@@ -7465,7 +7713,7 @@ def _build_verification(
                             "PTPPolicySubmission.board_ladder",
                         ],
                         "statement": "PTPPolicySubmission.policy.check = true",
-                        "width": 2048,
+                        "width": geometry.PRIMARY_N,
                         "exactLadder": product_ladder,
                         "ladderModuleSha256": sha256_canonical(product_ladder),
                     },
@@ -7486,7 +7734,7 @@ def _build_verification(
                             "PolicySubmission.board_ladder",
                         ],
                         "statement": "Shor.Board.obligation PolicySubmission.policy.policy = true",
-                        "width": 2048,
+                        "width": geometry.PRIMARY_N,
                         "exactLadder": product_ladder,
                         "ladderModuleSha256": sha256_canonical(product_ladder),
                     },
@@ -7573,7 +7821,7 @@ def build_forshor_rust_model(
         "qualtran": {"version": "0.8.0.dev0", "source": "vendored"},
         "widthRule": "exact",
         "negation": "incrementer",
-        "n": 2048,
+        "n": geometry.PRIMARY_N,
         "rotation": {
             "synthesis": "Ross-Selinger measured mean, 3.075*log2(1/eps) + 0.86",
             "fraction": 0.5,
@@ -7714,6 +7962,8 @@ def _is_standalone_only_pp_request(req: dict[str, Any]) -> bool:
         return True
     if isinstance(req.get("overflow"), list):
         return True
+    if req.get("overflow") == "shave" and "tree" in req:
+        return True
     if any(k in req for k in ("forest", "trees", "widths", "operand_widths", "controlled", "control", "masked")):
         return True
     if any(k in req for k in ("tap_merge", "u4_merge", "cnot_taps", "cnot_mode", "external_borrow", "kick_form")):
@@ -7773,8 +8023,6 @@ def _needs_compose_route(submission_doc: dict[str, Any], submitted: Optional[dic
     if isinstance(leaf, dict) and leaf.get("form") in ("hwp", "load_free_leaf_p"):
         return True
     prim = sub.get("submitted_primitive")
-    if isinstance(prim, dict) and prim.get("backend") in ("adaptive-b3", "adaptiveB3"):
-        return True
     if _has_extended_hrs_cuts(sub):
         return True
 
@@ -7796,7 +8044,7 @@ def _needs_compose_route(submission_doc: dict[str, Any], submitted: Optional[dic
         has_kick = any(isinstance(v, dict) and v.get("backend") == "selective_kick" for v in pp_steps.values())
         has_cat_qft = any(isinstance(v, dict) and v.get("backend") == "catalytic" for v in qft_map.values())
         has_non_rot_leaf = isinstance(leaf, dict) and leaf.get("form") != "rotations"
-        has_prim = isinstance(prim, dict)
+        has_prim = isinstance(prim, dict) and prim.get("backend") not in ("catalytic-b2", "catalyticB2", "adaptive-b3", "adaptiveB3")
         if has_cat_step or has_kick or has_cat_qft or has_non_rot_leaf or has_prim:
             return True
     return False
@@ -7807,62 +8055,100 @@ def _delta_to_pool_ppb(delta: str) -> int:
     return int(frac * Fraction(_BILLION, 2))
 
 
-#: The Order Finding board's one instance: n = 2048 (`yW` 2048, `workW` 2347, `xW` 2n = 4096 rounds from
-#: ForShor-Rust v1.1.1; 4095 rounds on v1.1.0). Every order-finding design is priced at these sizes.
-BOARD_SIZES: tuple[dict[str, int], ...] = ({"n": 2048, "work": 2347, "rounds": 4096},)
-LEGACY_V110_BOARD_SIZES: tuple[dict[str, int], ...] = ({"n": 2048, "work": 2347, "rounds": 4095},)
+#: The Order Finding board's one instance: n = 2048 (derived from `geometry.board_sizes()`).
+BOARD_SIZES: tuple[dict[str, int], ...] = tuple(geometry.board_sizes())
+LEGACY_V110_BOARD_SIZES: tuple[dict[str, int], ...] = ({"n": geometry.PRIMARY_N, "work": geometry.PRIMARY_WORK, "rounds": geometry.LEGACY_BOARD_ROUNDS},)
 V111_BOARD_SIZES: tuple[dict[str, int], ...] = BOARD_SIZES
 SIZES_NOT_BOARD = "sizes_not_board"
 ERROR_BUDGET_CODE = "error_budget_exceeded"
 
 
-def board_sizes(binary_version: Optional[tuple[int, int, int]] = None) -> list[dict[str, int]]:
-    """A fresh copy of the board's `sizes` (4096 rounds on ForShor-Rust >= v1.1.1 / default; 4095 rounds on < v1.1.1)."""
-    src = LEGACY_V110_BOARD_SIZES if (binary_version is not None and binary_version < (1, 1, 1)) else BOARD_SIZES
-    return [dict(s) for s in src]
+def board_sizes(
+    binary: Optional[Path | tuple[int, int, int]] = None,
+    *,
+    binary_version: Optional[tuple[int, int, int]] = None,
+) -> list[dict[str, int]]:
+    """A fresh copy of the board's `sizes` (from `geometry.board_sizes`)."""
+    return geometry.board_sizes(binary, binary_version=binary_version)
 
 
 def sizes_are_board(
     sizes: Any,
     *,
+    binary: Optional[Path] = None,
     binary_version: Optional[tuple[int, int, int]] = None,
     allow_legacy_v110: bool = False,
 ) -> bool:
-    if not isinstance(sizes, list) or len(sizes) != 1 or not isinstance(sizes[0], dict):
-        return False
-    if binary_version is not None:
-        want = LEGACY_V110_BOARD_SIZES[0] if binary_version < (1, 1, 1) else BOARD_SIZES[0]
-        return sizes[0] == want
-    if allow_legacy_v110:
-        return sizes[0] == BOARD_SIZES[0] or sizes[0] == LEGACY_V110_BOARD_SIZES[0]
-    return sizes[0] == BOARD_SIZES[0]
+    return geometry.sizes_are_board(sizes, binary=binary, binary_version=binary_version, allow_legacy_v110=allow_legacy_v110)
 
 
 #: The PhaseProduct and PhaseTripleProduct boards score operands of n = 2048 bits each (`intake_rust.BOARD_OPERAND_WIDTH`).
-PRODUCT_BOARD_OPERAND_WIDTH = 2048
+PRODUCT_BOARD_OPERAND_WIDTH = geometry.PRIMARY_N
 BOARD_INSTANCE_CODE = "not_board_instance"
+GEOMETRY_INSTANCE_CODE = "not_geometry_instance"
 
 
 def product_operands_are_board(request: Any, board: str) -> bool:
     """The harness's own reading of a pp/ptp request's operand widths: absent, or exactly the board's (2048 per operand)."""
+    return product_operands_match_n(request, board, PRODUCT_BOARD_OPERAND_WIDTH)
+
+
+def product_operands_match_n(request: Any, board: str, n: int) -> bool:
+    """True when `request` declares `widths` (or `operand_widths`) equal to `[n]*k` (or omits them when `n == PRIMARY_N`)."""
     if not isinstance(request, dict):
         return False
     widths = request.get("widths", request.get("operand_widths"))
     if widths is None:
-        return True
+        return n == PRODUCT_BOARD_OPERAND_WIDTH
     want = 3 if board == "ptp" else 2
     return isinstance(widths, list) and len(widths) == want and all(
-        type(w) is int and w == PRODUCT_BOARD_OPERAND_WIDTH for w in widths)
+        type(w) is int and w == n for w in widths)
+
+
+def require_geometry_instance(payload: Any, result: Any, n: int = PRODUCT_BOARD_OPERAND_WIDTH) -> None:
+    """Require that `payload` and `result` represent the standard geometry instance at width `n`."""
+    if not isinstance(payload, dict) or not isinstance(result, dict):
+        return
+    board = payload.get("board")
+    if board in ("pp", "ptp"):
+        derived = product_operands_match_n(payload.get("request"), board, n)
+        flag = result.get("geometry_instance")
+        if flag is not None:
+            if type(flag) is not bool:
+                raise RuntimeError(f"{board} reply carries a malformed geometry_instance {flag!r}")
+            if flag != derived:
+                raise RuntimeError(f"{board} reply says geometry_instance={flag} but the request's widths read {derived}")
+        if not (derived if flag is None else flag):
+            raise ValueError(f"{GEOMETRY_INSTANCE_CODE}: {board} reply at n={n} is not a geometry instance")
+    elif board == "full":
+        sizes = payload.get("sizes")
+        derived = sizes is None if n == PRODUCT_BOARD_OPERAND_WIDTH else geometry.sizes_match_n(sizes, n)
+        flag = result.get("geometry_instance")
+        if flag is not None:
+            if type(flag) is not bool:
+                raise RuntimeError(f"full reply carries a malformed geometry_instance {flag!r}")
+            if not flag:
+                raise ValueError(f"{GEOMETRY_INSTANCE_CODE}: full reply at n={n} has geometry_instance=False")
+        elif not derived:
+            raise ValueError(f"{GEOMETRY_INSTANCE_CODE}: full request at n={n} is not a geometry instance")
+    elif board == "compose":
+        evals = result.get("evaluations")
+        if not isinstance(evals, list) or not evals:
+            return
+        derived = geometry.sizes_match_n(payload.get("sizes"), n)
+        for i, ev in enumerate(evals):
+            flag = ev.get("geometry_instance") if isinstance(ev, dict) else None
+            if flag is not None:
+                if type(flag) is not bool:
+                    raise RuntimeError(f"compose evaluation {i} carries a malformed geometry_instance {flag!r}")
+                if flag != derived:
+                    raise RuntimeError(f"compose evaluation {i} says geometry_instance={flag} but the request's sizes read {derived}")
+            if not (derived if flag is None else flag):
+                raise ValueError(f"{GEOMETRY_INSTANCE_CODE}: compose evaluation {i} at n={n} is not a geometry instance")
 
 
 def require_board_instance(payload: Any, result: Any, *, binary_version: Optional[tuple[int, int, int]] = None) -> None:
-    """Every reply the exporter publishes from must be for the board's own instance.
-
-    ForShor-Rust >= v1.1.0 prices any size and says, in its own reply, whether the request was the board's instance:
-    `board_operands` on a pp/ptp product reply (2048-bit operands) and `order_finding_board` on each compose
-    evaluation (n 2048, work 2347, 4096 rounds). Those flags decide. The harness's own reading of the request
-    (`product_operands_are_board`, `sizes_are_board`) is kept as a cross-check: a disagreement aborts the export, and a
-    reply from a binary without the flags (pre-v1.1.0) is judged by that reading alone."""
+    """Every reply the exporter publishes from must be for the board's own instance."""
     if not isinstance(payload, dict) or not isinstance(result, dict):
         return
     board = payload.get("board")
@@ -7892,6 +8178,7 @@ def require_board_instance(payload: Any, result: Any, *, binary_version: Optiona
             if not (derived if flag is None else flag):
                 raise ValueError(f"{BOARD_INSTANCE_CODE}: the Order Finding board scores the instance {list(BOARD_SIZES)} "
                                  f"only; compose evaluation {i} is for another size")
+    require_geometry_instance(payload, result, PRODUCT_BOARD_OPERAND_WIDTH)
 
 
 def board_instance_runner(call: "CliRunner") -> "CliRunner":
@@ -7901,6 +8188,183 @@ def board_instance_runner(call: "CliRunner") -> "CliRunner":
         require_board_instance(payload, res, binary_version=forshor_binary_version(binary))
         return env, res
     return _run
+
+
+def scaling_panels(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Group per-`(board, n, delta)` scaling rows into panels keyed by `f"{board}-{n}-{delta}"`."""
+    panels: dict[str, dict[str, Any]] = {}
+    for entry in rows:
+        board = str(entry["board"])
+        n = int(entry["n"])
+        delta = str(entry["delta"])
+        key = f"{board}-{n}-{delta}"
+        row_obj = dict(entry["row"]) if isinstance(entry.get("row"), dict) else {
+            k: v for k, v in entry.items() if k not in ("panel",)
+        }
+        row_obj["n"] = n
+        row_obj.setdefault("board", board)
+        row_obj.setdefault("delta", delta)
+        if key not in panels:
+            panels[key] = {
+                "board": board,
+                "n": n,
+                "delta": delta,
+                "rows": [],
+            }
+        panels[key]["rows"].append(row_obj)
+    return dict(sorted(panels.items()))
+
+
+def _export_scaling_rows(
+    submission_doc: dict[str, Any],
+    *,
+    binary: Path,
+    raw_call_cli: "CliRunner",
+    catalog_path: Optional[Path],
+    boards: list[str],
+    deltas_by_board: dict[str, list[str]],
+    eff_head_sha: str,
+    row_name: str,
+    submitted_at: str,
+    pr_url: str,
+    trust: dict[str, str],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Price declared `widths_n` across `(board, delta)` without ever refusing the primary evaluation."""
+    raw_widths = submission_doc.get("widths_n")
+    if not raw_widths:
+        return [], False
+    widths_n = geometry.validate_widths_n(raw_widths, "widths_n")
+    eff_bin = binary if raw_call_cli is run_forshor_clean else None
+    out_rows: list[dict[str, Any]] = []
+    any_priced = False
+    raw_board = submission_doc["board"]
+    raw_sub = submission_doc.get("submitted") or {}
+    is_compose = raw_board == "compose" or _needs_compose_route(submission_doc, raw_sub)
+
+    for n in widths_n:
+        for b in boards:
+            for delta in deltas_by_board.get(b, ()):
+                try:
+                    if b in ("pp", "ptp"):
+                        req = dict(submission_doc["request"])
+                        req.pop("operand_widths", None)
+                        req["widths"] = [n] * (3 if b == "ptp" else 2)
+                        sub_norm = normalize_uniform_leaf(raw_sub, req["mode"])
+                        cli_req: dict[str, Any] = {
+                            "board": b,
+                            "request": req,
+                            "submitted": {
+                                k: v for k, v in sub_norm.items()
+                                if k in ("submitted_phase_leaf", "submitted_primitive")
+                            },
+                        }
+                        if delta != "1e-2":
+                            cli_req["delta"] = delta
+                    elif is_compose:
+                        cli_req = _build_compose_cli_request(
+                            submission_doc, delta, binary=eff_bin, n_override=n
+                        )
+                    else:
+                        req = dict(submission_doc["request"])
+                        req.pop("widths", None)
+                        req.pop("operand_widths", None)
+                        sub_norm = normalize_uniform_leaf(raw_sub, req["mode"])
+                        cli_req = {
+                            "board": "full",
+                            "request": req,
+                            "submitted": sub_norm,
+                            "sizes": geometry.sizes_for_n(n, binary=eff_bin),
+                        }
+                        if "phaseProductEntry" in submission_doc:
+                            cli_req["phaseProductEntry"] = submission_doc["phaseProductEntry"]
+                        else:
+                            cli_req["experiment"] = True
+                        if "power_order" in submission_doc:
+                            cli_req["power_order"] = submission_doc["power_order"]
+                        if delta != "1e-2":
+                            cli_req["delta"] = delta
+
+                    env, res = raw_call_cli(binary, cli_req, catalog_path)
+                    require_geometry_instance(cli_req, res, n)
+                    if cli_req["board"] == "compose":
+                        inst = res["evaluations"][0]["instances"][0]
+                        q_val = int(inst.get("Q_live", inst["Q"]))
+                        price = inst.get("price") or {}
+                        t_val = float(
+                            price["T_model"]
+                            if price.get("T_model") is not None
+                            else (inst.get("charges") or {}).get("base_T", 0)
+                        )
+                    else:
+                        bill = res["bill"]
+                        q_val = int(bill["Q"])
+                        t_val = float(bill["T"])
+                    any_priced = True
+                    out_rows.append({
+                        "board": b,
+                        "n": n,
+                        "delta": delta,
+                        "row": {
+                            "rowId": eff_head_sha,
+                            "origin": "submission",
+                            "name": row_name,
+                            "n": n,
+                            "board": b,
+                            "delta": delta,
+                            "qubits": q_val,
+                            "T": t_val,
+                            "createdAt": submitted_at,
+                            "pullRequestUrl": pr_url,
+                            "submissionId": eff_head_sha,
+                            "trust": trust,
+                            "rankEligible": False,
+                        },
+                    })
+                except ForShorRefusal as exc:
+                    ref_obj = exc.refusal_object or geometry.refusal_for(exc.reason or exc.code)
+                    out_rows.append({
+                        "board": b,
+                        "n": n,
+                        "delta": delta,
+                        "row": {
+                            "rowId": eff_head_sha,
+                            "origin": "submission",
+                            "name": row_name,
+                            "n": n,
+                            "board": b,
+                            "delta": delta,
+                            "status": "refused",
+                            "refusal": ref_obj,
+                            "createdAt": submitted_at,
+                            "pullRequestUrl": pr_url,
+                            "submissionId": eff_head_sha,
+                            "rankEligible": False,
+                        },
+                    })
+                except Exception as exc:  # noqa: BLE001
+                    code = str(exc).split(":", 1)[0].strip() if ":" in str(exc) else "scaling_panel_refused"
+                    ref_obj = geometry.refusal_for(code)
+                    ref_obj["message"] = str(exc)
+                    out_rows.append({
+                        "board": b,
+                        "n": n,
+                        "delta": delta,
+                        "row": {
+                            "rowId": eff_head_sha,
+                            "origin": "submission",
+                            "name": row_name,
+                            "n": n,
+                            "board": b,
+                            "delta": delta,
+                            "status": "refused",
+                            "refusal": ref_obj,
+                            "createdAt": submitted_at,
+                            "pullRequestUrl": pr_url,
+                            "submissionId": eff_head_sha,
+                            "rankEligible": False,
+                        },
+                    })
+    return out_rows, any_priced
 
 
 def error_cap_ppb(delta: str) -> int:
@@ -8263,24 +8727,29 @@ def _build_compose_cli_request(
     submission_doc: dict[str, Any],
     delta: str,
     *,
+    binary: Optional[Path] = None,
     binary_version: Optional[tuple[int, int, int]] = None,
+    n_override: Optional[int] = None,
 ) -> dict[str, Any]:
     """Build canonical `ForShor-Rust` `board: "compose"` wire JSON for `delta`."""
     if submission_doc.get("board") == "compose":
         cli: dict[str, Any] = {
             k: v
             for k, v in submission_doc.items()
-            if k not in _WRAPPER_ONLY_KEYS and k not in ("delta", "phaseProductEntry", "experiment", "parity_iqft")
+            if k not in _WRAPPER_ONLY_KEYS and k not in ("delta", "widths_n", "phaseProductEntry", "experiment", "parity_iqft")
         }
         if "parity_iqft" in submission_doc and "iqft" not in cli:
             cli["iqft"] = submission_doc["parity_iqft"]
         if delta != submission_doc.get("delta", "1e-2") or "pool_ppb" not in cli:
             cli["pool_ppb"] = compose_pool_ppb(submission_doc, delta, _fixed_reserved_fraction(submission_doc))
+        if n_override is not None:
+            cli["sizes"] = geometry.sizes_for_n(n_override, binary=binary)
+            return cli
         if "sizes" not in cli:
-            cli["sizes"] = board_sizes(binary_version)
-        elif sizes_are_board(cli["sizes"], allow_legacy_v110=(binary_version is not None)):
-            cli["sizes"] = board_sizes(binary_version)
-        if not sizes_are_board(cli["sizes"], binary_version=binary_version):
+            cli["sizes"] = board_sizes(binary=binary, binary_version=binary_version)
+        elif sizes_are_board(cli["sizes"], binary=binary, allow_legacy_v110=(binary is not None or binary_version is not None)):
+            cli["sizes"] = board_sizes(binary=binary, binary_version=binary_version)
+        if not sizes_are_board(cli["sizes"], binary=binary, binary_version=binary_version):
             raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
         return cli
 
@@ -8291,12 +8760,15 @@ def _build_compose_cli_request(
     sub = normalize_uniform_leaf(raw_sub, req["mode"])
     readout = sub.get("submitted_readout", "coherent")
     power_order = submission_doc.get("power_order") or ("descending" if readout == "semiclassical" else "ascending")
-    sizes = list(submission_doc.get("sizes") or board_sizes(binary_version))
-    if sizes_are_board(sizes, allow_legacy_v110=(binary_version is not None)):
-        sizes = board_sizes(binary_version)
-    if not sizes_are_board(sizes, binary_version=binary_version):
-        raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
-    primary_n = int(sizes[0].get("n", 2048)) if sizes and isinstance(sizes[0], dict) and "n" in sizes[0] else 2048
+    if n_override is not None:
+        sizes = geometry.sizes_for_n(n_override, binary=binary)
+    else:
+        sizes = list(submission_doc.get("sizes") or board_sizes(binary=binary, binary_version=binary_version))
+        if sizes_are_board(sizes, binary=binary, allow_legacy_v110=(binary is not None or binary_version is not None)):
+            sizes = board_sizes(binary=binary, binary_version=binary_version)
+        if not sizes_are_board(sizes, binary=binary, binary_version=binary_version):
+            raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
+    primary_n = int(sizes[0].get("n", PRODUCT_BOARD_OPERAND_WIDTH)) if sizes and isinstance(sizes[0], dict) and "n" in sizes[0] else PRODUCT_BOARD_OPERAND_WIDTH
 
     cli = {
         "board": "compose",
@@ -8392,13 +8864,13 @@ def _build_compose_cli_request(
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
         if "modulus" not in tr:
-            tr["modulus"] = PHASE_INSTANCE_N_STR if primary_n == 2048 else str((1 << primary_n) - 1)
+            tr["modulus"] = PHASE_INSTANCE_N_STR if primary_n == PRODUCT_BOARD_OPERAND_WIDTH else str((1 << primary_n) - 1)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
         if has_ctrl and "base" not in tr and "bases" not in tr:
-            tr["base"] = PHASE_INSTANCE_A_STR if primary_n == 2048 else "2"
+            tr["base"] = PHASE_INSTANCE_A_STR if primary_n == PRODUCT_BOARD_OPERAND_WIDTH else "2"
         cli["transforms"] = tr
 
     if "submitted_primitive" in sub:
@@ -8580,6 +9052,7 @@ def _site_compose_spec(
     delta: str,
     rotations: int,
     compiled: Optional["CompiledPolicy"] = None,
+    rotation_receipt: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """The published `composeSpec` of a compose-priced order-finding panel, in the site's strict schema."""
     spec: dict[str, Any] = {"schema": COMPOSE_SPEC_SCHEMA}
@@ -8612,11 +9085,16 @@ def _site_compose_spec(
     syn_val = cli_req.get("synthesis")
     uses_direct = syn_val == "direct" or (isinstance(syn_val, dict) and any(v == "direct" for v in syn_val.values()))
     if uses_direct and rotations > 0 and delta in DELTA_EXACT:
-        eps_op_comp = (Fraction(1, 2) * DELTA_EXACT[delta]) / rotations
+        pool_frac = (
+            Fraction(int(cli_req["pool_ppb"]), _BILLION)
+            if isinstance(cli_req.get("pool_ppb"), int) and cli_req["pool_ppb"] > 0
+            else Fraction(1, 2) * DELTA_EXACT[delta]
+        )
+        eps_op_comp = pool_frac / rotations
         if eps_op_comp * 2 < Fraction(1, 1 << 56):
-            d_comp = lookup_direct_rate(eps_op_comp, allow_ext72=True)
-            if "directExt72" in d_comp:
-                spec["directExt72"] = d_comp["directExt72"]
+            d_comp = lookup_direct_rate(eps_op_comp, allow_ext=True, receipt=rotation_receipt)
+            if "directExt" in d_comp:
+                spec["directExt"] = d_comp["directExt"]
     if compiled is not None:
         certs = []
         for i, band in enumerate(compiled.request.get("bands") or []):
@@ -8666,20 +9144,24 @@ def _build_compose_panel(
     eps = 0.5 * DELTA_VALUES[delta] / rotations if rotations > 0 else 0.0
     ts_per_rot = (t_model - float(base_t)) / rotations if rotations > 0 else 0.0
 
+    n_inst = int((cli_req.get("sizes") or [{}])[0].get("n", PRODUCT_BOARD_OPERAND_WIDTH))
     if compiled is not None:
         if compiled.has_tree and not compiled.shave:
-            ladder, ladder_label, _, _ = compiled.trace_tree_ladder(2048)
+            ladder, ladder_label, _, _ = compiled.trace_tree_ladder(n_inst)
         else:
-            ladder, ladder_label, _ = compiled.trace_ladder(2048)
+            ladder, ladder_label, _ = compiled.trace_ladder(n_inst)
         tables = compiled.tables
         bands = compiled.bands_list(set())
     else:
-        ladder = [{"width": 2048, "k": None}]
+        ladder = [{"width": n_inst, "k": None}]
         ladder_label = "compose"
         tables = []
         bands = []
 
-    compose_spec = _site_compose_spec(cli_req, delta=delta, rotations=rotations, compiled=compiled)
+    compose_spec = _site_compose_spec(
+        cli_req, delta=delta, rotations=rotations, compiled=compiled,
+        rotation_receipt=inst if "rotation_price" in inst else compose_res,
+    )
     plan_sha = str(compose_res.get("plan_sha256") or sha256_canonical(cli_req))
     # The order-finding run's ranked price on the Order Finding board (the row's T and Q), exactly as ForShor-Rust priced it.
     compose_spec["price"] = {
@@ -8721,7 +9203,7 @@ def _build_compose_panel(
         "leafShare": 1.0,
         "widthRule": "ForShor-Rust compose contract widths",
         "widths": "exact",
-        "window": [leaf_w, 2048],
+        "window": [leaf_w, n_inst],
         "agree": True,
         "engine2T": t_model,
         "qubits": q_live,
@@ -8919,6 +9401,7 @@ def export_publish_request(
     rust_release: Optional[dict[str, str]] = None,
     sealed_deltas: Optional[dict[str, list[str]]] = None,
     skipped_boards: Optional[list[dict[str, Any]]] = None,
+    derived_from: Optional[str] = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run `forshor --clean --envelope-v2` and produce `(publish_request_v2, signed_sidecar)`.
 
@@ -9050,7 +9533,8 @@ def export_publish_request(
         first_env: Optional[dict[str, Any]] = None
         live_ir_sha: Optional[str] = None
 
-        if catalytic_cutoff_keeps_no_leaf(binary, _build_compose_cli_request(submission_doc, "1e-2", binary_version=binary_version), catalog_path, call_cli):
+        eff_bin = binary if runner is None else None
+        if catalytic_cutoff_keeps_no_leaf(binary, _build_compose_cli_request(submission_doc, "1e-2", binary=eff_bin, binary_version=binary_version), catalog_path, call_cli):
             raise ValueError(CATALYTIC_CUTOFF_REFUSAL)
 
         for b in boards:
@@ -9064,7 +9548,7 @@ def export_publish_request(
                 # same, `price_compose_fitting_pool`); a fanned-out delta that still does not fit is not published; the
                 # declared delta is refused.
                 cli_req, env, res, ceiling, refit = price_compose_fitting_pool(
-                    submission_doc, delta, _build_compose_cli_request(submission_doc, delta, binary_version=binary_version),
+                    submission_doc, delta, _build_compose_cli_request(submission_doc, delta, binary=eff_bin, binary_version=binary_version),
                     lambda req: call_cli(binary, req, catalog_path))
                 # Owner ruling (2026-12-26): the verdict is exact, the ledger's exact total strictly below delta / 2 (and
                 # within a declared limit_ppb); a reply without an exact ledger is held to its whole-ppb ceiling.
@@ -9220,9 +9704,9 @@ def export_publish_request(
                 )
                 core["title"] = title
                 if compiled_opt.has_tree and not is_shave:
-                    core["tree"] = compiled_opt.build_policy_tree(2048)
+                    core["tree"] = compiled_opt.build_policy_tree(PRODUCT_BOARD_OPERAND_WIDTH)
                 if is_sliced and not is_shave:
-                    core["slicedAdd"] = _build_panel_sliced_add(compiled_opt, prod_law, 2048)
+                    core["slicedAdd"] = _build_panel_sliced_add(compiled_opt, prod_law, PRODUCT_BOARD_OPERAND_WIDTH)
                 if is_scratch:
                     if prod_board not in one_qubit_cache:
                         _, r1 = call_cli(
@@ -9293,6 +9777,10 @@ def export_publish_request(
         }
         if eff_primitive_from is not None:
             submission_obj["primitiveFrom"] = eff_primitive_from
+        if derived_from is not None:
+            if not COMMIT_RE.fullmatch(derived_from):
+                raise ValueError(f"derived_from must be 40 lowercase hex chars, got {derived_from!r}")
+            submission_obj["derivedFrom"] = derived_from
         if is_sliced:
             submission_obj["adder"] = "sliced"
         if is_scratch:
@@ -9328,6 +9816,21 @@ def export_publish_request(
             "submission": submission_obj,
             "priced": priced,
         }
+        sc_rows, sc_any = _export_scaling_rows(
+            submission_doc,
+            binary=binary,
+            raw_call_cli=runner or run_forshor_clean,
+            catalog_path=catalog_path,
+            boards=boards,
+            deltas_by_board=deltas_by_board,
+            eff_head_sha=eff_head_sha,
+            row_name=row_name,
+            submitted_at=submitted_at,
+            pr_url=pr_url,
+            trust=trust,
+        )
+        if sc_any:
+            publish_request["scaling"] = scaling_panels(sc_rows)
         assert_firewall_clean(publish_request, allow_rust_v21_edition=True)
         pub_sha = sha256_canonical(publish_request)
         first_entry = sidecar_entries[0] if sidecar_entries else {}
@@ -9425,9 +9928,9 @@ def export_publish_request(
     title = submission_doc.get("title") or f"ForShor-Rust {req_mode} submission"
     compiled = CompiledPolicy(request, title=title)
     if compiled.has_tree and not is_shave:
-        product_ladder, _, _, _ = compiled.trace_tree_ladder(2048)
+        product_ladder, _, _, _ = compiled.trace_tree_ladder(PRODUCT_BOARD_OPERAND_WIDTH)
     else:
-        product_ladder, _, _ = compiled.trace_ladder(2048)
+        product_ladder, _, _ = compiled.trace_ladder(PRODUCT_BOARD_OPERAND_WIDTH)
 
     eff_head_sha = head_sha or sha256_canonical({
         "board": raw_board,
@@ -9552,7 +10055,15 @@ def export_publish_request(
         rust_meta=rust_meta_opt,
     )
     trust = _trust_of(verification)
-    shave_digest = shave_point_digest(compiled.policy_json) if is_shave else None
+    if is_shave:
+        base_shave_digest = shave_point_digest(compiled.policy_json)
+        shave_digest = (
+            sha256_canonical({"bands": base_shave_digest, "tree": _ast_to_shave_program(compiled.tree_ast)})
+            if compiled.has_tree and compiled.tree_ast is not None
+            else base_shave_digest
+        )
+    else:
+        shave_digest = None
 
     priced = []
     archive_comparator: dict[str, Any] | None = None
@@ -9624,9 +10135,9 @@ def export_publish_request(
                 gate_law=bill_law,
             )
             if compiled.has_tree and not is_shave:
-                panel["tree"] = compiled.build_policy_tree(2048)
+                panel["tree"] = compiled.build_policy_tree(PRODUCT_BOARD_OPERAND_WIDTH)
             if is_sliced and not is_shave:
-                panel["slicedAdd"] = _build_panel_sliced_add(compiled, bill_law, 2048)
+                panel["slicedAdd"] = _build_panel_sliced_add(compiled, bill_law, PRODUCT_BOARD_OPERAND_WIDTH)
 
             detail_path = f"/results/v2/e/{epoch}/policies/{eff_head_sha}/{b}-{delta}.json"
 
@@ -9673,7 +10184,7 @@ def export_publish_request(
                     row_t_kind = "expected"
 
                 if has_leaf:
-                    pp_ext72: list[dict[str, Any]] = []
+                    pp_ext: list[dict[str, Any]] = []
                     lf_decl = submitted["submitted_phase_leaf"]
                     leaf_req: dict[str, Any] = {
                         "board": b,
@@ -9706,8 +10217,9 @@ def export_publish_request(
                                 "extra": extra_q,
                                 "products": int(panel["gateCounts"]["rotation"]),
                             },
-                            allow_ext72=is_v21,
-                            direct_ext72_out=pp_ext72,
+                            allow_ext=is_v21,
+                            direct_ext_out=pp_ext,
+                            rotation_receipt=l_res,
                             binary_version=binary_version,
                         )
                         panel["leaf"] = leaf_blk
@@ -9724,8 +10236,9 @@ def export_publish_request(
                             base_t=float(panel["T"]),
                             base_q=int(panel["qubits"]),
                             panel=panel,
-                            allow_ext72=is_v21,
-                            direct_ext72_out=pp_ext72,
+                            allow_ext=is_v21,
+                            direct_ext_out=pp_ext,
+                            rotation_receipt=l_res,
                             binary_version=binary_version,
                         )
                         panel["leaf"] = leaf_blk
@@ -9733,8 +10246,8 @@ def export_publish_request(
                         row_q = int(leaf_blk.get("qubits", row_q))
                         if leaf_blk["tKind"] == "expected":
                             row_t_kind = "expected"
-                    if is_v21 and pp_ext72:
-                        _attach_direct_ext72(panel, pp_ext72)
+                    if is_v21 and pp_ext:
+                        _attach_direct_ext(panel, pp_ext)
 
                 if compiled.has_tree and b == "pp" and not is_shave:
                     if (
@@ -9861,6 +10374,24 @@ def export_publish_request(
                 active_base = fk_blk
                 row_t = float(fk_blk["rankedT"])
                 row_q = int(fk_blk["qubits"])
+
+            if af_primitive and _af_primitive_backend(submitted) == "adaptive-b3":
+                af_b3_sel = dict(submitted["submitted_primitive"])
+                af_b3_req: dict[str, Any] = {"board": "full", "request": request, "experiment": True,
+                                             "submitted": {"submitted_primitive": af_b3_sel}}
+                if delta != "1e-2":
+                    af_b3_req["delta"] = delta
+                fb3_env, fb3_res = call_cli(binary, af_b3_req, catalog_path)
+                sidecar_entries.append(_sidecar_entry("full", delta, "af_run_b3_overlay", fb3_env, fb3_res))
+                fb3_bill = fb3_res["bill"]
+                if int((fb3_bill.get("primitive") or {}).get("kick_sites", fb3_bill.get("kick_sites", 0))) > 0:
+                    archive_primitive = {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "adaptive-b3"}
+                    fp_b3 = build_full_b3_primitive_block(fb3_bill, delta)
+                    full_run["primitive"] = fp_b3
+                    active_base = fp_b3
+                    row_t = float(fp_b3["rankedT"])
+                    row_q = int(fp_b3["qubits"])
+                    row_t_kind = "expected"
 
             # The legacy profile qualifies QFT/hybrid/kick/synthesis/leaf at delta == "1e-2";
             # forshor-rust-v1 fans out across all 4 deltas whenever fixed error budgets fit inside delta / 2!
@@ -10161,9 +10692,50 @@ def export_publish_request(
                 row_t = float(fp_blk["rankedT"])
                 row_q = int(fp_blk["qubits"])
 
+            if grow_primitive:
+                archive_primitive = {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "adaptive-b3"}
+                if overlay_active:
+                    if not has_synth:
+                        b3_sub_full = dict(submitted)
+                    else:
+                        b3_sub_full = {k: v for k, v in submitted.items() if k != "submitted_full_run"}
+                        if "submitted_full_run" in submitted:
+                            des_orig = submitted["submitted_full_run"]["design"]
+                            p_des = {"schema": "forshor.design-local/v1", "qft": _extract_hybrid_design(submitted) or {}}
+                            if des_orig.get("phase_product"):
+                                p_des["phase_product"] = {
+                                    k: {kk: vv for kk, vv in v.items() if kk != "rotation_backend"}
+                                    for k, v in (des_orig.get("phase_product") or {}).items()
+                                    if isinstance(v, dict) and ("backend" in v)
+                                }
+                            b3_sub_full["submitted_full_run"] = {
+                                "schema": "forshor.full-run-selection/v1",
+                                "design": p_des,
+                            }
+                else:
+                    b3_sub_full = {
+                        k: v for k, v in submitted.items()
+                        if k in ("submitted_readout", "submitted_primitive", "submitted_phase_leaf", "submitted_aqft_driver")
+                    }
+                fb3_req_grow: dict[str, Any] = {
+                    "board": "full",
+                    "request": request,
+                    "submitted": b3_sub_full,
+                    "experiment": True,
+                    "delta": delta,
+                }
+                fb3_env, fb3_res = call_cli(binary, fb3_req_grow, catalog_path)
+                sidecar_entries.append(_sidecar_entry("full", delta, "full_primitive_b3_overlay", fb3_env, fb3_res))
+                fp_b3 = build_full_b3_primitive_block(fb3_res["bill"], delta)
+                full_run["primitive"] = fp_b3
+                active_base = fp_b3
+                row_t = float(fp_b3["rankedT"])
+                row_q = int(fp_b3["qubits"])
+                row_t_kind = "expected"
+
             # ---- Remaining overlays on full (kick, synthesis, leaf):
             if overlay_active:
-                full_ext72: list[dict[str, Any]] = []
+                full_ext: list[dict[str, Any]] = []
                 if has_kick:
                     kick_req: dict[str, Any] = {
                         "board": "full",
@@ -10217,8 +10789,9 @@ def export_publish_request(
                         s_res["bill"],
                         delta,
                         is_shave=is_shave,
-                        allow_ext72=is_v21,
-                        direct_ext72_out=full_ext72,
+                        allow_ext=is_v21,
+                        direct_ext_out=full_ext,
+                        rotation_receipt=s_res,
                         binary_version=binary_version,
                     )
                     full_run["synthesis"] = syn_blk
@@ -10266,8 +10839,9 @@ def export_publish_request(
                                 "extra": extra_q,
                                 "products": af_products,
                             },
-                            allow_ext72=is_v21,
-                            direct_ext72_out=full_ext72,
+                            allow_ext=is_v21,
+                            direct_ext_out=full_ext,
+                            rotation_receipt=fl_res,
                             binary_version=binary_version,
                         )
                         full_run["leaf"] = leaf_blk
@@ -10286,8 +10860,9 @@ def export_publish_request(
                             base_expected=bool(full_run.get("expected")),
                             full_run=full_run,
                             panel=panel,
-                            allow_ext72=is_v21,
-                            direct_ext72_out=full_ext72,
+                            allow_ext=is_v21,
+                            direct_ext_out=full_ext,
+                            rotation_receipt=fl_res,
                             binary_version=binary_version,
                         )
                         full_run["leaf"] = leaf_blk
@@ -10296,8 +10871,8 @@ def export_publish_request(
                         if leaf_blk["tKind"] == "expected":
                             row_t_kind = "expected"
 
-                if is_v21 and full_ext72:
-                    _attach_direct_ext72(full_run, full_ext72)
+                if is_v21 and full_ext:
+                    _attach_direct_ext(full_run, full_ext)
 
             # Tree full-board proof & qubitsLabel rule.
             if compiled.has_tree and not is_shave:
@@ -10315,10 +10890,10 @@ def export_publish_request(
                     or full_run.get("kick")
                 )
                 if plain_tree_full:
-                    panel["tree"] = compiled.build_policy_tree(2048, full_qubits_extra=full_run["peakExtra"])
+                    panel["tree"] = compiled.build_policy_tree(PRODUCT_BOARD_OPERAND_WIDTH, full_qubits_extra=full_run["peakExtra"])
                     full_run["qubitsLabel"] = "Live-qubit peak (TreePolicyFullQubits.fullQubits)"
                 else:
-                    panel["tree"] = compiled.build_policy_tree(2048)
+                    panel["tree"] = compiled.build_policy_tree(PRODUCT_BOARD_OPERAND_WIDTH)
                     full_run["qubitsLabel"] = PEAK_LABEL
 
             panel["fullRun"] = full_run
@@ -10332,9 +10907,9 @@ def export_publish_request(
                     panel_eps,
                     full_run,
                     active_full_bill,
-                    # Beside a kicked run (`fullRun.afPrimitive`) the census is the plain run's, as on the product walk.
-                    float(full_run["T"]) if "afPrimitive" in full_run else row_t,
-                    int(full_run["qubits"]) if "afPrimitive" in full_run else row_q,
+                    # Beside a kicked run (`fullRun.afPrimitive` or `fullRun.primitive` under FULL_B3_RULE) the census is the plain run's, as on the product walk.
+                    float(full_run["T"]) if ("afPrimitive" in full_run or (full_run.get("primitive") or {}).get("pricingRule") == FULL_B3_RULE) else row_t,
+                    int(full_run["qubits"]) if ("afPrimitive" in full_run or (full_run.get("primitive") or {}).get("pricingRule") == FULL_B3_RULE) else row_q,
                     shave_digest,
                     product_ladder=product_ladder,
                     shave_driver_summary=shave_driver_summary,
@@ -10434,6 +11009,10 @@ def export_publish_request(
         submission_obj["skippedBoards"] = skips
     if eff_primitive_from is not None:
         submission_obj["primitiveFrom"] = eff_primitive_from
+    if derived_from is not None:
+        if not COMMIT_RE.fullmatch(derived_from):
+            raise ValueError(f"derived_from must be 40 lowercase hex chars, got {derived_from!r}")
+        submission_obj["derivedFrom"] = derived_from
     if is_sliced and not is_shave:
         submission_obj["adder"] = "sliced"
     if is_scratch:
@@ -10471,6 +11050,21 @@ def export_publish_request(
         "submission": submission_obj,
         "priced": priced,
     }
+    sc_rows, sc_any = _export_scaling_rows(
+        submission_doc,
+        binary=binary,
+        raw_call_cli=runner or run_forshor_clean,
+        catalog_path=catalog_path,
+        boards=boards,
+        deltas_by_board=deltas_by_board,
+        eff_head_sha=eff_head_sha,
+        row_name=row_name,
+        submitted_at=submitted_at,
+        pr_url=pr_url,
+        trust=trust,
+    )
+    if sc_any:
+        publish_request["scaling"] = scaling_panels(sc_rows)
 
     # Strictly enforce strict-object firewall before returning.
     assert_firewall_clean(publish_request, allow_rust_v21_edition=is_v21)
@@ -10497,6 +11091,7 @@ def export_publish_request(
 
 
 def main(argv: list[str] | None = None) -> int:
+    geometry.enable_big_ints()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input", nargs="?", help="Path to ForShor-Rust submission JSON (or '-' for stdin)")
     ap.add_argument("--input", dest="input_opt", help="Alternate flag for input submission JSON path")

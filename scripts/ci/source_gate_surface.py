@@ -318,8 +318,23 @@ def observe(source):
     }
 
 
+_OBS_CACHE = None
+
+
+def _cached_observations():
+    global _OBS_CACHE
+    if _OBS_CACHE is None:
+        _OBS_CACHE = {name: observe(source) for name, source in sources()}
+    return _OBS_CACHE
+
+
 def observations():
     """(name -> entry point -> verdict) over the whole corpus."""
+    import intake_v2
+    if (ps.validate.__module__ == 'policy_source' and ps.check_comparator_selector.__module__ == 'policy_source'
+            and ps.check_full_run_selector.__module__ == 'policy_source'
+            and intake_v2.comparator_declared.__module__ == 'intake_v2'):
+        return {name: dict(rows) for name, rows in _cached_observations().items()}
     return {name: observe(source) for name, source in sources()}
 
 
@@ -345,10 +360,11 @@ def _pre_comparator_source(name):
 
 def pre_comparator_digest():
     """The nine earlier rows, recomputed by the current gate, over exactly the sources the corpus had before."""
+    all_obs = observations()
     observed = {}
     for name, source in sources():
         if _pre_comparator_source(name):
-            rows = observe_pre_cma(source)
+            rows = _map_pre_cma(all_obs[name])
             rows['selector_cause'] = ('ok', json.dumps(_selector_causes(ps.strip_lean_comments(source), SELECTORS[:3]),
                                                        sort_keys=True))
             observed[name] = rows
@@ -397,16 +413,18 @@ def _as_pre_hybrid_lift(rows):
 
 def pre_hybrid_lift_digest():
     """The 11 earlier rows, recomputed by the current gate, over the sources the comparator change does not move."""
-    observed = {name: _as_pre_hybrid_lift(observe_pre_cma(source)) for name, source in sources() if _pre_hybrid_lift_source(name)}
+    all_obs = observations()
+    observed = {name: _as_pre_hybrid_lift(_map_pre_cma(all_obs[name])) for name, _ in sources() if _pre_hybrid_lift_source(name)}
     return digest(PRE_HYBRID_LIFT_ENTRY_POINTS, observed), len(observed)
 
 
 def pre_route_digest():
     """All 11 rows, recomputed by the current gate, over exactly the sources the first comparator draft had."""
+    all_obs = observations()
     observed = {}
     for name, source in sources():
         if _pre_route_source(name):
-            rows = _as_pre_hybrid_lift(observe_pre_cma(source))
+            rows = _as_pre_hybrid_lift(_map_pre_cma(all_obs[name]))
             rows['selector_cause'] = ('ok', json.dumps(_selector_causes(ps.strip_lean_comments(source), SELECTORS[:4]),
                                                        sort_keys=True))
             observed[name] = rows
@@ -428,7 +446,8 @@ def _pre_exponent_source(name):
 
 def pre_exponent_digest():
     """The 11 earlier rows, recomputed by the current gate, over exactly the sources the corpus had before the exponent family beside the coherent readout."""
-    observed = {name: observe_pre_cma(source) for name, source in sources() if _pre_exponent_source(name)}
+    all_obs = observations()
+    observed = {name: _map_pre_cma(all_obs[name]) for name, _ in sources() if _pre_exponent_source(name)}
     return digest(PRE_EXPONENT_ENTRY_POINTS, observed), len(observed)
 
 
@@ -450,10 +469,14 @@ def _pre_cma_source(name):
     return _pre_synthesis_source(name) and not (len(parts) == 3 and parts[2].startswith(_CMA_BODIES))
 
 
+def _map_pre_cma(rows):
+    new, old = _CMA_SENTENCE
+    return {point: tuple(v.replace(new, old) for v in row) for point, row in _map_pre_synthesis(rows).items()}
+
+
 def observe_pre_cma(source):
     """`observe`, with the full-run refusal's closing sentence as it was before the catalytic phase-product step."""
-    new, old = _CMA_SENTENCE
-    return {point: tuple(v.replace(new, old) for v in row) for point, row in observe_pre_synthesis(source).items()}
+    return _map_pre_cma(observe(source))
 
 
 #: The synthesis methods: all 13 rows over the 1781 sources the corpus had before them (`SURFACE_DIGEST` then).
@@ -473,13 +496,17 @@ def _pre_synthesis_source(name):
     return _pre_classic_source(name) and not (len(parts) == 3 and parts[2].startswith(_SYNTHESIS_BODIES))
 
 
-def observe_pre_synthesis(source):
-    """`observe`, with the two messages the synthesis methods moved as they were before."""
+def _map_pre_synthesis(rows):
     def back(v):
         for new, old in _SYNTHESIS_SENTENCES:
             v = v.replace(new, old)
         return v
-    return {point: tuple(back(v) for v in row) for point, row in observe_pre_classic(source).items()}
+    return {point: tuple(back(v) for v in row) for point, row in _map_pre_classic(rows).items()}
+
+
+def observe_pre_synthesis(source):
+    """`observe`, with the two messages the synthesis methods moved as they were before."""
+    return _map_pre_synthesis(observe(source))
 
 
 #: The classic cut written directly (`.classic m` in `t1`/`t2`/`t5`): every row over the 1901 sources the corpus had
@@ -500,27 +527,34 @@ def _pre_classic_source(name):
     return not (len(parts) == 3 and parts[2].startswith(_CLASSIC_BODIES))
 
 
+def _map_pre_classic(rows):
+    new, old = _CLASSIC_SENTENCE
+    return {point: tuple(v.replace(new, old) for v in row) for point, row in rows.items()}
+
+
 def observe_pre_classic(source):
     """`observe`, with the approximate CT's refusal as it was before the classic cut was admitted directly."""
-    new, old = _CLASSIC_SENTENCE
-    return {point: tuple(v.replace(new, old) for v in row) for point, row in observe(source).items()}
+    return _map_pre_classic(observe(source))
 
 
 def pre_classic_digest():
     """Every row, recomputed by the current gate, over exactly the sources the corpus had before the classic cut."""
-    observed = {name: observe_pre_classic(source) for name, source in sources() if _pre_classic_source(name)}
+    all_obs = observations()
+    observed = {name: _map_pre_classic(all_obs[name]) for name, _ in sources() if _pre_classic_source(name)}
     return digest(ENTRY_POINTS, observed), len(observed)
 
 
 def pre_synthesis_digest():
     """All 13 rows, recomputed by the current gate, over exactly the sources the corpus had before the methods."""
-    observed = {name: observe_pre_synthesis(source) for name, source in sources() if _pre_synthesis_source(name)}
+    all_obs = observations()
+    observed = {name: _map_pre_synthesis(all_obs[name]) for name, _ in sources() if _pre_synthesis_source(name)}
     return digest(ENTRY_POINTS, observed), len(observed)
 
 
 def pre_cma_digest():
     """The 12 pre-step rows, recomputed by the current gate, over exactly the sources the corpus had before the step."""
-    observed = {name: observe_pre_cma(source) for name, source in sources() if _pre_cma_source(name)}
+    all_obs = observations()
+    observed = {name: _map_pre_cma(all_obs[name]) for name, _ in sources() if _pre_cma_source(name)}
     return digest(PRE_CMA_ENTRY_POINTS, observed), len(observed)
 
 

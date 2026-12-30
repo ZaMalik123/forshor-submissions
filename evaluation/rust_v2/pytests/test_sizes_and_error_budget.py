@@ -173,8 +173,8 @@ def test_a_phase_triple_product_tree_is_refused_up_front():
     doc = _template("ptp_submission.json")
     k = doc["request"]["bands"][0]["k"]
     doc["request"]["tree"] = [2, 0, 3 * k - 2] + [1] * (3 * k - 2)
-    with pytest.raises(intake_rust.StrictSubmissionError, match="^ptp_tree_refused: "):
-        intake_rust.validate_submission_doc(doc)
+    assert intake_rust.validate_submission_doc(doc)["request"]["tree"] == doc["request"]["tree"]
+    assert starter.validate_native_submission(doc)["request"]["tree"] == doc["request"]["tree"]
 
 
 def test_a_composed_design_whose_fanned_out_deltas_do_not_all_fit_publishes_at_1e_2_alone(tmp_path):

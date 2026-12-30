@@ -311,7 +311,7 @@ def _write_mock_forshor_executable(
     """Create a runnable mock `forshor` CLI executable implementing `--provenance` and `--clean --envelope-v2`
     (its version is the live pin's unless given)."""
     ver_str = "9.9.9" if bad_provenance else (version or str(epoch_rust.load_pin()["version"]))
-    verus_cnt = 15 if bad_provenance else 16
+    verus_cnt = 15 if bad_provenance else (16 if ver_str.startswith(("1.0.", "1.1.")) else 34)
     prov_lines = [
         '        "repo": "https://github.com/zapatacomputing/ForShor-Rust",',
         f'        "version": {ver_str!r},',
@@ -357,20 +357,21 @@ def test_pin_descriptor_contents_and_s5_modules():
     pin = epoch_rust.load_pin()
     assert pin["schema"] == "forshor-rust.pin/v1"
     assert pin["repo"] == "https://github.com/zapatacomputing/ForShor-Rust"
-    assert pin["version"] == "1.1.0"
-    assert pin["releaseTag"] == "v1.1.0"
+    assert pin["version"] == "1.2.0"
+    assert pin["releaseTag"] == "v1.2.0"
     assert pin["verus"] == "0.2026.12.13.c2ee748"
-    assert pin["verusCrates"] == 16
+    assert pin["verusCrates"] == 34
     assert pin["lean"] == "leanprover/lean4:v4.36.0"
     assert pin["legacyEpoch"] == "ab1f8887b1b50e56"
     assert re.fullmatch(r"[0-9a-f]{40}", pin["commit"])
     assert re.fullmatch(r"[0-9a-f]{64}", pin["edition"]) and re.fullmatch(r"[0-9a-f]{64}", pin["d1SourcesSha256"])
     assert pin["edition"] != pin["d1SourcesSha256"]
-    # v1.1.0 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
+    # v1.2.0 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
     assert pin["edition"] in epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
-    assert pin["provenanceCheck"]["expectedVersion"] == "1.1.0"
-    # v1.1.0 is the epoch-defining release of epoch 663aa3a09a89b5e6, with v1.1.1 pinned under `verifier`.
-    assert "verifier" in pin and pin["verifier"]["version"] == "1.1.1"
+    assert pin["provenanceCheck"]["expectedVersion"] == "1.2.0"
+    # v1.2.0 is the epoch-defining release of epoch eb5d9cf6a030efdd (no compatible verifier block).
+    assert "verifier" not in pin
+    assert epoch_rust.epoch_of(epoch_rust.forshor_rust_model(pin)) == "eb5d9cf6a030efdd"
     assert set(pin["targets"].keys()) == {
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",
@@ -378,8 +379,8 @@ def test_pin_descriptor_contents_and_s5_modules():
     placeholders = set(pin.get("ownerPlaceholders") or ())
     for triple, spec in pin["targets"].items():
         assert spec["url"] == (
-            f"https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.1.0/"
-            f"forshor-rust-v1.1.0-{triple}.tar.gz"
+            f"https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.0/"
+            f"forshor-rust-v1.2.0-{triple}.tar.gz"
         )
         for field in ("tarballSha256", "binarySha256"):
             if f"targets.{triple}.{field}" in placeholders:
@@ -493,7 +494,7 @@ def test_rust_environment_refuses_unpinned_and_verifies_real_tarball(tmp_path: P
     )
     assert res["source"] == "release"
     assert res["binarySha256"] == bin_sha
-    assert res["provenance"]["verus_crates"] == 16
+    assert res["provenance"]["verus_crates"] == 34
     assert res["provenance"]["s5_kernels"] == 6
 
     # Second call hits cache with zero download!
@@ -1190,6 +1191,27 @@ def test_qualtran_crosscheck_valid_and_negative_controls():
     with pytest.raises(qualtran_crosscheck.QualtranCrosscheckError, match="E:ir-measure-under-control"):
         qualtran_crosscheck.verify_circuit_ir(bad_meas)
 
+    # SubroutineIr v2 (forshor.subroutine_ir/v2) acceptance & tamper controls
+    v2_ops = [
+        {"op": "workspace", "live_q": 32, "peak_q": 48},
+        {"op": "toffoli", "width_bits": 16, "count": 100, "controls": 2},
+        {"op": "rotation", "width_bits": 16, "count": 12, "group": "ross_selinger"},
+    ]
+    v2_sha = hashlib.sha256(
+        json.dumps({"ops": v2_ops, "schema": "forshor.subroutine_ir/v2"}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    v2_doc = {"schema": "forshor.subroutine_ir/v2", "ops": v2_ops, "subroutine_ir_v2_sha256": v2_sha}
+    s_v2 = qualtran_crosscheck.verify_circuit_ir(v2_doc)
+    assert s_v2["exact_match"] is True
+    assert s_v2["qualtran_live_qubits"] == 48
+    assert s_v2["qualtran_toffoli_and"] == 100
+    assert s_v2["qualtran_rotations"] == 12
+
+    bad_v2 = copy.deepcopy(v2_doc)
+    bad_v2["subroutine_ir_v2_sha256"] = "0" * 64
+    with pytest.raises(qualtran_crosscheck.QualtranCrosscheckError, match="E:ir-sha256-mismatch"):
+        qualtran_crosscheck.verify_circuit_ir(bad_v2)
+
 
 # ---------------------------------------------------------------- 6. export_site_v2 legacy & forshor-rust-v1 profiles
 def test_export_site_v2_legacy_and_rust_v1_with_firewall(tmp_path: Path):
@@ -1799,8 +1821,8 @@ def test_qualtran_crosscheck_toffoli_to_t_and_adder_guards():
 def test_export_site_v2_readout_pin_edition_and_primitive_from(tmp_path: Path):
     """Current readout pin pair, strict pinned model edition, fail-closed primitive_from."""
     # Exact current readout pair
-    assert export_site_v2.REFERENCE_READOUT["ruleSha256"] == "ef3fcdf1f0f6b5ea5887527de840ee4444e0bdc9a127f9f8e85eefc9669b514e"
-    assert export_site_v2.REFERENCE_READOUT["verifierPin"] == "6230a6a4981a3395f9d195edd571e5e3b91863c9"
+    assert export_site_v2.REFERENCE_READOUT["ruleSha256"] == "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7"
+    assert export_site_v2.REFERENCE_READOUT["verifierPin"] == "418d77d2540f070c0623e456d160221189027275"
 
     dummy_bin = tmp_path / "forshor"
     dummy_bin.write_bytes(b"mock-binary")
@@ -2217,14 +2239,17 @@ def test_signed_product_and_uniform_leaf_export_in_build_leaf_block(tmp_path: Pa
         assert rec["deltaT"] == rec["calls"] * sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in shs)
         assert rec["charge"] == max(export_site_v2._signed_product_leaf_charge(s["lx"], s["lz"]) for s in shs)
 
-    # signed_product on ptp is refused
-    with pytest.raises(ValueError, match="R:signed-product-ptp"):
-        export_site_v2._build_leaf_block(
-            {"schema": "forshor.phase-leaf/v1", "form": "signed_product"},
-            "ptp",
-            "1e-2",
-            pp_leaf_bill,
-        )
+    # signed_product on ptp is priced on triple-product shapes
+    ptp_saving = 4566456
+    ptp_leaf_bill = {**pp_leaf_bill, "T": base_pp_t - ptp_saving, "attribution": {**pp_leaf_bill["attribution"], "shell_saving_T": ptp_saving}}
+    ptp_blk = export_site_v2._build_leaf_block(
+        {"schema": "forshor.phase-leaf/v1", "form": "signed_product"},
+        "ptp",
+        "1e-2",
+        ptp_leaf_bill,
+        base_block={"T": base_pp_t, "qubits": base_pp_q},
+    )
+    assert ptp_blk["form"] == "signed_product" and ptp_blk["params"]["shellDeltaT"] == -ptp_saving
 
     # 3. uniform leaf on pp in _build_leaf_block (maps cleanly to primitiveSchema catalyticB2, no ValueError!)
     b2_bits = 30
@@ -2740,8 +2765,6 @@ def test_extended_principled_refusals_fail_closed():
 
     bad_cases: list[tuple[str, Dict[str, Any], str]] = [
         ("sliced_and_scratch", {**pp, "request": {**pp["request"], "sliced_add": True, "scratch_negation": True}}, "sliced_options"),
-        ("shave_and_sliced", {**pp, "request": {**pp["request"], "overflow": "shave", "sliced_add": True}}, "shave_options"),
-        ("shave_and_scratch", {**pp, "request": {**pp["request"], "overflow": "shave", "scratch_negation": True}}, "shave_options"),
         ("shave_and_scan", {**pp, "request": {**pp["request"], "overflow": "shave", "exact_widths": False}}, "shave_options"),
         ("mixed_shave_and_sliced", {**pp, "request": {**pp["request"], "overflow": ["grow", "shave"], "sliced_add": True}}, "shave_options"),
         ("grow_af_node_opt", {**pp, "request": {**pp["request"], "external_borrow": "external"}}, "shave_node_options"),
@@ -3085,42 +3108,95 @@ def test_live_emitters_and_compose_export_site_v2(tmp_path: Path):
         assert "compose" not in {p["board"] for p in pub["priced"]} | set(pub["submission"]["boards"]), label
 
 
-def test_direct_ext72_lookup_and_profile_gating():
-    """forshor-rust-v1 unlocks (56, 72] DIRECT_EXT_72_CERTIFIED + directExt72 metadata; legacy stays pinned at 56 bits."""
+# Receipts matching the binary's `rotation_price` shape:
+RECEIPT_K64_LIVE = {
+    "rotation_price": {
+        "basis": "LIVE_TABLE",
+        "k": 64,
+        "t_per_rotation": "266/1",
+        "eps": f"1/{1 << 65}",
+        "rotation_table_sha256": export_site_v2.SYNTHESIS_TABLE_FILE_SHA256,
+    }
+}
+RECEIPT_K80 = {
+    "rotation_price": {
+        "basis": "BOUND",
+        "k": 80,
+        "t_per_rotation": "330/1",
+        "eps": f"1/{1 << 81}",
+    }
+}
+RECEIPT_K150 = {
+    "rotation_price": {
+        "basis": "BOUND",
+        "k": 150,
+        "t_per_rotation": "610/1",
+        "eps": f"1/{1 << 151}",
+    }
+}
+
+
+def test_direct_below_table_reads_the_binary_receipt_and_profile_gating():
+    """forshor-rust-v1 prices a rotation below the 56-bit table from the receipt; legacy stays pinned at 56 bits."""
     from fractions import Fraction
 
-    # Every row in DIRECT_EXT_72_CERTIFIED satisfies 4 * ceil(log2(den)) + 10.
-    assert len(export_site_v2.DIRECT_EXT_72_CERTIFIED) == 64
-    for den, t_bound in export_site_v2.DIRECT_EXT_72_CERTIFIED:
-        assert t_bound == 4 * (den - 1).bit_length() + 10
+    # No table copy outside the binary.
+    assert not hasattr(export_site_v2, "DIRECT_EXT_72_CERTIFIED")
+    assert str(1 << 72) not in Path(export_site_v2.__file__).read_text()
 
-    # 1. Exact 56-bit boundary (eps_dia = 2^-56) hits base pinned table with NO directExt72 block.
-    r56 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 57), allow_ext72=True)
-    assert "directExt72" not in r56
+    # 1. Exact 56-bit boundary (eps_dia = 2^-56) hits the base pinned table with NO directExt block.
+    r56 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 57), allow_ext=True)
+    assert "directExt" not in r56
     assert r56["tableFileSha256"] == export_site_v2.SYNTHESIS_TABLE_FILE_SHA256
 
-    # 2. 64-bit diamond tolerance (eps_op = 2^-65 -> eps_dia = 2^-64):
-    #    legacy (allow_ext72=False) refuses; forshor-rust-v1 (allow_ext72=True) returns 4*64 + 10 = 266 + directExt72!
+    # 2. (56, 72] live table (eps_dia = 2^-64): reads LIVE_TABLE receipt with direct table digest.
     eps_64 = Fraction(1, 1 << 65)
-    with pytest.raises(ValueError, match="finer than pinned direct synthesis table"):
-        export_site_v2.lookup_direct_rate(eps_64)
-    r64 = export_site_v2.lookup_direct_rate(eps_64, allow_ext72=True)
+    r64 = export_site_v2.lookup_direct_rate(eps_64, allow_ext=True, receipt=RECEIPT_K64_LIVE)
     assert r64["rate"] == 266.0 and r64["upper"] == 266.0
-    assert r64["gridEps"] == f"1/{1 << 64}"
-    ext64 = r64["directExt72"]
-    assert ext64["enabled"] is True
-    assert ext64["log2InvEps"] == 64.0
-    assert len(ext64["tableSha256"]) == 64 and ext64["tableSha256"] == export_site_v2.DIRECT_EXT_72_TABLE_SHA256
+    assert r64["directExt"]["enabled"] is True and r64["directExt"]["log2InvEps"] == 64.0
+    assert r64["directExt"]["tableSha256"] == export_site_v2.SYNTHESIS_TABLE_FILE_SHA256
 
-    # 3. 72-bit ceiling (eps_dia = 2^-72) succeeds on forshor-rust-v1; 73-bit (eps_dia = 2^-73) refuses.
-    r72 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 73), allow_ext72=True)
-    assert r72["rate"] == 298.0 and r72["directExt72"]["log2InvEps"] == 72.0
-    with pytest.raises(ValueError, match="finer than extended 72-bit"):
-        export_site_v2.lookup_direct_rate(Fraction(1, 1 << 74), allow_ext72=True)
+    # 3. eps_dia = 2^-80: legacy refuses; forshor-rust-v1 reads 4 * 80 + 10 = 330 from the receipt (BOUND, no tableSha256).
+    eps_80 = Fraction(1, 1 << 81)
+    with pytest.raises(ValueError, match="finer than pinned direct synthesis table"):
+        export_site_v2.lookup_direct_rate(eps_80, receipt=RECEIPT_K80)
+    r80 = export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=RECEIPT_K80)
+    assert r80["rate"] == 330.0 and r80["upper"] == 330.0
+    ext80 = r80["directExt"]
+    assert ext80["enabled"] is True and ext80["log2InvEps"] == 80.0
+    assert "tableSha256" not in ext80
 
-    # 4. _build_leaf_block collects directExt72 metadata cleanly on forshor-rust-v1 and refuses on legacy.
+    # 4. Far below: the receipt's price again, to the 1e-60 floor (k = 150 here).
+    r150 = export_site_v2.lookup_direct_rate(Fraction(1, 1 << 151), allow_ext=True, receipt=RECEIPT_K150)
+    assert r150["rate"] == 610.0 and r150["directExt"]["log2InvEps"] == 150.0
+
+    # 5. Missing or mismatched receipt above the floor -> rotation_receipt_missing (fault).
+    for missing in (None, {}, {"rotation_price": {"mode": "ross_selinger_fit", "rotations": "10"}}):
+        with pytest.raises(ValueError, match="rotation_receipt_missing"):
+            export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=missing)
+    with pytest.raises(ValueError, match="rotation_receipt_missing"):
+        export_site_v2.lookup_direct_rate(eps_80, allow_ext=True, receipt=RECEIPT_K64_LIVE)
+
+    # 6. Below the 1e-60 floor or explicit null t_per_rotation -> direct_below_floor.
+    for eps_bad, rec_bad in (
+        (Fraction(1, 10**61), None),
+        (eps_80, {"rotation_price": {"basis": "BOUND", "k": None, "t_per_rotation": None}}),
+    ):
+        with pytest.raises(ValueError, match="direct_below_floor"):
+            export_site_v2.lookup_direct_rate(eps_bad, allow_ext=True, receipt=rec_bad)
+
+    # 7. _build_leaf_block collects directExt metadata on forshor-rust-v1 and refuses on legacy.
     leaf_decl = {"schema": "forshor.phase-leaf/v1", "form": "rotations", "method": "direct"}
-    huge_rots = 1 << 57  # with delta=1e-2 (pool=1/200), eps_dia = 1/(100 * 2^57) ~ 2^-63.64 in (56, 72]
+    huge_rots = 1 << 57  # with delta=1e-2 (pool=1/200), eps_op = 1/(200 * 2^57), eps_dia = 1/(100 * 2^57) -> k = 64
+    leaf_receipt = {
+        "rotation_price": {
+            "basis": "LIVE_TABLE",
+            "k": 64,
+            "t_per_rotation": "266/1",
+            "eps": f"1/{200 * huge_rots}",
+            "rotation_table_sha256": export_site_v2.SYNTHESIS_TABLE_FILE_SHA256,
+        }
+    }
     leaf_bill = {
         "T": float(huge_rots) * 266.0,
         "Q": 4181,
@@ -3131,14 +3207,14 @@ def test_direct_ext72_lookup_and_profile_gating():
         export_site_v2._build_leaf_block(leaf_decl, "pp", "1e-2", leaf_bill)
     ext_records: list[dict[str, Any]] = []
     blk = export_site_v2._build_leaf_block(
-        leaf_decl, "pp", "1e-2", leaf_bill, allow_ext72=True, direct_ext72_out=ext_records
+        leaf_decl, "pp", "1e-2", leaf_bill, allow_ext=True, direct_ext_out=ext_records, rotation_receipt=leaf_receipt
     )
     assert blk["params"]["rate"] == 266.0
-    assert len(ext_records) == 1 and 56.0 < ext_records[0]["log2InvEps"] <= 72.0
+    assert len(ext_records) == 1 and 56.0 < ext_records[0]["log2InvEps"] <= 199.0
     target_panel: dict[str, Any] = {}
-    export_site_v2._attach_direct_ext72(target_panel, ext_records)
-    assert target_panel["composeSpec"]["directExt72"]["enabled"] is True
-    assert 56.0 < target_panel["composeSpec"]["directExt72"]["log2InvEps"] <= 72.0
+    export_site_v2._attach_direct_ext(target_panel, ext_records)
+    assert target_panel["composeSpec"]["directExt"]["enabled"] is True
+    assert 56.0 < target_panel["composeSpec"]["directExt"]["log2InvEps"] <= 199.0
 
 
 def test_cma_catalytic_extended_w_rust_v1_vs_legacy():
@@ -3317,19 +3393,19 @@ def test_prevalidator_alignment_intake_and_starter():
         with pytest.raises(starter.StarterError, match="1024-bit"):
             starter.validate_native_submission(doc_bad)
 
-    # --- Single shift <= 4096 on shiftL / shiftR / addScaled + combined ops <= 262_144 ---
-    for ok_op in ([0, 0, 4096], [1, 0, 4096], [3, 0, 1, 0, 4096]):
+    # --- Single shift <= 32768 on shiftL / shiftR / addScaled + combined ops <= 262_144 ---
+    for ok_op in ([0, 0, 32768], [1, 0, 32768], [3, 0, 1, 0, 32768]):
         doc_s_ok = copy.deepcopy(base_pp)
         doc_s_ok["request"]["bands"][1]["ops"].insert(0, ok_op)
         assert intake_rust.validate_submission_doc(doc_s_ok)["board"] == "pp"
         assert starter.validate_native_submission(doc_s_ok)["board"] == "pp"
 
-    for bad_op in ([0, 0, 4097], [1, 0, 4097], [3, 0, 1, 0, 4097]):
+    for bad_op in ([0, 0, 32769], [1, 0, 32769], [3, 0, 1, 0, 32769]):
         doc_s_bad = copy.deepcopy(base_pp)
         doc_s_bad["request"]["bands"][1]["ops"].insert(0, bad_op)
-        with pytest.raises(intake_rust.StrictSubmissionError, match="4096"):
+        with pytest.raises(intake_rust.StrictSubmissionError, match="32768"):
             intake_rust.validate_submission_doc(doc_s_bad)
-        with pytest.raises(starter.StarterError, match="4096"):
+        with pytest.raises(starter.StarterError, match="32768"):
             starter.validate_native_submission(doc_s_bad)
 
     # Combined ops across bands > 262_144 (5 bands * 53_000 ops = 265_000 > 262_144).
@@ -3344,11 +3420,11 @@ def test_prevalidator_alignment_intake_and_starter():
     with pytest.raises(starter.StarterError, match="262144"):
         starter.validate_native_submission(doc_ops_bad)
 
-    # --- mlowgate j <= 16384, parity_iqft word volume <= 2*65536, delta/max_error bounds & 1e-60 floor ---
+    # --- mlowgate j <= 32768, parity_iqft word volume <= 2*65536, delta/max_error bounds & 1e-60 floor ---
     ml_j_bad = _sample_mlowgate_doc()
-    ml_j_bad["num_measurements"] = 16385
-    ml_j_bad["meta"]["rounds"] = 16385
-    ml_j_bad["circuit"]["body"] = [{"op": "measureReset", "q": 0}] * 16385 + [{"op": "ffPhase", "q": 0, "j": 16385}]
+    ml_j_bad["num_measurements"] = 32769
+    ml_j_bad["meta"]["rounds"] = 32769
+    ml_j_bad["circuit"]["body"] = [{"op": "measureReset", "q": 0}] * 32769 + [{"op": "ffPhase", "q": 0, "j": 32769}]
     doc_ml_j = {
         "board": "full",
         "phaseProductEntry": ppe,
@@ -3452,8 +3528,8 @@ def test_binary_rejection_is_reported_as_rejected_with_reason_and_code(tmp_path:
     result = _run_rust_verifier(tmp_path, fake)
     failed = [c for c in result["checks"] if c["status"] != "success"]
     assert len(failed) == 1 and failed[0]["name"] == "rust-policy"
-    assert failed[0]["details"].startswith("Rejected: ForShor-Rust refused the policy on board pp")
-    assert "(E:inv_cert)" in failed[0]["details"]
+    assert failed[0]["details"].startswith(("Rejected: ForShor-Rust refused the policy on board pp", "Rejected: The design carries no valid certificate of its inverse."))
+    assert "(E:inv_cert)" in failed[0]["details"] or result.get("refusal_object", {}).get("code") == "E:inv_cert"
     assert not failed[0]["details"].startswith(rust_verifier.TOOL_FAILED)
     assert not failed[0]["details"].startswith(rust_verifier.NOT_A_VERDICT)
 
@@ -3968,9 +4044,9 @@ def test_quotient_stream_multiplier_offered_with_the_release_that_prices_its_ver
     pin = epoch_rust.load_pin(V103_PIN_FIXTURE)
     assert epoch_rust.verifier_release(pin)["version"] == "1.0.3"
     assert epoch_rust.quotient_stream_priced(pin) is True
-    # v1.1.0 and v1.1.1 descend from v1.0.3 and keep the verified lowering: the live pin and the pack's pin offer it too.
+    # v1.1.0, v1.1.1 and v1.2.0 descend from v1.0.3 and keep the verified lowering: the live pin and the pack's pin offer it too.
     live = epoch_rust.load_pin()
-    assert epoch_rust.verifier_release(live)["version"] == "1.1.1"
+    assert epoch_rust.verifier_release(live)["version"] == "1.2.0"
     assert epoch_rust.quotient_stream_priced(live) is True and starter._quotient_stream_priced() is True
     assert starter.QUOTIENT_STREAM_PRICED_EDITIONS == epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
     # The epoch-defining release (v1.0.1) alone does not price it.

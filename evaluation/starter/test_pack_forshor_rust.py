@@ -519,25 +519,25 @@ def test_starter_cli_prevalidators_k12_full_limits_and_delta_floor(tmp_path: Pat
     r_pt = _run_starter("emit", bad_pt_p)
     assert r_pt.returncode == 1 and "1024-bit" in r_pt.stderr and "Traceback" not in r_pt.stderr
 
-    # shift = 4097 refused on shiftL and addScaled.
-    for tag, bad_op in (("shiftl", [0, 0, 4097]), ("addscaled", [3, 0, 1, 0, 4097])):
+    # shift = 32769 refused on shiftL and addScaled.
+    for tag, bad_op in (("shiftl", [0, 0, 32769]), ("addscaled", [3, 0, 1, 0, 32769])):
         bad_sh_doc = json.loads(json.dumps(pp_base))
         bad_sh_doc["request"]["bands"][-1]["ops"].insert(0, bad_op)
         bad_sh_p = tmp_path / f"bad_sh_{tag}.json"
         bad_sh_p.write_text(json.dumps(bad_sh_doc), encoding="utf-8")
         r_sh = _run_starter("emit", bad_sh_p)
-        assert r_sh.returncode == 1 and "4096" in r_sh.stderr and "Traceback" not in r_sh.stderr
+        assert r_sh.returncode == 1 and "32768" in r_sh.stderr and "Traceback" not in r_sh.stderr
 
-    # mlowgate j = 16385 refused, parity_iqft word volume > 2*65536 refused, scale > 60 refused.
+    # mlowgate j = 65537 refused, parity_iqft word volume > 2*65536 refused, scale > 60 refused.
     ml_doc = {
         "schema": "forshor.mlowgate/v1",
         "bit_order": "lsb_first",
         "angle_unit": "pi",
         "record": "rec[i] = outcome (0 or 1) of the i-th measureReset node executed (absolute slot, oldest first, 0-based); each measureReset appends one slot",
         "ff_angle_rule": "ffPhase(q, j) applies Phase(q, theta) with theta = -(sum_{i=0}^{j-1} rec[i] / 2^(j-i)) in units of pi (a dyadic rational; a missing slot counts as 0)",
-        "num_measurements": 16385,
-        "meta": {"control": 0, "rounds": 16385},
-        "circuit": {"op": "seq", "body": [{"op": "measureReset", "q": 0}] * 16385 + [{"op": "ffPhase", "q": 0, "j": 16385}]},
+        "num_measurements": 65537,
+        "meta": {"control": 0, "rounds": 65537},
+        "circuit": {"op": "seq", "body": [{"op": "measureReset", "q": 0}] * 65537 + [{"op": "ffPhase", "q": 0, "j": 65537}]},
     }
     ml_p = tmp_path / "bad_ml_j.json"
     ml_p.write_text(
@@ -547,7 +547,7 @@ def test_starter_cli_prevalidators_k12_full_limits_and_delta_floor(tmp_path: Pat
             "mlowgate": ml_doc,
             "request": pp_base["request"],
             "submitted": {"submitted_readout": "semiclassical"},
-        }),
+        }, separators=(",", ":")),
         encoding="utf-8",
     )
     r_ml = _run_starter("emit", ml_p)

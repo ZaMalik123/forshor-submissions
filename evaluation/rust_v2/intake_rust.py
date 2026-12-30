@@ -31,19 +31,30 @@ for _p in (str(HERE), str(EVAL_DIR), str(REPO_ROOT / "scripts" / "ci")):
 import archive_policy  # noqa: E402
 import epoch_rust  # noqa: E402
 import export_site_v2  # noqa: E402
+import geometry  # noqa: E402
 import legacy_lean_bridge  # noqa: E402
+import program_identity  # noqa: E402
 import publish_v2  # noqa: E402
 import qualtran_crosscheck  # noqa: E402
+from refusal import Refusal  # noqa: E402
+import rules  # noqa: E402
 import summary_tex  # noqa: E402
+
+geometry.enable_big_ints()
 
 VERIFICATION_SCHEMA = "forshor.rust-policy-verification/v1"
 SUBMISSION_SCHEMA = "forshor-rust.submission/v1"
 MAX_SUBMISSION_BYTES = 2 * 1024 * 1024  # 2 MiB strict cap
-MAX_POLICY_BANDS = 4096  # Native ForShor-Rust band cap (legacy Policy.lean stays 256 in evaluation/intake_v2.py)
+MAX_POLICY_BANDS = geometry.limit("MAX_TREE_DEPTH")  # Native ForShor-Rust band cap (legacy Policy.lean stays 256 in evaluation/intake_v2.py)
 MIN_ARITY = 2
 MAX_ARITY = 64  # Native ForShor-Rust Toom-Cook arity cap across both bands and trees
 MAX_COMBINED_BAND_OPS = 262_144
-MAX_SHIFT = 4096
+MAX_SHIFT = geometry.limit("MAX_SHIFT")
+DECIMAL_DIGITS = geometry.limit("decimal_digits")
+MAX_FF_J = geometry.limit("MAX_FF_J")
+MAX_ROOT_WIDTH = geometry.limit("MAX_ROOT_WIDTH")
+MAX_MODULUS_BITS = geometry.limit("MAX_MODULUS_BITS")
+R_CAP = geometry.limit("R_CAP")
 MAX_POINT_CHARS = 310
 MAX_POINT_BITS = 1024
 _I128_MIN = -(1 << 127)
@@ -79,7 +90,7 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_ERROR_RE = re.compile(r"^([1-9][0-9]*)e-([1-9][0-9]*)$")
 _RATIONAL_RE = re.compile(r"^([1-9][0-9]*)/([1-9][0-9]*)$")
 _MODULE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
-_POS_DEC_RE = re.compile(r"^[1-9][0-9]{0,1233}$")
+_POS_DEC_RE = re.compile(rf"^[1-9][0-9]{{0,{DECIMAL_DIGITS - 1}}}$")
 DELTA_PRESETS = ("1e-2", "3e-4", "1e-4", "1e-6")
 
 # Participant-facing refusal sentences (stable codes first). A refusal is reported as `Rejected: <sentence>`.
@@ -155,7 +166,7 @@ SHAVE_ADDER_REFUSAL = (
 )
 # The PhaseProduct and PhaseTripleProduct boards score operands of n = 2048 bits each: `widths` / `operand_widths` are
 # accepted only at exactly the board's value (`widths_refusal`). The starter pack and the site contract print the same sentence.
-BOARD_OPERAND_WIDTH = 2048
+BOARD_OPERAND_WIDTH = geometry.PRIMARY_N
 WIDTHS_NOT_BOARD = "widths_not_board"
 # Merged controlled taps are not offered: the published ancilla-free construction has one controlled tap per site
 # (`tapMerging: false`). The starter pack and the builder check print the same sentence.
@@ -173,7 +184,7 @@ COMPOSE_ANCILLA_FREE_REFUSAL = (
 )
 # The composed wire keys an ancilla-free design may carry (`compose_ancilla_free_refused`); its module keys and transforms.
 _AF_COMPOSE_KEYS = frozenset({
-    "schema", "title", "legacyCompat", "delta", "phaseProductEntry", "experiment", "board", "contract_version", "modules",
+    "schema", "title", "legacyCompat", "delta", "widths_n", "phaseProductEntry", "experiment", "board", "contract_version", "modules",
     "use", "readout", "power_order", "synthesis", "pool_ppb", "shares_ppb", "limit_ppb", "sizes", "plan_sha256", "fourier",
     "transforms", "leaf", "multiplier",
 })
@@ -192,7 +203,7 @@ NOT_PRICED_CODE = "not_priced"
 UNPRICED_STATES = frozenset({"needs_derivation", "archived_reference"})
 
 ALLOWED_BOARDS = frozenset({"pp", "ptp", "full", "compose"})
-WRAPPER_ONLY_KEYS = frozenset({"schema", "title", "legacyCompat"})
+WRAPPER_ONLY_KEYS = frozenset({"schema", "title", "legacyCompat", "widths_n"})
 ALLOWED_TOP_KEYS_PRODUCT = frozenset({
     "schema",
     "board",
@@ -201,6 +212,7 @@ ALLOWED_TOP_KEYS_PRODUCT = frozenset({
     "title",
     "legacyCompat",
     "delta",
+    "widths_n",
 })
 ALLOWED_TOP_KEYS_FULL = ALLOWED_TOP_KEYS_PRODUCT | frozenset({
     "phaseProductEntry",
@@ -224,6 +236,7 @@ ALLOWED_TOP_KEYS_COMPOSE = frozenset({
     "title",
     "legacyCompat",
     "delta",
+    "widths_n",
     "phaseProductEntry",
     "experiment",
     "board",
@@ -383,6 +396,10 @@ class Superseded(RuntimeError):
 class StrictSubmissionError(ValueError):
     """Fail-closed error on malformed, non-strict, or oversized submission JSON."""
 
+    def __init__(self, message: str, *, refusal: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(message)
+        self.refusal = dict(refusal) if refusal is not None else None
+
 
 def _no_floats(token: str) -> Any:
     raise StrictSubmissionError(f"floating-point JSON numbers are forbidden (got {token!r}); use exact integers or rational strings")
@@ -515,8 +532,9 @@ def _check_keys(obj: Any, allowed: frozenset, where: str) -> Dict[str, Any]:
 
 
 def _parse_positive_int_like(val: Any, field: str) -> int:
+    geometry.enable_big_ints()
     if type(val) is int:
-        if val <= 0 or len(str(val)) > 1234:
+        if val <= 0 or len(str(val)) > DECIMAL_DIGITS:
             raise StrictSubmissionError(f"{field} must be a positive integer")
         return val
     if isinstance(val, str) and _POS_DEC_RE.fullmatch(val):
@@ -860,7 +878,10 @@ def _validate_request_object(
     else:
         raise StrictSubmissionError(f"{where}.overflow must be 'grow', 'shave', or non-empty list of them (got {overflow!r})")
 
-    # Principled product-stage refusals (100% parity with forshor_product/src/extended.rs).
+    all_shave = (overflow == "shave") or (isinstance(overflow, list) and all(x == "shave" for x in overflow))
+    if all_shave:
+        scratch_negation = False
+        sliced_add = False
     if scratch_negation and sliced_add:
         raise StrictSubmissionError("sliced_options: cannot combine sliced_add and scratch_negation")
     if any_shave and sliced_add:
@@ -869,8 +890,6 @@ def _validate_request_object(
         raise StrictSubmissionError("shave_options: cannot combine shave and scratch_negation")
     if any_shave and not exact_widths:
         raise StrictSubmissionError("shave_options: shave requires exact_widths = true")
-    if any_shave and adder != export_site_v2.DEFAULT_ADDER:
-        raise StrictSubmissionError(SHAVE_ADDER_REFUSAL)
 
     pp_modmul_score = _require_strict_bool(req.get("pp_modmul_score", False), f"{where}.pp_modmul_score")
     if pp_modmul_score and triple:
@@ -895,11 +914,6 @@ def _validate_request_object(
     if pp_modmul_score:
         norm_req["pp_modmul_score"] = True
 
-    if mode == "PhaseTripleProduct" and any(k in req for k in ("tree", "forest", "trees")):
-        raise StrictSubmissionError(
-            f"ptp_tree_refused: {where}: a PhaseTripleProduct policy is priced from its bands; ForShor-Rust takes a recursion "
-            "tree (tree, forest or trees) on PhaseProduct policies only; remove the tree and give the bands"
-        )
     if "tree" in req:
         t_val = req["tree"]
         if isinstance(t_val, list) and t_val and isinstance(t_val[0], list):
@@ -938,8 +952,8 @@ def _validate_request_object(
             norm_ws = []
             for j, wv in enumerate(ws):
                 wi = _require_strict_int(wv, f"{where}.{w_key}[{j}]")
-                if not (1 <= wi <= 65536):
-                    raise StrictSubmissionError(f"{where}.{w_key}[{j}]: width {wi} out of range 1..65536")
+                if not (1 <= wi <= MAX_ROOT_WIDTH):
+                    raise StrictSubmissionError(f"{where}.{w_key}[{j}]: width {wi} out of range 1..{MAX_ROOT_WIDTH}")
                 norm_ws.append(wi)
             if norm_ws != [BOARD_OPERAND_WIDTH] * want_len:
                 raise StrictSubmissionError(widths_refusal(f"{where}.{w_key}", norm_ws, mode))
@@ -1248,7 +1262,7 @@ def _validate_mlowgate_doc(doc: Any, where: str) -> Dict[str, Any]:
             j_val = _bnat(node["j"], f"{nf}.j")
             if j_val > measured_count:
                 raise StrictSubmissionError(f"{nf}: mlowgate_noncausal_ffphase (j={j_val} > measured={measured_count})")
-            if j_val > 16384:
+            if j_val > MAX_FF_J:
                 raise StrictSubmissionError(f"{nf}: mlowgate_ff_j_limit exceeded")
         else:
             _unitary(node, 1, nf)
@@ -1299,12 +1313,8 @@ def _validate_leaf_spec(
     elif form == "adaptive_b3":
         raise StrictSubmissionError(ADAPTIVE_B3_LEAF_REFUSAL)
     elif form == "signed_product":
-        if board == "ptp":
-            raise StrictSubmissionError(f"{where}: signed_product is not supported on board 'ptp'")
         _check_keys(lf, frozenset({"schema", "form"}), where)
     elif form == "cma":
-        if board == "ptp":
-            raise StrictSubmissionError(f"{where}: cma is not supported on board 'ptp'")
         _check_keys(lf, frozenset({"schema", "form", "max_error", "max_leaf_bits", "rest"}), where)
         _check_canonical_max_error(lf.get("max_error"), f"{where}.max_error")
         if "max_leaf_bits" in lf:
@@ -1322,8 +1332,8 @@ def _validate_leaf_spec(
         _check_keys(lf, frozenset({"schema", "form", "r_cap", "measured_uncompute"}), where)
         if "r_cap" in lf:
             rc = _require_strict_int(lf["r_cap"], f"{where}.r_cap")
-            if not (1 <= rc <= 4096):
-                raise StrictSubmissionError(f"{where}.r_cap must be in 1..4096")
+            if not (1 <= rc <= R_CAP):
+                raise StrictSubmissionError(f"{where}.r_cap must be in 1..{R_CAP}")
         meas_uncomp = _require_strict_bool(lf.get("measured_uncompute", False), f"{where}.measured_uncompute")
         if meas_uncomp and has_controlled_steps:
             raise StrictSubmissionError(
@@ -1412,7 +1422,7 @@ def compose_ancilla_free_refused(cli: Dict[str, Any]) -> bool:
 
 
 def _validate_primitive_spec(p: Any, *, where: str, require_schema: bool, board: str) -> Dict[str, Any]:
-    obj = _check_keys(p, frozenset({"schema", "backend", "scope"}), where)
+    obj = _check_keys(p, frozenset({"schema", "backend", "scope", "atlas"}), where)
     if require_schema:
         if obj.get("schema") != "forshor.primitive-selection/v1":
             raise StrictSubmissionError(f"{where}.schema must be 'forshor.primitive-selection/v1'")
@@ -1422,6 +1432,11 @@ def _validate_primitive_spec(p: Any, *, where: str, require_schema: bool, board:
     allowed_bk = ("catalytic-b2", "adaptive-b3") if require_schema else ("catalytic-b2", "catalyticB2", "adaptive-b3", "adaptiveB3")
     if bk not in allowed_bk:
         raise StrictSubmissionError(f"{where}.backend: unsupported primitive backend {bk!r}")
+    if "atlas" in obj:
+        if bk not in ("adaptive-b3", "adaptiveB3"):
+            raise StrictSubmissionError(f"{where}.atlas is only supported for adaptive-b3")
+        if obj["atlas"] not in ("auto", "standalone", "2^-40", "2^-41", "2^-45"):
+            raise StrictSubmissionError(f"{where}.atlas: unsupported atlas {obj['atlas']!r}")
     if board == "compose":
         if "scope" in obj and obj["scope"] not in ("pp", "ptp", "full"):
             raise StrictSubmissionError(f"{where}.scope: expected 'pp', 'ptp', or 'full'")
@@ -1493,7 +1508,7 @@ def _validate_transforms(tr: Any, where: str, *, provider_active: bool) -> Dict[
         raise StrictSubmissionError(f"{where}: conflicting_bases (cannot set both 'base' and 'bases')")
     mod_n = _parse_positive_int_like(obj.get("modulus"), f"{where}.modulus")
     has_kick = "selective_kick" in obj
-    max_bits = 2048 if has_kick else 4096
+    max_bits = MAX_MODULUS_BITS if has_kick else MAX_MODULUS_BITS
     if (mod_n & 1) == 0 or mod_n.bit_length() < 2 or mod_n.bit_length() > max_bits:
         raise StrictSubmissionError(f"{where}.modulus: transform_modulus must be odd integer with 2..{max_bits} bits")
 
@@ -1565,10 +1580,12 @@ def _validate_sizes(sizes: Any, where: str, *, allow_legacy_v110: bool = False) 
         out.append(dict(s_obj))
     # The board is one instance (owner ruling 2026-12-24): a design is priced at exactly the board's sizes.
     if not export_site_v2.sizes_are_board(out, allow_legacy_v110=allow_legacy_v110):
+        bs = geometry.board_sizes()
+        bs0 = bs[0]
         raise StrictSubmissionError(
             f"{export_site_v2.SIZES_NOT_BOARD}: the Order Finding board scores one instance, "
-            f"{json.dumps(list(export_site_v2.BOARD_SIZES), separators=(', ', ': '))} (n = 2048, a 2,347-qubit work "
-            f"register, 4,096 rounds); this design sets {where} to {json.dumps(out, separators=(', ', ': '))}: "
+            f"{json.dumps(bs, separators=(', ', ': '))} (n = {bs0['n']}, a {bs0['work']:,}-qubit work "
+            f"register, {bs0['rounds']:,} rounds); this design sets {where} to {json.dumps(out, separators=(', ', ': '))}: "
             f"remove {where} or set it to exactly the board's value"
         )
     return out
@@ -1993,6 +2010,11 @@ def _validate_compose_submission(
 
     if "sizes" in doc:
         out["sizes"] = _validate_sizes(doc["sizes"], "sizes", allow_legacy_v110=allow_legacy_v110)
+    if "widths_n" in doc:
+        try:
+            out["widths_n"] = geometry.validate_widths_n(doc["widths_n"], "widths_n")
+        except geometry.WidthRefused as exc:
+            raise StrictSubmissionError(str(exc), refusal=exc.refusal) from None
 
     if "plan_sha256" in doc:
         ps = doc["plan_sha256"]
@@ -2141,6 +2163,11 @@ def validate_submission_doc(
         out["transforms"] = _validate_transforms(doc["transforms"], "transforms", provider_active=provider_active)
     if "sizes" in doc:
         out["sizes"] = _validate_sizes(doc["sizes"], "sizes", allow_legacy_v110=allow_legacy_v110)
+    if "widths_n" in doc:
+        try:
+            out["widths_n"] = geometry.validate_widths_n(doc["widths_n"], "widths_n")
+        except geometry.WidthRefused as exc:
+            raise StrictSubmissionError(str(exc), refusal=exc.refusal) from None
     if "preparations" in doc:
         if not isinstance(doc["preparations"], dict):
             raise StrictSubmissionError("preparations must be an object")
@@ -2372,6 +2399,7 @@ def build_compose_cli_request(
     canonical_sub: Dict[str, Any],
     delta: str,
     *,
+    binary: Optional[Path] = None,
     binary_version: Optional[Tuple[int, int, int]] = None,
 ) -> Dict[str, Any]:
     """Build a canonical `ForShor-Rust` `board: "compose"` wire request for `delta`.
@@ -2391,9 +2419,9 @@ def build_compose_cli_request(
         if delta != canonical_sub.get("delta", "1e-2") or "pool_ppb" not in cli:
             cli["pool_ppb"] = _compose_pool_ppb(canonical_sub, delta)
         if "sizes" not in cli:
-            cli["sizes"] = export_site_v2.board_sizes(binary_version)
-        elif export_site_v2.sizes_are_board(cli["sizes"], allow_legacy_v110=True):
-            cli["sizes"] = export_site_v2.board_sizes(binary_version)
+            cli["sizes"] = export_site_v2.board_sizes(binary, binary_version=binary_version)
+        elif export_site_v2.sizes_are_board(cli["sizes"], binary=binary, allow_legacy_v110=True):
+            cli["sizes"] = export_site_v2.board_sizes(binary, binary_version=binary_version)
         return cli
 
     # Auto-route board: "full" -> board: "compose"
@@ -2402,10 +2430,10 @@ def build_compose_cli_request(
     sub = _normalize_submitted_selectors(raw_sub, req["mode"])
     readout = sub.get("submitted_readout", "coherent")
     power_order = canonical_sub.get("power_order") or ("descending" if readout == "semiclassical" else "ascending")
-    sizes = list(canonical_sub.get("sizes") or export_site_v2.board_sizes(binary_version))
-    if export_site_v2.sizes_are_board(sizes, allow_legacy_v110=True):
-        sizes = export_site_v2.board_sizes(binary_version)
-    primary_n = int(sizes[0].get("n", 2048)) if sizes and isinstance(sizes[0], dict) and "n" in sizes[0] else 2048
+    sizes = list(canonical_sub.get("sizes") or export_site_v2.board_sizes(binary, binary_version=binary_version))
+    if export_site_v2.sizes_are_board(sizes, binary=binary, allow_legacy_v110=True):
+        sizes = export_site_v2.board_sizes(binary, binary_version=binary_version)
+    primary_n = int(sizes[0].get("n", BOARD_OPERAND_WIDTH)) if sizes and isinstance(sizes[0], dict) and "n" in sizes[0] else BOARD_OPERAND_WIDTH
 
     cli = {
         "board": "compose",
@@ -2513,13 +2541,13 @@ def build_compose_cli_request(
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
         if "modulus" not in tr:
-            tr["modulus"] = PINNED_MODULUS_2048_DEC if primary_n == 2048 else str((1 << primary_n) - 1)
+            tr["modulus"] = PINNED_MODULUS_2048_DEC if primary_n == BOARD_OPERAND_WIDTH else str((1 << primary_n) - 1)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
         if has_ctrl and "base" not in tr and "bases" not in tr:
-            tr["base"] = PINNED_BASE_2048_DEC if primary_n == 2048 else "2"
+            tr["base"] = PINNED_BASE_2048_DEC if primary_n == BOARD_OPERAND_WIDTH else "2"
         cli["transforms"] = tr
 
     if "submitted_primitive" in sub:
@@ -2608,6 +2636,8 @@ def _is_standalone_only_pp_request(req: Dict[str, Any]) -> bool:
     if req.get("pp_modmul_score") is True:
         return True
     if isinstance(req.get("overflow"), list):
+        return True
+    if req.get("overflow") == "shave" and "tree" in req:
         return True
     if any(k in req for k in ("forest", "trees", "widths", "operand_widths", "controlled", "control", "masked")):
         return True
@@ -2713,11 +2743,12 @@ def _build_cli_request(
     delta: str,
     *,
     is_shave: bool,
+    binary: Optional[Path] = None,
     binary_version: Optional[Tuple[int, int, int]] = None,
 ) -> Dict[str, Any]:
     """Build a canonical `forshor --clean --envelope-v2` request for `(board, delta)`."""
     if board == "compose" or (board == "full" and needs_compose_route(canonical_sub)):
-        return build_compose_cli_request(canonical_sub, delta, binary_version=binary_version)
+        return build_compose_cli_request(canonical_sub, delta, binary=binary, binary_version=binary_version)
     req = canonical_sub["request"]
     submitted = _normalize_submitted_selectors(
         canonical_sub.get("submitted") or {},
@@ -2798,7 +2829,7 @@ def _find_a2z_marker(node: Any, depth: int = 0) -> bool:
             if isinstance(val, (dict, list)) and _find_a2z_marker(val, depth + 1):
                 return True
     elif isinstance(node, list):
-        return any(_find_a2z_marker(v, depth + 1) for v in node[:4096])
+        return any(_find_a2z_marker(v, depth + 1) for v in node[:MAX_POLICY_BANDS])
     return False
 
 
@@ -2849,6 +2880,210 @@ def require_request_matches_bills(pub_req: Dict[str, Any], bills: Dict[str, Any]
             raise RuntimeError(f"the published {key} row has T {row.get('T')}, its sealed bill {bill.get('T')}")
 
 
+class PpInputBundleRefused(StrictSubmissionError):
+    """Verify-time refusal from `check_pp_input_bundle`, carrying its `Refusal` object."""
+
+    def __init__(self, ref: Refusal) -> None:
+        sentence = f"Rejected: {ref.message.rstrip('. ')}. Fix: {ref.fix}"
+        super().__init__(sentence)
+        self.code = ref.code
+        self.refusal_object = ref.to_json()
+        self.refusal = ref
+
+
+def _load_pp_entry_bundle(bundle: Optional[Dict[str, Any] | Path]) -> Optional[Dict[str, Any]]:
+    if bundle is None:
+        return None
+    if isinstance(bundle, dict):
+        return bundle
+    p = Path(bundle)
+    if p.is_file():
+        if p.name.endswith(".gz"):
+            import gzip
+            return json.loads(gzip.decompress(p.read_bytes()).decode("utf-8"))
+        return json.loads(p.read_text(encoding="utf-8"))
+    if p.is_dir():
+        lookup_f = p / "lookup.json"
+        if not lookup_f.is_file():
+            return None
+        lookup = json.loads(lookup_f.read_text(encoding="utf-8"))
+        out: Dict[str, Any] = {"id": lookup.get("id"), "lookup": lookup}
+        if lookup.get("found"):
+            for k in ("entry", "verification", "policy"):
+                kf = p / f"{k}.json"
+                if kf.is_file():
+                    out[k] = json.loads(kf.read_text(encoding="utf-8"))
+        return out
+    return None
+
+
+def _sub_program_digest(doc: Dict[str, Any], *, binary: Optional[Path] = None) -> str:
+    """Compute the PhaseProduct table-program digest (`CompiledPolicy.policy_digest`), or fall back to `entry_program`."""
+    if doc.get("board") == "compose":
+        mod = export_site_v2._compose_product_module(doc)
+        if mod is not None:
+            return export_site_v2.CompiledPolicy(mod, title="t").policy_digest
+    elif isinstance(doc.get("request"), dict) and isinstance(doc["request"].get("bands"), list):
+        return export_site_v2.CompiledPolicy(doc["request"], title="t").policy_digest
+    return program_identity.entry_program(doc, binary=binary)
+
+
+def _sub_kind_axes(doc: Dict[str, Any]) -> Dict[str, Any]:
+    req = doc.get("request") or {}
+    sub = doc.get("submitted") or {}
+    leaf = sub.get("submitted_phase_leaf")
+    prim = sub.get("submitted_primitive")
+    prim_backend = prim.get("backend") if isinstance(prim, dict) else None
+    if isinstance(leaf, dict) and leaf.get("form") == "uniform":
+        prim_backend = "catalytic-b2"
+        leaf_norm = None
+    elif isinstance(leaf, dict):
+        leaf_norm = {k: v for k, v in leaf.items() if k != "schema"}
+    else:
+        leaf_norm = None
+    return {
+        "adder": "sliced" if req.get("sliced_add") is True else None,
+        "leaf": leaf_norm,
+        "primitive": prim_backend,
+        "overflow": req.get("overflow") if req.get("overflow") == "shave" else None,
+        "negation": "scratch" if req.get("scratch_negation") is True else None,
+    }
+
+
+def _bundle_kind_axes(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    v = bundle.get("verification") or {}
+    csub = v.get("canonicalSubmission")
+    if isinstance(csub, dict) and csub.get("board") in ("pp", "full"):
+        return _sub_kind_axes(csub)
+    entry = bundle.get("entry") or {}
+    ek = archive_policy.entry_kind(entry) if isinstance(entry, dict) and "policy_id" in entry else {}
+    prim = ek.get("primitive") or ek.get("fullPrimitive")
+    if prim == "catalyticB2":
+        prim = "catalytic-b2"
+    elif prim == "adaptiveB3":
+        prim = "adaptive-b3"
+    leaf = ek.get("leaf")
+    if isinstance(leaf, dict):
+        leaf = {k: v for k, v in leaf.items() if k != "schema"}
+    return {
+        "adder": ek.get("adder"),
+        "leaf": leaf,
+        "primitive": prim,
+        "overflow": ek.get("overflow"),
+        "negation": ek.get("negation"),
+    }
+
+
+def check_pp_input_bundle(
+    canonical_sub: Dict[str, Any],
+    bundle: Optional[Dict[str, Any] | Path],
+    *,
+    binary: Optional[Path] = None,
+) -> Optional[Refusal]:
+    """Check `canonical_sub`'s named PhaseProduct entry against `bundle` in rule order:
+    missing/ptp/unused -> retired -> unknown -> board -> route/program -> kind.
+    For `compose` designs (and `full` routed to compose), kind is not compared (`isComposedDesign` ruling).
+    """
+    board = canonical_sub.get("board")
+    declared = canonical_sub.get("phaseProductEntry")
+    if board == "ptp":
+        if declared is not None:
+            return rules.pp_rule_refusal("input-ptp")
+        return None
+    if board == "compose":
+        if export_site_v2._compose_product_module(canonical_sub) is None and declared is None:
+            return rules.pp_rule_refusal("input-missing")
+        if declared is None and not canonical_sub.get("experiment"):
+            return rules.pp_rule_refusal("input-missing")
+    elif board == "full":
+        has_design = export_site_v2.has_full_only_design(canonical_sub)
+        if has_design and declared is None and not canonical_sub.get("experiment"):
+            return rules.pp_rule_refusal("input-missing")
+        if not has_design and declared is not None:
+            return rules.pp_rule_refusal("input-unused")
+    elif board == "pp":
+        if declared is not None:
+            return rules.pp_rule_refusal("input-unused")
+        return None
+
+    if declared is None:
+        return None
+    if not isinstance(declared, str) or not _HEX40_RE.fullmatch(declared):
+        return rules.pp_rule_refusal("input-form")
+
+    loaded = _load_pp_entry_bundle(bundle)
+    if loaded is None:
+        return None
+    lookup = loaded.get("lookup") if isinstance(loaded.get("lookup"), dict) else {}
+    entry = loaded.get("entry") if isinstance(loaded.get("entry"), dict) else None
+    retired_ids = loaded.get("retiredIds") or lookup.get("retiredIds") or []
+    if loaded.get("retired") is True or lookup.get("retired") is True or (isinstance(entry, dict) and entry.get("retired") is True) or declared in retired_ids:
+        return rules.pp_rule_refusal("input-retired", entry=declared[:7])
+    if lookup.get("found") is False or entry is None:
+        return rules.pp_rule_refusal("input-unknown", entry=declared[:7])
+
+    entry_boards = entry.get("boards") or ([entry["board"]] if "board" in entry else [])
+    if entry.get("board") != "pp" or "pp" not in entry_boards:
+        return rules.pp_rule_refusal("input-board", entry=declared[:7])
+
+    sub_mode = "PhaseProduct"
+    if board == "compose":
+        mod = export_site_v2._compose_product_module(canonical_sub)
+        if mod is None:
+            return rules.pp_rule_refusal("input-missing")
+        sub_mode = str(mod.get("mode") or "PhaseProduct")
+        sub_overflow = "shave" if mod.get("overflow") == "shave" else None
+    else:
+        req = canonical_sub.get("request") or {}
+        sub_mode = str(req.get("mode") or "PhaseProduct")
+        sub_overflow = "shave" if req.get("overflow") == "shave" else None
+
+    v_parent = loaded.get("verification") or {}
+    csub_parent = v_parent.get("canonicalSubmission") if isinstance(v_parent, dict) else None
+    if isinstance(csub_parent, dict) and isinstance(csub_parent.get("request"), dict):
+        parent_overflow = "shave" if csub_parent["request"].get("overflow") == "shave" else None
+    else:
+        parent_overflow = entry.get("overflow")
+
+    sub_digest = _sub_program_digest(canonical_sub, binary=binary)
+    parent_digest = str(entry.get("digest") or v_parent.get("digest") or "")
+    if entry.get("mode") != sub_mode or parent_overflow != sub_overflow or (parent_digest and parent_digest != sub_digest):
+        return rules.pp_rule_refusal("input-policy", entry=declared[:7])
+
+    is_composed = board == "compose" or (board == "full" and needs_compose_route(canonical_sub))
+    if not is_composed:
+        sub_axes = _sub_kind_axes(canonical_sub)
+        parent_axes = _bundle_kind_axes(loaded)
+        sub_leaf = sub_axes["leaf"]
+        if isinstance(sub_leaf, dict) and sub_leaf.get("form") in export_site_v2.PP_ONLY_LEAF_FORMS:
+            leaf_ok = True
+        else:
+            leaf_ok = parent_axes["leaf"] == sub_leaf
+        if (
+            parent_axes["adder"] != sub_axes["adder"]
+            or not leaf_ok
+            or parent_axes["primitive"] != sub_axes["primitive"]
+        ):
+            return rules.pp_rule_refusal("input-kind", entry=declared[:7])
+    return None
+
+
+def _intake_pp_chain_flag(intake_state_path: Optional[Path] = None) -> str:
+    path = intake_state_path or (
+        Path(os.environ["FORSHOR_INTAKE_STATE"])
+        if os.environ.get("FORSHOR_INTAKE_STATE")
+        else REPO_ROOT / "scripts" / "ci" / "intake-state.json"
+    )
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        val = data.get("ppChain")
+        if val in ("off", "rebind", "derive"):
+            return str(val)
+    except (OSError, ValueError):
+        pass
+    return "off"
+
+
 # ---------------------------------------------------------------- verify-only
 def verify_only(
     *,
@@ -2868,6 +3103,11 @@ def verify_only(
     created_at: Optional[str] = None,
     boards_override: Optional[List[str]] = None,
     reprice: bool = False,
+    pp_entry_bundle: Optional[Dict[str, Any] | Path] = None,
+    pp_chain_flag: Optional[str] = None,
+    chain_state: Optional[Dict[str, Any]] = None,
+    pending_heads: Optional[set[str]] = None,
+    head_sha: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run zero-Lean ForShor-Rust verification and emit `forshor.rust-policy-verification/v1`."""
     source_path = Path(source_path)
@@ -2884,6 +3124,7 @@ def verify_only(
     raw_bytes = source_path.read_bytes()
     source_sha = hashlib.sha256(raw_bytes).hexdigest()
 
+    eff_flag = pp_chain_flag if pp_chain_flag is not None else _intake_pp_chain_flag()
     if legacy_compat:
         source_text = raw_bytes.decode("utf-8")
         canonical_sub = legacy_lean_bridge.translate_lean_source(source_text)
@@ -2891,7 +3132,24 @@ def verify_only(
         source_format = "Policy.lean"
         rel_source_path = "TableGeneration/Submission/Policy.lean"
     else:
-        canonical_sub = parse_strict_submission_json(raw_bytes, allow_legacy_v110=reprice)
+        raw_doc = json.loads(
+            raw_bytes.decode("utf-8"),
+            object_pairs_hook=_no_duplicate_keys,
+            parse_float=_no_floats,
+            parse_constant=_no_constants,
+        )
+        if (
+            eff_flag in ("rebind", "derive")
+            and isinstance(raw_doc, dict)
+            and raw_doc.get("board") == "compose"
+            and "phaseProductEntry" not in raw_doc
+            and "experiment" not in raw_doc
+        ):
+            temp_doc = {**raw_doc, "phaseProductEntry": "0" * 40}
+            canonical_sub = validate_submission_doc(temp_doc, allow_legacy_v110=reprice)
+            canonical_sub.pop("phaseProductEntry", None)
+        else:
+            canonical_sub = validate_submission_doc(raw_doc, allow_legacy_v110=reprice)
         source_text = raw_bytes.decode("utf-8")
         source_format = "policy.json"
         rel_source_path = "Submission/policy.json"
@@ -2957,6 +3215,101 @@ def verify_only(
         binary_version = None
     # Every reply must be for the board's instance: the binary's own flags decide, the harness's reading cross-checks.
     call_cli = export_site_v2.board_instance_runner(runner or export_site_v2.run_forshor_clean)
+
+    pp_chain_receipt: Optional[Dict[str, Any]] = None
+    if pp_entry_bundle is not None or eff_flag in ("rebind", "derive") or chain_state is not None or pending_heads is not None:
+        import pp_chain
+        orig_from = canonical_sub.get("phaseProductEntry")
+        decision = pp_chain.decide(
+            canonical_sub,
+            state=chain_state,
+            own_login=login,
+            pending_heads=pending_heads,
+            flag=eff_flag,
+            head_sha=head_sha or os.environ.get("TABLE_GEN_HEAD_SHA") or os.environ.get("SUBMISSION_HEAD"),
+            pp_entry_bundle=pp_entry_bundle,
+            binary=binary,
+        )
+        if decision.action in ("refuse", "wait"):
+            pp_refusal = decision.refusal or rules.pp_rule_refusal("input-missing")
+            result_doc_ref: Dict[str, Any] = {
+                "verified": False,
+                "refused": True,
+                "fault": "verdict" if pp_refusal.klass == "rule" else pp_refusal.klass,
+                "stage": "rust-intake",
+                "code": pp_refusal.code,
+                "reason": f"Rejected: {pp_refusal.message.rstrip('. ')}. Fix: {pp_refusal.fix}",
+                "refusal": pp_refusal,
+                "refusal_object": pp_refusal.to_json(),
+            }
+            result_out.parent.mkdir(parents=True, exist_ok=True)
+            json_safe = {k: v for k, v in result_doc_ref.items() if k != "refusal"}
+            result_out.write_text(json.dumps(json_safe, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            return result_doc_ref
+        if decision.ignored_entry is not None:
+            canonical_sub = {k: v for k, v in canonical_sub.items() if k != "phaseProductEntry"}
+            pp_chain_receipt = {"action": "as_is", "from": orig_from, "ignored": decision.ignored_entry}
+        elif decision.action == "rebind":
+            assert decision.entry_id is not None
+            canonical_sub = {**canonical_sub, "phaseProductEntry": decision.entry_id}
+            pp_chain_receipt = {"action": "rebind", "from": orig_from, "entryId": decision.entry_id}
+        elif decision.action == "derive":
+            assert decision.entry_id is not None and decision.pp_doc is not None
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="pp-input-derive-") as pp_tmp:
+                pp_src = Path(pp_tmp) / "pp_policy.json"
+                pp_src.write_text(json.dumps(decision.pp_doc, sort_keys=True) + "\n", encoding="utf-8")
+                pp_ver_out = verification_out.parent / "pp-input" / "verification.json"
+                pp_res_out = verification_out.parent / "pp-input" / "result.json"
+                pp_res = verify_only(
+                    source_path=pp_src,
+                    binary=binary,
+                    login=login,
+                    verification_out=pp_ver_out,
+                    result_out=pp_res_out,
+                    catalog_path=catalog_path,
+                    pin_path=pin_path,
+                    seal_key_file=seal_key_file,
+                    ir_compiler_path=ir_compiler_path,
+                    require_circuit_ir=require_circuit_ir,
+                    runner=runner,
+                    created_at=created_at,
+                    pp_chain_flag="off",
+                )
+                if pp_res.get("refused"):
+                    result_out.parent.mkdir(parents=True, exist_ok=True)
+                    json_safe = {k: v for k, v in pp_res.items() if k != "refusal"}
+                    result_out.write_text(json.dumps(json_safe, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                    return pp_res
+                # Write a local catalog overlay containing the derived PP entry so `forshor` can bind `phaseProductEntry`.
+                pp_v_doc = json.loads(pp_ver_out.read_text(encoding="utf-8"))
+                try:
+                    import pp_entry
+                    row = pp_entry.catalog_row(decision.entry_id, pp_v_doc)
+                    if row is not None:
+                        rows = [row]
+                        if catalog_path is not None and Path(catalog_path).is_file():
+                            try:
+                                existing_rows = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+                                if isinstance(existing_rows, list):
+                                    rows = [r for r in existing_rows if isinstance(r, dict) and r.get("id") != decision.entry_id] + [row]
+                            except (OSError, ValueError):
+                                pass
+                        derived_cat = verification_out.parent / "pp-input" / "catalog.json"
+                        derived_cat.parent.mkdir(parents=True, exist_ok=True)
+                        derived_cat.write_text(json.dumps(rows, sort_keys=True) + "\n", encoding="utf-8")
+                        catalog_path = derived_cat
+                except Exception:  # noqa: BLE001
+                    pass
+            canonical_sub = {**canonical_sub, "phaseProductEntry": decision.entry_id}
+            pp_chain_receipt = {
+                "action": "derive",
+                "from": orig_from,
+                "entryId": decision.entry_id,
+                "ppVerification": pp_v_doc,
+                **({"headSha": head_sha} if head_sha else {}),
+            }
+
     boards, _ = _resolve_intake_boards(canonical_sub, submitted, boards_override=boards_override)
 
     bills: Dict[str, Any] = {}
@@ -2964,18 +3317,19 @@ def verify_only(
     first_env: Optional[Dict[str, Any]] = None
     circuit_ir_doc: Optional[Dict[str, Any]] = None
 
+    eff_bin = binary if runner is None else None
     for b in boards:
         if _is_compose_route(canonical_sub, b):
             # A catalytic cutoff that keeps no leaf on any step is refused before the design is priced.
             probe_req = _build_cli_request(
-                canonical_sub, b, canonical_sub.get("delta", "1e-2"), is_shave=is_shave, binary_version=binary_version
+                canonical_sub, b, canonical_sub.get("delta", "1e-2"), is_shave=is_shave, binary=eff_bin, binary_version=binary_version
             )
             if export_site_v2.catalytic_cutoff_keeps_no_leaf(binary, probe_req, catalog_path, call_cli):
                 raise StrictSubmissionError(CATALYTIC_CUTOFF_REFUSAL)
             break
     for b in boards:
         def _price(delta: str, b: str = b) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
-            cli_req = _build_cli_request(canonical_sub, b, delta, is_shave=is_shave, binary_version=binary_version)
+            cli_req = _build_cli_request(canonical_sub, b, delta, is_shave=is_shave, binary=eff_bin, binary_version=binary_version)
             refit: Optional[Dict[str, Any]] = None
             if _is_compose_route(canonical_sub, b):
                 # ForShor-Rust's combined ceiling (pool + reservations + driver omission + preparation + IQFT) must stay
@@ -3111,6 +3465,8 @@ def verify_only(
         # The rows this submission does not publish, and why: the exporter drops the same boards and the publish request
         # carries the record, so the receipt and the published rows name the same set.
         verification["skippedBoards"] = skipped_boards
+    if pp_chain_receipt is not None:
+        verification["ppChain"] = pp_chain_receipt
     key_bytes = _read_seal_key(seal_key_file)
     verification["seal"] = compute_seal(verification, key_bytes=key_bytes)
 
@@ -3137,6 +3493,8 @@ def verify_only(
     }
     if skipped_boards:
         result_doc["policy"]["skippedBoards"] = skipped_boards
+    if pp_chain_receipt is not None:
+        result_doc["ppChain"] = pp_chain_receipt
     result_out.parent.mkdir(parents=True, exist_ok=True)
     result_out.write_text(json.dumps(result_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return result_doc
@@ -3145,7 +3503,9 @@ def verify_only(
 # ---------------------------------------------------------------- publish-from
 def reverify_record(v: Dict[str, Any], *, binary: Path, login: str, catalog_path: Optional[Path] = None,
                     pin_path: Optional[Path] = None, seal_key_file: Optional[Path] = None,
-                    ir_compiler_path: Optional[Path] = None, runner: Optional[export_site_v2.CliRunner] = None) -> Dict[str, Any]:
+                    ir_compiler_path: Optional[Path] = None, runner: Optional[export_site_v2.CliRunner] = None,
+                    state: Optional[Dict[str, Any]] = None, pp_chain_flag: Optional[str] = None,
+                    head_sha: Optional[str] = None) -> Dict[str, Any]:
     """Verify the exact source a record carries again, with `verify_only` under this checkout's rules and `binary`, and
     return that new verification (its `ciVerification` and `createdAt` carried over from `v`). `v` needs only the source:
     `sourceFormat`, `sourceText` (bound by `sourceSha256`) and, if the submission has one, `summarySource`. A refusal
@@ -3158,6 +3518,11 @@ def reverify_record(v: Dict[str, Any], *, binary: Path, login: str, catalog_path
     legacy = v.get("sourceFormat") == "Policy.lean"
     if not legacy and v.get("sourceFormat") != "policy.json":
         raise ValueError(f"unsupported sourceFormat {v.get('sourceFormat')!r}")
+    old_chain = v.get("ppChain") if isinstance(v.get("ppChain"), dict) else None
+    eff_flag = pp_chain_flag
+    if eff_flag is None and old_chain is not None and old_chain.get("action") in ("derive", "rebind"):
+        eff_flag = "derive"
+    eff_head = head_sha or (old_chain.get("headSha") if old_chain is not None else None)
     with tempfile.TemporaryDirectory(prefix="rust-reverify-") as tmp:
         work = Path(tmp)
         src = work / ("Policy.lean" if legacy else "policy.json")
@@ -3169,12 +3534,14 @@ def reverify_record(v: Dict[str, Any], *, binary: Path, login: str, catalog_path
         verify_only(source_path=src, binary=binary, login=login, verification_out=work / "verification.json",
                     result_out=work / "result.json", legacy_compat=legacy, summary_path=summary_path, catalog_path=catalog_path,
                     pin_path=pin_path, seal_key_file=seal_key_file, ir_compiler_path=ir_compiler_path, runner=runner,
-                    created_at=v.get("createdAt") if isinstance(v.get("createdAt"), str) else None)
+                    created_at=v.get("createdAt") if isinstance(v.get("createdAt"), str) else None,
+                    chain_state=state, pp_chain_flag=eff_flag, head_sha=eff_head)
         fresh = json.loads((work / "verification.json").read_text(encoding="utf-8"))
     if fresh.get("sourceSha256") != v.get("sourceSha256"):
         raise ValueError("verifying again changed the source digest")
     if "ciVerification" in v:
         fresh["ciVerification"] = v["ciVerification"]
+    fresh["reverifiedFrom"] = (v.get("seal") or {}).get("sha256") or True
     return fresh
 
 
@@ -3192,7 +3559,7 @@ def cold_reprice_mismatch(sub: Dict[str, Any], bills: Dict[str, Any], *, binary:
         binary_version = None
     for bd_key, recorded_bill in bills.items():
         b_name, delta = bd_key.split("/", 1)
-        cli_req = _build_cli_request(sub, b_name, delta, is_shave=is_shave, binary_version=binary_version)
+        cli_req = _build_cli_request(sub, b_name, delta, is_shave=is_shave, binary=binary, binary_version=binary_version)
         if _is_compose_route(sub, b_name):
             _, _, cold_res, _, _ = _price_compose_fitting_pool(sub, delta, cli_req, binary, catalog_path, call_cli)
         else:
@@ -3260,6 +3627,8 @@ def publish_from(
     parity_archive: Optional[Path] = None,
     head_current: Optional[Callable[[], bool]] = None,
     reprice: bool = False,
+    check_request: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+    preflight_only: bool = False,
 ) -> Dict[str, Any]:
     """Cold re-verify `forshor.rust-policy-verification/v1`, archive append-only, and publish via `publish_v2_with_recovery`.
 
@@ -3306,8 +3675,8 @@ def publish_from(
     key_bytes = _read_seal_key(seal_key_file)
     call_cli = runner or export_site_v2.run_forshor_clean
     reverify_kw = dict(binary=binary, login=login, catalog_path=catalog_path, pin_path=pin_path, seal_key_file=seal_key_file,
-                       ir_compiler_path=ir_compiler_path, runner=call_cli)
-    reverified = False
+                       ir_compiler_path=ir_compiler_path, runner=call_cli, head_sha=head_sha)
+    reverified = bool(v.get("reverifiedFrom"))
     if reverify:
         v = reverify_record(v, **reverify_kw)
         reverified = True
@@ -3317,9 +3686,35 @@ def publish_from(
     if v.get("sourceFormat") == "Policy.lean":
         re_sub = validate_submission_doc(legacy_lean_bridge.translate_lean_source(source_text), allow_legacy_v110=reprice)
     elif v.get("sourceFormat") == "policy.json":
-        re_sub = parse_strict_submission_json(source_text.encode("utf-8"), allow_legacy_v110=reprice)
+        raw_doc = json.loads(
+            source_text,
+            object_pairs_hook=_no_duplicate_keys,
+            parse_float=_no_floats,
+            parse_constant=_no_constants,
+        )
+        if (
+            isinstance(raw_doc, dict)
+            and raw_doc.get("board") == "compose"
+            and "phaseProductEntry" not in raw_doc
+            and "experiment" not in raw_doc
+            and isinstance(v.get("ppChain"), dict)
+            and v["ppChain"].get("action") in ("rebind", "derive")
+        ):
+            temp_doc = {**raw_doc, "phaseProductEntry": "0" * 40}
+            re_sub = validate_submission_doc(temp_doc, allow_legacy_v110=reprice)
+            re_sub.pop("phaseProductEntry", None)
+        else:
+            re_sub = validate_submission_doc(raw_doc, allow_legacy_v110=reprice)
     else:
         raise ValueError(f"unsupported sourceFormat {v.get('sourceFormat')!r}")
+
+    pp_chain_rec = v.get("ppChain")
+    if isinstance(pp_chain_rec, dict):
+        act = pp_chain_rec.get("action")
+        if act in ("rebind", "derive") and isinstance(pp_chain_rec.get("entryId"), str):
+            re_sub = {**re_sub, "phaseProductEntry": pp_chain_rec["entryId"]}
+        elif act == "as_is" and pp_chain_rec.get("ignored") is not None:
+            re_sub = {k: v_k for k, v_k in re_sub.items() if k != "phaseProductEntry"}
 
     if epoch_rust.sha256_canonical(re_sub) != v.get("canonicalSubmissionSha256"):
         raise ValueError("cold re-parse of sourceText disagrees with canonicalSubmissionSha256")
@@ -3602,7 +3997,47 @@ def _reason_code(reason: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+class CheckSubmissionResult:
+    """Result of `check_submission_doc` (`ok: bool`, `doc: dict | None`, `refusal: dict | None`)."""
+
+    def __init__(self, ok: bool, doc: Optional[Dict[str, Any]] = None, refusal: Optional[Dict[str, Any]] = None) -> None:
+        self.ok = ok
+        self.doc = doc
+        self.refusal = refusal
+
+
+def check_submission_doc(doc: Any, *, allow_experiment: bool = True) -> CheckSubmissionResult:
+    """Validate `doc` (or merge a partial override onto the default PP template when `board` is omitted) and return a structured result."""
+    cand = doc
+    if isinstance(doc, dict) and "board" not in doc and "widths_n" in doc:
+        cand = {
+            "board": "pp",
+            "request": {
+                "mode": "PhaseProduct",
+                "bands": [{
+                    "threshold": 18,
+                    "k": 2,
+                    "points": [[False, 0], [False, -1], [False, 1]],
+                    "ops": [[4, 0], [2, 1], [3, 0, 1, 0, 0], [4, 0], [2, 1], [3, 0, 1, 0, 0], [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0]],
+                }],
+            },
+            "submitted": {},
+            **doc,
+        }
+    try:
+        norm = validate_submission_doc(cand, allow_experiment=allow_experiment)
+        return CheckSubmissionResult(True, doc=norm, refusal=None)
+    except StrictSubmissionError as exc:
+        ref = exc.refusal
+        if ref is None:
+            code = _reason_code(str(exc)) or "invalid_submission"
+            ref = geometry.refusal_for(code)
+            ref["message"] = str(exc)
+        return CheckSubmissionResult(False, doc=None, refusal=ref)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    geometry.enable_big_ints()
     ap = argparse.ArgumentParser(description=__doc__)
     mode_grp = ap.add_mutually_exclusive_group(required=True)
     mode_grp.add_argument("--verify-only", action="store_true", help="Verify submission and emit signed receipt")
@@ -3613,6 +4048,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--summary", type=Path, default=None, help="Optional summary.tex path")
     ap.add_argument("--binary", type=Path, default=None, help="Path to pinned forshor binary (defaults to $FORSHOR_RUST_BIN)")
     ap.add_argument("--catalog", type=Path, default=None, help="Optional dynamic catalog JSON path")
+    ap.add_argument("--pp-entry-bundle", type=Path, default=None, help="Optional fetched PhaseProduct entry bundle directory or file")
     ap.add_argument("--pin", type=Path, default=None, help="Path to forshor-rust.pin.json")
     ap.add_argument("--seal-key-file", type=Path, default=None)
     ap.add_argument("--ir-compiler", type=Path, default=None)
@@ -3647,7 +4083,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not args.policy or not args.verification_out:
                 ap.error("--verify-only requires --policy and --verification-out")
             boards_ovr = [b.strip() for b in args.boards_override.split(",") if b.strip()] if args.boards_override else None
-            verify_only(
+            out_res = verify_only(
                 source_path=args.policy,
                 binary=bin_path,
                 login=args.login,
@@ -3662,8 +4098,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 require_circuit_ir=args.require_circuit_ir,
                 boards_override=boards_ovr,
                 reprice=args.reprice,
+                pp_entry_bundle=args.pp_entry_bundle,
             )
-            return 0
+            return 1 if out_res.get("refused") else 0
 
         if not args.head_sha:
             ap.error("--publish-from requires --head-sha")
@@ -3695,10 +4132,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     except (StrictSubmissionError, legacy_lean_bridge.LegacyBridgeRejected, qualtran_crosscheck.QualtranCrosscheckError) as err:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        doc = {"refused": True, "fault": "verdict", "stage": "rust-intake", "reason": str(err)}
-        code = getattr(err, "code", None) or _reason_code(str(err))
+        doc: Dict[str, Any] = {"refused": True, "fault": "verdict", "stage": "rust-intake", "reason": str(err)}
+        ref_obj = getattr(err, "refusal_object", None)
+        code = (ref_obj.get("code") if isinstance(ref_obj, dict) else None) or getattr(err, "code", None) or _reason_code(str(err))
         if code:
             doc["code"] = code
+        if isinstance(ref_obj, dict):
+            doc["refusal_object"] = ref_obj
         args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         print(str(err), file=sys.stderr)
         return 1
@@ -3706,6 +4146,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         # The pinned binary answered: a REJECTION/UNSUPPORTED is a verdict on the policy (`Rejected: <reason>`); a
         # LIMIT/STOP is a deterministic stop of the same binary on the same input, never a verdict.
         args.out.parent.mkdir(parents=True, exist_ok=True)
+        ref_obj = getattr(err, "refusal_object", None)
+        if not isinstance(ref_obj, dict):
+            try:
+                import rules as _rules_mod
+                raw_code = err.code[2:] if err.code.startswith("E:") and err.code not in _rules_mod.load() else err.code
+                ref_obj = _rules_mod.refusal(raw_code).to_json()
+            except Exception:  # noqa: BLE001
+                ref_obj = None
         if err.is_verdict:
             doc = {"refused": True, "fault": "verdict", "stage": "rust-policy", "reason": err.sentence(), "code": err.code}
             ret = 1
@@ -3713,6 +4161,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             doc = {"failed": True, "fault": "deterministic", "deterministic": True, "stage": "rust-policy",
                    "error": err.sentence(), "code": err.code}
             ret = 2
+        if isinstance(ref_obj, dict):
+            doc["refusal_object"] = ref_obj
         args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         print(str(err), file=sys.stderr)
         return ret
@@ -3724,7 +4174,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
     except Exception as err:  # noqa: BLE001
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps({"failed": True, "stage": "rust-intake", "error": f"{type(err).__name__}: {err}"}, indent=2) + "\n", encoding="utf-8")
+        obj = getattr(err, "refusal_object", None)       # a publisher rejection keeps its object for the notice
+        args.out.write_text(json.dumps({"failed": True, "stage": "rust-intake", "error": f"{type(err).__name__}: {err}",
+                                        **({"refusal_object": obj} if obj else {})}, indent=2) + "\n", encoding="utf-8")
         print(f"{type(err).__name__}: {err}", file=sys.stderr)
         return 2
 

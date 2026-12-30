@@ -112,13 +112,18 @@ def _point(point) -> str:
     return "inf" if value == 0 else f"{1 if value > 0 else -1}/{abs(value)}"
 
 
+def _arity(table) -> int:
+    return (3 * table.k - 2) if getattr(table, "mode", None) == "triple" else (2 * table.k - 1)
+
+
 def policy_of(raw: dict):
     """The engine's `Policy` for the bands of a printed tree submission (exact widths)."""
     e = _eng()
+    mode = e.tables.TRIPLE if raw.get("mode") == "PhaseTripleProduct" else e.tables.PAIR
     bands = tuple(e.tables.Band(int(band["threshold"]), e.tables.Table.from_json(
-        {"mode": e.tables.PAIR, "k": band["k"], "point_order": [_point(p) for p in band["points"]],
+        {"mode": mode, "k": band["k"], "point_order": [_point(p) for p in band["points"]],
          "operations": [_op(op) for op in band["ops"]]})) for band in raw["bands"])
-    return e.tables.Policy(mode=e.tables.PAIR, name="tree-bands", bands=bands, widths="exact")
+    return e.tables.Policy(mode=mode, name="tree-bands", bands=bands, widths="exact")
 
 
 def _require_board_options(raw: dict) -> None:
@@ -189,7 +194,7 @@ def price_pp(raw: dict, n: int, deltas, narrow: bool = True, sliced: bool = Fals
             table = None
             if node != "leaf":
                 _, band, children = node
-                if band < len(policy.bands) and len(children) == 2 * policy.bands[band].table.k - 1:
+                if band < len(policy.bands) and len(children) == _arity(policy.bands[band].table):
                     table = policy.bands[band].table
                     child = table.child_width(w, "exact")
                     if not child < w:
@@ -800,7 +805,7 @@ def width_code(raw: dict, n: int = N) -> list:
             return [1, w, w]
         _, band, children = node
         table = policy.bands[band].table if band < len(policy.bands) else None
-        if table is None or len(children) != 2 * table.k - 1:
+        if table is None or len(children) != _arity(table):
             return [0, w, w]
         common = table.child_width(w, "exact")
         if not common < w:
@@ -836,7 +841,7 @@ def panel_tree(raw: dict, n: int = N) -> dict:
         table = policy.bands[band].table if band < len(policy.bands) else None
         if table is None:
             return {"kind": "leaf", "width": w, "lowersAs": "missingBand"}
-        if len(children) != 2 * table.k - 1:
+        if len(children) != _arity(table):
             return {"kind": "leaf", "width": w, "lowersAs": "wrongArity"}
         common = table.child_width(w, "exact")
         if not common < w:

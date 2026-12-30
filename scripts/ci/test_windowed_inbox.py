@@ -23,8 +23,11 @@ class WindowInbox(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / 'checkout'
-        cli.git(ROOT, 'clone', '--quiet', '--shared', '--', str(ROOT), str(self.root))
+        cli.git(ROOT, 'clone', '--quiet', '--local', '--shared', '--no-checkout', '--', str(ROOT), str(self.root))
         cli.git(self.root, 'switch', '-C', 'main')
+        cli.git(self.root, 'config', 'core.sparseCheckout', 'true')
+        (self.root / '.git/info/sparse-checkout').write_text('TableGeneration/Submission/\n')
+        cli.git(self.root, 'read-tree', '-mu', 'HEAD')
         self.policy = self.root / cli.POLICY
         self.base = cli.git(self.root, 'rev-parse', 'HEAD')
         self.policy.write_bytes(RAW)

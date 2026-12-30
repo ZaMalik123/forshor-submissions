@@ -46,22 +46,29 @@ class RustPublishStep(unittest.TestCase):
         return json.loads(Path('publication-result.json').read_text())
 
     def test_a_waiting_design_is_deferred_not_refused(self):
-        code, _, run = self.run_main({'kind': 'dependency', 'reason': 'x (R:pp-input-unknown)', 'waitsFor': 'e' * 40})
+        code, _, run = self.run_main({'kind': 'wait', 'reason': 'x (R:pp-input-unknown)', 'waitsFor': 'e' * 40})
         self.assertEqual(code, 1)
         run.assert_not_called()
         self.assertEqual(self.result(), {'failed': True, 'stage': 'publisher', 'deferred': 'dependency', 'error': 'x (R:pp-input-unknown)',
                                          'waitsFor': 'e' * 40})
 
     def test_deploy_skew_is_our_failure_not_a_refusal(self):
-        code, _, run = self.run_main({'kind': 'publisher', 'reason': 'Request failed validation: priced.0.panel: unrecognized_keys'})
+        code, _, run = self.run_main({'kind': 'fault', 'reason': 'Request failed validation: priced.0.panel: unrecognized_keys'})
         self.assertEqual(code, 1)
         run.assert_not_called()
         self.assertNotIn('refused', self.result())
         self.assertEqual(self.result()['deferred'], 'contract')
 
     def test_a_rule_refusal_is_still_a_refusal(self):
-        self.run_main({'kind': 'verdict', 'reason': 'no (R:pp-input-policy)'})
+        self.run_main({'kind': 'rule', 'reason': 'no (R:pp-input-policy)'})
         self.assertEqual(self.result(), {'refused': True, 'stage': 'publisher', 'reason': 'no (R:pp-input-policy)'})
+
+    def test_the_refusal_object_is_written_with_the_result(self):
+        obj = {'code': 'X', 'class': 'limit', 'rule_id': 'X', 'message': 'M', 'fix': 'F'}
+        self.run_main({'kind': 'limit', 'reason': 'x', 'refusal_object': obj})
+        self.assertEqual(self.result(), {'refused': True, 'stage': 'publisher', 'reason': 'x', 'refusal_object': obj})
+        self.run_main({'kind': 'fault', 'reason': 'x', 'refusal_object': {**obj, 'class': 'fault'}})
+        self.assertEqual((self.result()['deferred'], self.result()['refusal_object']['class']), ('contract', 'fault'))
 
     def test_a_pull_request_that_moved_on_is_not_published(self):
         code, pre, run = self.run_main(head='f' * 40)

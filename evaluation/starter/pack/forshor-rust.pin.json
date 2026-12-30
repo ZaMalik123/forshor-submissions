@@ -1,32 +1,33 @@
 {
  "schema": "forshor-rust.starter-pin/v1",
  "repo": "https://github.com/zapatacomputing/ForShor-Rust",
- "release": "v1.1.1",
+ "release": "v1.2.0",
  "epoch": "forshor-rust-v1",
  "legacy_epoch": "ab1f8887b1b50e56",
- "commit": "a10178c9b56036ddd91058b3a1183dcceef8726e",
- "edition": "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",
- "d1_sources_sha256": "96775e45dc25b4001fa0910dee36159826eb9b738a03f06efc03e90a019c57c9",
- "release_base_url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.1.1",
+ "commit": "4c402beee0ba313854504af02f899e2470423047",
+ "edition": "f8738ea1dc51d31baf0a84e76916122fbdc67dffd7e11851e5c309e271b0a8e6",
+ "d1_sources_sha256": "e31c649b1f2e1f684d9bf7985932d7666f5b37777a667e11783fed60bafdc0f9",
+ "rulesSha256": "ad5e9351176a939144f578dee680e7405f48659a4b9674a3d738ab08f25044d2",
+ "release_base_url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.0",
  "provenance_asset": "PROVENANCE.json",
  "checksums_asset": "SHA256SUMS.txt",
  "targets": {
   "x86_64-unknown-linux-gnu": {
-   "asset": "forshor-rust-v1.1.1-x86_64-unknown-linux-gnu.tar.gz",
+   "asset": "forshor-rust-v1.2.0-x86_64-unknown-linux-gnu.tar.gz",
    "binary": "forshor",
-   "tarball_sha256": "391a5f578707d7a6f4dd0fdbe57512164debbe190dab15b393059f845ee11838",
-   "binary_sha256": "de02b0440d8c098a3a9e868748f24a003738f53a9d9924fa48c79a6735692197"
+   "tarball_sha256": "b12ee26b60c56e3e70d74fca0827597a3882836c554f1127ff48be2ea12819ce",
+   "binary_sha256": "1ba41f64b424ad8d3ce5159785b8638fa8ef3fea4fa9547d096d5b7e35e9fa04"
   },
   "aarch64-apple-darwin": {
-   "asset": "forshor-rust-v1.1.1-aarch64-apple-darwin.tar.gz",
+   "asset": "forshor-rust-v1.2.0-aarch64-apple-darwin.tar.gz",
    "binary": "forshor",
-   "tarball_sha256": "7ec96f9c9511b37bf6df2ea52cf09feffcfb6a1ba9c8eb19c3887bf802523b4c",
-   "binary_sha256": "a05b581be5c972d55747d26ae4891be6f825e540fbd3c189afdba80c8601620e"
+   "tarball_sha256": "ee5214f6cfd9f8a6da6bce7ceb854a7fc480fcdac92291742dea41e8c6cd885b",
+   "binary_sha256": "91fccfc5a22c94115962f589c5090217a9fb36b72d29d944cba2b176edb5cb78"
   }
  },
  "assurance": {
   "crates": 65,
-  "verus_crates": 16,
+  "verus_crates": 34,
   "s5_kernels": [
    "order_finding_s5",
    "gadget_dag_core",

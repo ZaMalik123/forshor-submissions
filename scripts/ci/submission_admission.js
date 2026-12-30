@@ -29,7 +29,8 @@ const INTAKE_STATES = new Set(['open', 'paused', 'closed']);
 const WINDOWING_INTAKE_STATES = new Set(['open', 'closed']);
 const RUST_INTAKE_STATES = new Set(['staged', 'open', 'closed']);
 const LEGACY_COMPAT_STATES = new Set(['open', 'deprecated', 'closed']);
-const INTAKE_KEYS = new Set(['state', 'reason', 'updatedAt', 'windowingIntake', 'rustIntake', 'legacyLeanCompat']);
+const PP_CHAIN_STATES = new Set(['off', 'rebind', 'derive']);
+const INTAKE_KEYS = new Set(['state', 'reason', 'updatedAt', 'windowingIntake', 'rustIntake', 'legacyLeanCompat', 'ppChain']);
 const coded = (code, message) => Object.assign(new Error(`[admission:${code}] ${message}`), { code });
 const keyOf = (id, attempt) => `${id}:${attempt}`;
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
@@ -49,13 +50,15 @@ function intakeStateOf(value) {
           && (typeof value.updatedAt !== 'string' || !Number.isFinite(Date.parse(value.updatedAt))))
       || (value.windowingIntake !== undefined && !WINDOWING_INTAKE_STATES.has(value.windowingIntake))
       || (value.rustIntake !== undefined && !RUST_INTAKE_STATES.has(value.rustIntake))
-      || (value.legacyLeanCompat !== undefined && !LEGACY_COMPAT_STATES.has(value.legacyLeanCompat))) {
+      || (value.legacyLeanCompat !== undefined && !LEGACY_COMPAT_STATES.has(value.legacyLeanCompat))
+      || (value.ppChain !== undefined && !PP_CHAIN_STATES.has(value.ppChain))) {
     throw new Error('Invalid submission intake state; refusing expensive work');
   }
   const result = { state: value.state, reason: value.reason.trim(), updatedAt: value.updatedAt ?? null };
   if (value.windowingIntake !== undefined) result.windowingIntake = value.windowingIntake;
   if (value.rustIntake !== undefined) result.rustIntake = value.rustIntake;
   if (value.legacyLeanCompat !== undefined) result.legacyLeanCompat = value.legacyLeanCompat;
+  if (value.ppChain !== undefined) result.ppChain = value.ppChain;
   return result;
 }
 
@@ -120,7 +123,7 @@ const VERIFICATION_INPUTS = ['TableGeneration', 'TableGeneration.lean', 'scripts
   'scripts/ci/export_benchmark_config.py', 'leaderboard/config.json', 'lakefile.lean', 'lake-manifest.json', 'lean-toolchain',
   'scripts/policy_verifier.py', 'scripts/rust_verifier.py', 'scripts/trusted', 'scripts/check_banded_policy.py', 'scripts/check_ptp_policy.py', 'scripts/exact_width.py',
   'scripts/ptp_exact_width.py', 'scripts/memcap.py', 'scripts/tree_copy.py', 'scripts/PTPPolicyReport.lean', 'scripts/BandedPolicyReport.lean',
-  'scripts/policy_json_to_lean.py', 'scripts/ptp_policy_json_to_lean.py', 'scripts/ci/policy_source.py', 'evaluation/policy-trees.json',
+  'scripts/policy_json_to_lean.py', 'scripts/ptp_policy_json_to_lean.py', 'scripts/ci/policy_source.py', 'evaluation/policy-trees.json', 'evaluation/forshor_pin.py',
   'evaluation/intake_v2.py', 'evaluation/starter/pack/harness/policy_options.py', 'evaluation/harness', 'evaluation/export_v2',
   'evaluation/export_v2/data/synthesis', 'evaluation/engine', 'evaluation/tree_route', 'evaluation/rust_v2'];
 // The one recovery instruction for a verification made under an earlier main's rules: admission, the publisher, the pull request notices

@@ -63,13 +63,24 @@ NOT_A_VERDICT_PREFIXES = ("Request failed validation", "Unexpected ")
 WAITS_FOR_ENTRY = "(R:pp-input-unknown)"
 
 
-def classify_rejection(code: int, reason: Optional[str]) -> str:
-    """'verdict' (the participant's), 'dependency' (waits for the named entry's publication) or 'publisher' (ours: could not complete)."""
+#: The classes that refuse the submission; `wait` and `fault` leave it unarchived and recoverable.
+REFUSES = ("rule", "limit")
+
+
+def classify_rejection(code: int, body: Any) -> str:
+    """'rule' or 'limit' (the submission is refused), 'wait' (for the named entry's publication) or 'fault' (ours: could not complete).
+
+    The publisher's `refusal_object.class` decides. A body without that object (or a bare reason) is read by its sentence."""
+    obj = (body.get("refusal_object") or body.get("refusal")) if isinstance(body, dict) else None
+    if obj is not None:
+        cls = obj.get("class") if isinstance(obj, dict) else None
+        return cls if cls in ("rule", "limit", "fault", "wait") else "fault"
+    reason = body.get("reason") if isinstance(body, dict) else body
     if not isinstance(reason, str) or not reason.strip() or code in (404, 413) or reason.startswith(NOT_A_VERDICT_PREFIXES):
-        return "publisher"
+        return "fault"
     if WAITS_FOR_ENTRY in reason:
-        return "dependency"
-    return "verdict"
+        return "wait"
+    return "rule"
 
 
 def named_entry(record: Dict[str, Any]) -> Optional[str]:
@@ -90,21 +101,22 @@ def named_entry(record: Dict[str, Any]) -> Optional[str]:
 def preflight(metadata: Dict[str, Any], url: str, token: str, *, verification: Path, archive: Path, binary: Path,
               send: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
               fetch_state: Optional[Callable[[], Dict[str, Any]]] = None, reverify: bool = False) -> Optional[str]:
-    """The publisher's refusal reason when it is a verdict on the submission, or None (it would accept, cannot say, or the rejection is
+    """The publisher's refusal reason when it refuses the submission, or None (it would accept, cannot say, or the rejection is
     not a verdict: see `preflight_outcome`)."""
     outcome = preflight_outcome(metadata, url, token, verification=verification, archive=archive, binary=binary, send=send,
                                 fetch_state=fetch_state, reverify=reverify)
-    return outcome["reason"] if outcome and outcome["kind"] == "verdict" else None
+    return outcome["reason"] if outcome and outcome["kind"] in REFUSES else None
 
 
 def preflight_outcome(metadata: Dict[str, Any], url: str, token: str, *, verification: Path, archive: Path, binary: Path,
                       send: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
                       fetch_state: Optional[Callable[[], Dict[str, Any]]] = None, reverify: bool = False) -> Optional[Dict[str, Any]]:
-    """None when the publisher would accept (or cannot say), else `{"kind": "verdict" | "dependency" | "publisher", "reason", "waitsFor"?}`.
-    Only a verdict refuses the submission; the other two leave it unarchived and recoverable (`publish_policy.py`)."""
+    """None when the publisher would accept (or cannot say), else `{"kind": "rule" | "limit" | "fault" | "wait", "reason",
+    "refusal_object"?, "waitsFor"?}`. Only `rule` and `limit` refuse the submission; the other two leave it unarchived and recoverable
+    (`publish_policy.py`)."""
     record = json.loads(verification.read_text())
     if (record.get("canonicalSubmission") or {}).get("experiment") is True:
-        return {"kind": "verdict", "reason": EXPERIMENT}
+        return {"kind": "rule", "reason": EXPERIMENT}
     import intake_rust
     from publish import PublisherRejected, RequestTooLarge, request_json
     base = url.rstrip("/")
@@ -123,13 +135,14 @@ def preflight_outcome(metadata: Dict[str, Any], url: str, token: str, *, verific
             if error.code == 404:   # a publisher without the check route: the real run decides, as before
                 print("rust_preflight: the publisher has no /v2/check; publishing without the pre-archive check", file=sys.stderr)
                 return None
-            kind = classify_rejection(error.code, error.reason)
-            out = {"kind": kind, "reason": error.reason or str(error)}
-            if kind == "dependency":
+            obj = error.refusal_object
+            kind = classify_rejection(error.code, {"reason": error.reason, **({"refusal_object": obj} if obj else {})})
+            out = {"kind": kind, "reason": error.reason or str(error), **({"refusal_object": obj} if obj else {})}
+            if kind == "wait":
                 out["waitsFor"] = named_entry(record)
             return out
         except RequestTooLarge as error:
-            return {"kind": "publisher", "reason": str(error)}
+            return {"kind": "fault", "reason": str(error)}
         except Exception as error:  # noqa: BLE001 -- not a publisher verdict: the real run decides (and reports) it
             print(f"rust_preflight: no verdict ({type(error).__name__}); the publishing run decides", file=sys.stderr)
             return None

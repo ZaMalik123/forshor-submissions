@@ -165,7 +165,8 @@ class Digest(unittest.TestCase):
 
     def test_the_pre_comparator_check_can_fail(self):
         # The check above is not vacuous: perturbing one earlier source's verdict moves the digest.
-        observed = {n: sgs.observe(t) for n, t in sgs.sources() if sgs._pre_comparator_source(n)}
+        all_obs = sgs.observations()
+        observed = {n: dict(all_obs[n]) for n, _ in sgs.sources() if sgs._pre_comparator_source(n)}
         name = next(iter(observed))
         observed[name]['validate'] = ('ValueError', 'injected')
         self.assertNotEqual(sgs.digest(sgs.PRE_COMPARATOR_ENTRY_POINTS, observed), sgs.PRE_COMPARATOR_DIGEST)
@@ -208,7 +209,8 @@ class Digest(unittest.TestCase):
         self.assertEqual(count, PRE_CMA_SIZE)
         self.assertEqual(digest, pinned('PRE_CMA_DIGEST'))
         # The map is not vacuous: without it the earlier digest does not hold.
-        observed = {n: sgs.observe(t) for n, t in sgs.sources() if sgs._pre_cma_source(n)}
+        all_obs = sgs.observations()
+        observed = {n: dict(all_obs[n]) for n, _ in sgs.sources() if sgs._pre_cma_source(n)}
         self.assertNotEqual(sgs.digest(sgs.PRE_CMA_ENTRY_POINTS, observed), sgs.PRE_CMA_DIGEST)
 
     def test_the_synthesis_methods_moved_only_two_messages_on_the_earlier_corpus(self):
@@ -218,7 +220,8 @@ class Digest(unittest.TestCase):
         digest, count = sgs.pre_synthesis_digest()
         self.assertEqual(count, PRE_SYNTHESIS_SIZE)
         self.assertEqual(digest, pinned('PRE_SYNTHESIS_DIGEST'))
-        observed = {n: sgs.observe(t) for n, t in sgs.sources() if sgs._pre_synthesis_source(n)}
+        all_obs = sgs.observations()
+        observed = {n: dict(all_obs[n]) for n, _ in sgs.sources() if sgs._pre_synthesis_source(n)}
         self.assertNotEqual(sgs.digest(sgs.ENTRY_POINTS, observed), sgs.PRE_SYNTHESIS_DIGEST)
 
     def test_the_classic_cut_moved_only_the_approximate_ct_message_on_the_earlier_corpus(self):
@@ -228,7 +231,8 @@ class Digest(unittest.TestCase):
         digest, count = sgs.pre_classic_digest()
         self.assertEqual(count, PRE_CLASSIC_SIZE)
         self.assertEqual(digest, pinned('PRE_CLASSIC_DIGEST'))
-        observed = {n: sgs.observe(t) for n, t in sgs.sources() if sgs._pre_classic_source(n)}
+        all_obs = sgs.observations()
+        observed = {n: dict(all_obs[n]) for n, _ in sgs.sources() if sgs._pre_classic_source(n)}
         self.assertNotEqual(sgs.digest(sgs.ENTRY_POINTS, observed), sgs.PRE_CLASSIC_DIGEST)
 
     def test_the_classic_cut_bodies_are_decided_as_the_hybrids_other_cuts(self):
@@ -303,7 +307,8 @@ class Digest(unittest.TestCase):
                 self.assertIn(want, rows['validate'][1], name)
 
     def test_the_pre_exponent_check_can_fail(self):
-        observed = {n: sgs.observe(t) for n, t in sgs.sources() if sgs._pre_exponent_source(n)}
+        all_obs = sgs.observations()
+        observed = {n: dict(all_obs[n]) for n, _ in sgs.sources() if sgs._pre_exponent_source(n)}
         next(iter(observed.values()))['check_full_run_selector'] = ('ok', 'perturbed')
         self.assertNotEqual(sgs.digest(sgs.PRE_EXPONENT_ENTRY_POINTS, observed), sgs.PRE_EXPONENT_DIGEST)
 
@@ -336,7 +341,8 @@ class Digest(unittest.TestCase):
                     self.assertEqual(rows['validate'][0], 'ValueError')
 
     def test_the_pre_lift_check_can_fail(self):
-        observed = {n: sgs._as_pre_hybrid_lift(sgs.observe(t)) for n, t in sgs.sources() if sgs._pre_hybrid_lift_source(n)}
+        all_obs = sgs.observations()
+        observed = {n: sgs._as_pre_hybrid_lift(all_obs[n]) for n, _ in sgs.sources() if sgs._pre_hybrid_lift_source(n)}
         for rows in observed.values():
             rows['refuse_unpriced_comparator'] = ('ok', 'perturbed')
             break
@@ -345,7 +351,8 @@ class Digest(unittest.TestCase):
     def test_the_lift_accepts_the_hybrid_only_in_its_shipped_forms_on_the_phaseproduct_board(self):
         # The lift itself: the shipped hybrid forms pass the gate (and the intake reports True) on PhaseProduct under the
         # headers that admit them; on PhaseTripleProduct, and for the near-misses, they stay refused by name.
-        for name, rows in sgs.observations().items():
+        all_obs = sgs.observations()
+        for name, rows in all_obs.items():
             parts = name.split('|')
             if len(parts) != 3 or not parts[2].startswith(('comparator/lifted-', 'comparator/non-default')):
                 continue
@@ -358,7 +365,7 @@ class Digest(unittest.TestCase):
                        if body == 'comparator/lifted-hybrid-route-design' else ('comparator/all-defaults',))
             admitted = (board == 'PolicySubmission' and body not in ('comparator/lifted-hybrid-ct-multiline',
                                                                      'comparator/lifted-hybrid-ct-name')
-                        and any(sgs.observe(next(t for n, t in sgs.sources() if n == f'{board}|{header}|{o}'))['validate'][0]
+                        and any(all_obs[f'{board}|{header}|{o}']['validate'][0]
                                 == 'ok' for o in oracles))
             with self.subTest(source=name):
                 if admitted:
