@@ -4,10 +4,10 @@
   "version": "1.2.0",
   "releaseTag": "v1.2.0",
   "releaseStatus": "dual-platform-verified-linux-x86_64-and-macos-arm64",
-  "commit": "b622390193f4bd6a3ed8f8b59b53ab0301d9ffe2",
-  "edition": "e2233d917a2967d5f2a1a7fc700e7552f60cc721b2e27d75df530406f3fa6ca1",
-  "d1SourcesSha256": "dbff43c5e00487abfcf3bf69d63883fde3d2c6d98edf4675a866b36aaafee899",
-  "rulesSha256": "253699c42314aedc5e0a3c72b5efed9744dc9fd6f5a04225a690124e66572c9f",
+  "commit": "5ad78c919dc9d5e7de8a60ced582cbf4cfdc8e92",
+  "edition": "493bc3d3744a218136ac94b2b35327c8267a2a6fe7073ea3ed0c38f7cd9e8e9c",
+  "d1SourcesSha256": "5c8dd0f911c4503de37a3da055a75f76e80037f59908754feb75f810ae2e776e",
+  "rulesSha256": "df30f56bf104e1f2c6cff7f27c88a2a9005f543d5c0dfc99afc34257b2389f55",
   "verus": "0.2026.12.13.c2ee748",
   "verusCrates": 34,
   "lean": "leanprover/lean4:v4.36.0",
@@ -91,15 +91,15 @@
   "targets": {
     "x86_64-unknown-linux-gnu": {
       "url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.0/forshor-rust-v1.2.0-x86_64-unknown-linux-gnu.tar.gz",
-      "tarballSha256": "980f87b10dfe96b8b220e6900ae7beba5641085cbec96b6377681b0f164118dd",
+      "tarballSha256": "8e073f788ef63b5421cd7a0d1cc3dca042c0b91b332f24d2015302c7a1697a8f",
       "binaryPath": "forshor",
-      "binarySha256": "1d79d668b8291609bbcaffce197d8c5a14603332ad4b076848e8814a005b346a"
+      "binarySha256": "cc75dca306071392229a2708f11cfe1e10f67d6bf754bd9f72240e29fe2332df"
     },
     "aarch64-apple-darwin": {
       "url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.0/forshor-rust-v1.2.0-aarch64-apple-darwin.tar.gz",
-      "tarballSha256": "84ee1968cbf5b12b3b48346514cf28dd80db4551eb23ae6cbcc9bc351a5f1b26",
+      "tarballSha256": "6f516fd9bc86fa5c6dda6281c3d6666b0d5db90d21e6808339f4a5b88e3862d8",
       "binaryPath": "forshor",
-      "binarySha256": "4232179cb0c90d8e9df21e14bbd134d0365cd9783708d04b1edc5e21310a9ac9"
+      "binarySha256": "bfbf9cb23b65e3d990411a4fef005dbd4539521d1fa87756c80fc73297f85b6f"
     }
   }
 }

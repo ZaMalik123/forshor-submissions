@@ -369,9 +369,9 @@ def test_pin_descriptor_contents_and_s5_modules():
     # v1.2.0 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
     assert pin["edition"] in epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
     assert pin["provenanceCheck"]["expectedVersion"] == "1.2.0"
-    # v1.2.0 is the epoch-defining release of epoch 7db2096a994ccb79 (no compatible verifier block).
+    # v1.2.0 is the epoch-defining release of epoch fc05c64010332d3c (no compatible verifier block).
     assert "verifier" not in pin
-    assert epoch_rust.epoch_of(epoch_rust.forshor_rust_model(pin)) == "7db2096a994ccb79"
+    assert epoch_rust.epoch_of(epoch_rust.forshor_rust_model(pin)) == "fc05c64010332d3c"
     assert set(pin["targets"].keys()) == {
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",

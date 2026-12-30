@@ -9085,7 +9085,12 @@ def _site_compose_spec(
     syn_val = cli_req.get("synthesis")
     uses_direct = syn_val == "direct" or (isinstance(syn_val, dict) and any(v == "direct" for v in syn_val.values()))
     if uses_direct and rotations > 0 and delta in DELTA_EXACT:
-        eps_op_comp = (Fraction(1, 2) * DELTA_EXACT[delta]) / rotations
+        pool_frac = (
+            Fraction(int(cli_req["pool_ppb"]), _BILLION)
+            if isinstance(cli_req.get("pool_ppb"), int) and cli_req["pool_ppb"] > 0
+            else Fraction(1, 2) * DELTA_EXACT[delta]
+        )
+        eps_op_comp = pool_frac / rotations
         if eps_op_comp * 2 < Fraction(1, 1 << 56):
             d_comp = lookup_direct_rate(eps_op_comp, allow_ext=True, receipt=rotation_receipt)
             if "directExt" in d_comp:

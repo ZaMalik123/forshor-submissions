@@ -333,6 +333,8 @@ def decide(
         return ChainDecision(action="as_is")
 
     # Order-finding design (compose or full with design)
+    if canonical_sub.get("experiment") is True and declared is None:
+        return ChainDecision(action="as_is")
     pp_doc = derive_pp_input(canonical_sub)
     if pp_doc is None:
         return ChainDecision(action="refuse", refusal=rules.pp_rule_refusal("input-missing"))

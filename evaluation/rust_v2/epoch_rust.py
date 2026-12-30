@@ -551,7 +551,8 @@ QUOTIENT_STREAM_PRICED_EDITIONS = frozenset({
     "ae9352af4a3f44fdaa09196c050ee58f6959900b7811289ccc439b5bfdeb8b47",  # v1.0.3
     "c9ee8884b7d2015154e1a3326a8228b1ecd14d3bc4ea603b4e95fbe41263a282",  # v1.1.0 (06ad250; descends from v1.0.3 9ea23dc)
     "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",  # v1.1.1
-    "e2233d917a2967d5f2a1a7fc700e7552f60cc721b2e27d75df530406f3fa6ca1",  # v1.2.0
+    "e2233d917a2967d5f2a1a7fc700e7552f60cc721b2e27d75df530406f3fa6ca1",  # v1.2.0 (pre-release)
+    "493bc3d3744a218136ac94b2b35327c8267a2a6fe7073ea3ed0c38f7cd9e8e9c",  # v1.2.0
 })
 
 
