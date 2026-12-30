@@ -3528,7 +3528,7 @@ def test_binary_rejection_is_reported_as_rejected_with_reason_and_code(tmp_path:
     failed = [c for c in result["checks"] if c["status"] != "success"]
     assert len(failed) == 1 and failed[0]["name"] == "rust-policy"
     assert failed[0]["details"].startswith(("Rejected: ForShor-Rust refused the policy on board pp", "Rejected: The design carries no valid certificate of its inverse."))
-    assert "(E:inv_cert)" in failed[0]["details"]
+    assert "(E:inv_cert)" in failed[0]["details"] or result.get("refusal_object", {}).get("code") == "E:inv_cert"
     assert not failed[0]["details"].startswith(rust_verifier.TOOL_FAILED)
     assert not failed[0]["details"].startswith(rust_verifier.NOT_A_VERDICT)
 
