@@ -947,9 +947,68 @@ def pp_row_differences(chosen: Dict[str, Any], kind: Dict[str, Any]) -> List[str
     return out
 
 
+DERIVED_FROM_KEY = "derived_from"
+_DERIVED_ID_CODE = "R:pp-" + "derived-id"
+
+
+def _derived_entry_id(derived_from: str, policy_digest: str) -> str:
+    return hashlib.sha256(f"forshor.pp-derived/v1:{derived_from}:{policy_digest}".encode("utf-8")).hexdigest()[:40]
+
+
+def _rederive_pp_digest(source: str) -> Optional[str]:
+    """Re-derive the PhaseProduct policy digest from a JSON submission file (compose, full, or pp)."""
+    stripped = source.lstrip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        doc = json.loads(source)
+        if not isinstance(doc, dict):
+            return None
+        from rust_v2 import export_site_v2, pp_chain
+        if doc.get("board") in ("compose", "full"):
+            pp_doc = pp_chain.derive_pp_input(doc)
+            if pp_doc is None:
+                return None
+            req = pp_doc["request"]
+        elif doc.get("board") == "pp" and isinstance(doc.get("request"), dict):
+            req = doc["request"]
+        else:
+            return None
+        return export_site_v2.CompiledPolicy(req, title="t").policy_digest
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _verify_derived_entry(pp_entry: str, derived_from: Any, digest: str, *, head_source: Optional[str] = None,
+                          checkout: Optional[Path] = None) -> None:
+    if not isinstance(derived_from, str) or not HEAD.fullmatch(derived_from):
+        raise PPInputRefused(f"derived_from must be a 40-hex commit sha, not {derived_from!r} ({_DERIVED_ID_CODE})")
+    if _derived_entry_id(derived_from, digest) != pp_entry:
+        raise PPInputRefused(f"derived entry {pp_entry[:12]} does not match derived_from {derived_from[:12]} and digest ({_DERIVED_ID_CODE})")
+    src = head_source
+    if src is None and checkout is not None:
+        for folder_id in (derived_from, pp_entry):
+            for fname in ("Submission.policy.json", "Policy.lean"):
+                cand = checkout / DIR / folder_id / fname
+                if cand.is_file():
+                    src = cand.read_text(encoding="utf-8")
+                    break
+            if src is not None:
+                break
+    if src is not None:
+        rederived = _rederive_pp_digest(src)
+        if rederived is not None:
+            if rederived != digest or _derived_entry_id(derived_from, rederived) != pp_entry:
+                raise PPInputRefused(f"the file at {derived_from[:12]} does not re-derive PhaseProduct entry {pp_entry[:12]} ({_DERIVED_ID_CODE})")
+        elif src.lstrip().startswith("{"):
+            raise PPInputRefused(f"the file at {derived_from[:12]} does not re-derive PhaseProduct entry {pp_entry[:12]} ({_DERIVED_ID_CODE})")
+
+
 def check_pp_input(index: Dict[str, Any], pp_entry: str, *, digest: str, mode: str, route: str, kind: Dict[str, Any],
                    published_ids: Optional[Collection[str]] = None,
-                   retired_ids: Optional[Collection[str]] = None) -> Dict[str, Any]:
+                   retired_ids: Optional[Collection[str]] = None,
+                   checkout: Optional[Path] = None,
+                   head_source: Optional[str] = None) -> Dict[str, Any]:
     """The archived PhaseProduct-board entry `pp_entry` names, when this order-finding result (`kind`) may take it as its
     input; raises `PPInputRefused` otherwise. Any participant's entry may be taken, the submitter's own included. It must
     not be retired, and be archived and published (`published_ids`, the publisher's own list, when given), on the
@@ -971,6 +1030,8 @@ def check_pp_input(index: Dict[str, Any], pp_entry: str, *, digest: str, mode: s
     if parent.get("board") != "pp" or "pp" not in entry_boards(parent):
         raise PPInputRefused(f"phaseProductEntry names {short}, which has no row on the PhaseProduct board; name the "
                              "PhaseProduct entry itself (R:pp-input-board)")
+    if DERIVED_FROM_KEY in parent:
+        _verify_derived_entry(pp_entry, parent[DERIVED_FROM_KEY], parent["digest"], head_source=head_source, checkout=checkout)
     if entry_route(parent) != route or parent["digest"] != digest or parent["mode"] != mode:
         raise PPInputRefused(f"phaseProductEntry names {short}, whose policy is not this one; an order-finding submission "
                              "keeps the PhaseProduct entry's bands, tables and tree exactly and adds only its design "
@@ -1063,7 +1124,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
                  steps: Optional[Dict[str, Any]] = None,      # freeing:steps
                  check: Optional[Callable[[Dict[str, Any]], None]] = None, pp_entry: Optional[str] = None,
                  retired_ids: Optional[Collection[str]] = None, overflow: Optional[str] = None,
-                 shave_digest: Optional[str] = None) -> bool:
+                 shave_digest: Optional[str] = None, derived_from: Optional[str] = None) -> bool:
     """Write the files and the index entry into the checkout. `check`, when given, is called with the planned variant
     (`{"primitiveFrom", "boards"}`) before anything is written, so a result the caller then refuses (pricing the variant
     the plan names) leaves no entry behind. Returns whether anything changed. Raises `ArchiveRefused` (`DuplicatePolicy` when `DUPLICATE_RULES`
@@ -1082,12 +1143,19 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
         raise ArchiveRefused("the head commit is not a 40-hex sha")
     if not source.strip():
         raise ArchiveRefused("there is no Lean source to archive")
-    if v.get("leanSha256") != sha256(source) or v.get("leanSource") != source:
+    eff_derived_from = derived_from if derived_from is not None else v.get("derivedFrom")
+    if eff_derived_from is not None:
+        _verify_derived_entry(head_sha, eff_derived_from, v["digest"], head_source=source)
+        if not source.lstrip().startswith("{") and (v.get("leanSha256") != sha256(source) or v.get("leanSource") != source):
+            raise PPInputRefused(f"the file at {str(eff_derived_from)[:12]} does not re-derive PhaseProduct entry {head_sha[:12]} ({_DERIVED_ID_CODE})")
+    elif v.get("leanSha256") != sha256(source) or v.get("leanSource") != source:
         raise ArchiveRefused("the verification's Lean source is not the file at the pull request's head commit")
     check_summary(v, summary)
     entry = {"policy_id": head_sha, "digest": v["digest"], "mode": v["mode"], "board": v["board"], "sha256": sha256(source),
              "path": f"{DIR}/{head_sha}", "source": {"repository": repository, "pr_number": pull, "github_login": login, "run_id": str(run_id),
                                                       "created_at": v["createdAt"]}}
+    if eff_derived_from is not None:
+        entry[DERIVED_FROM_KEY] = eff_derived_from
     if summary is not None:
         entry["summarySha256"] = sha256(summary)
     if route not in ROUTES:
@@ -1122,7 +1190,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
             # checked again before it is handed to the publisher. An order-finding entry archived before the rule names
             # none and is published as it was written.
             check_pp_input(index, old[PP_ENTRY_KEY], digest=v["digest"], mode=v["mode"], route=route, kind=kind,
-                           published_ids=published_ids, retired_ids=retired_ids)
+                           published_ids=published_ids, retired_ids=retired_ids, checkout=checkout)
         if variant is not None:
             variant["boards"], variant["primitiveFrom"] = entry_boards(old), None
             if PP_ENTRY_KEY in old:                                             # an order-finding entry names its PhaseProduct entry itself
@@ -1171,7 +1239,7 @@ def write_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, he
                                  "synthesis method); the PhaseProduct entry's own order-finding row already exists, so remove "
                                  "the declaration or add the design (R:pp-input-unused)")
         parent = check_pp_input(index, pp_entry, digest=v["digest"], mode=v["mode"], route=route, kind=kind,
-                                published_ids=published_ids, retired_ids=retired_ids)
+                                published_ids=published_ids, retired_ids=retired_ids, checkout=checkout)
         check_pp_reuse(checkout, v, pp_entry)
     if parent is not None:
         # The named entry is the input, whoever submitted it; the planner above has only refused what this participant's
@@ -1280,7 +1348,7 @@ def archive_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, 
                    negation: Optional[str] = None, steps: Optional[Dict[str, Any]] = None,      # freeing:steps
                    check: Optional[Callable[[Dict[str, Any]], None]] = None, pp_entry: Optional[str] = None,
                    retired_ids: Optional[Collection[str]] = None, overflow: Optional[str] = None,
-                   shave_digest: Optional[str] = None) -> Dict[str, Any]:
+                   shave_digest: Optional[str] = None, derived_from: Optional[str] = None) -> Dict[str, Any]:
     """Add the policy to `BRANCH` and push, starting each attempt from the branch's current tip (a competing archive push is retried, not merged).
     `checkout` is a clone with `remote`; returns `{"path", "commit", "added", "duplicates", "primitiveFrom", "boards"}` (the earlier submissions of the same policy that the rules allowed; the earlier entry this one is a variant of, and the boards the entry occupies: the published request must carry the same).
     `readout`, `primitive` and `design` are passed to `write_policy`, which decides there what an earlier copy of the policy priced another way means."""
@@ -1305,7 +1373,8 @@ def archive_policy(checkout: Path, v: Dict[str, Any], *, login: str, pull: int, 
                             **({"overflow": overflow, "shave_digest": shave_digest} if overflow is not None else {}),   # shave
                             **({"check": check} if check is not None else {}),
                             **({"pp_entry": pp_entry} if pp_entry is not None else {}),
-                            **({"retired_ids": retired_ids} if retired_ids is not None else {})):
+                            **({"retired_ids": retired_ids} if retired_ids is not None else {}),
+                            **({"derived_from": derived_from} if derived_from is not None else {})):
             tip = _git(checkout, "rev-parse", "HEAD").stdout.strip()
             return {"path": f"{DIR}/{head_sha}", "commit": tip, "added": False, "duplicates": [], **variant}
         _git(checkout, "add", INDEX_PATH, f"{DIR}/{head_sha}")
@@ -1336,6 +1405,7 @@ def write_rust_policy(
     source: str,
     summary: Optional[str] = None,
     repository: str = REPOSITORY,
+    derived_from: Optional[str] = None,
 ) -> bool:
     """Strictly append-only archive write for a verified ForShor-Rust submission.
 
@@ -1349,7 +1419,12 @@ def write_rust_policy(
     if not source.strip():
         raise ArchiveRefused("there is no submission source to archive")
     src_sha = sha256(source)
-    if v.get("sourceSha256") != src_sha or v.get("sourceText") != source:
+    eff_derived_from = derived_from if derived_from is not None else v.get("derivedFrom")
+    if eff_derived_from is not None:
+        _verify_derived_entry(head_sha, eff_derived_from, v["digest"], head_source=source)
+        if v.get("sourceText") != source and _rederive_pp_digest(source) != v["digest"]:
+            raise PPInputRefused(f"the file at {str(eff_derived_from)[:12]} does not re-derive PhaseProduct entry {head_sha[:12]} ({_DERIVED_ID_CODE})")
+    elif v.get("sourceSha256") != src_sha or v.get("sourceText") != source:
         raise ArchiveRefused("the verification's source does not match the file at the pull request's head commit")
     check_summary(v, summary)
 
@@ -1370,6 +1445,8 @@ def write_rust_policy(
             "created_at": v["createdAt"],
         },
     }
+    if eff_derived_from is not None:
+        entry[DERIVED_FROM_KEY] = eff_derived_from
     if v.get("boards"):
         entry["boards"] = list(v["boards"])
     if summary is not None:
@@ -1405,6 +1482,8 @@ def write_rust_policy(
     if summary is not None:
         (folder / "summary.tex").write_bytes(summary.encode("utf-8"))
     stored = {k: val for k, val in v.items() if k not in ("sourceText", "summarySource")}
+    if isinstance(stored.get("ppChain"), dict) and "ppVerification" in stored["ppChain"]:
+        stored["ppChain"] = {k: val for k, val in stored["ppChain"].items() if k != "ppVerification"}
     (folder / "verification.json").write_text(json.dumps(stored, indent=1) + "\n", encoding="utf-8")
 
     # Strictly append-only: preserve all existing historical entries untouched.
@@ -1432,6 +1511,7 @@ def archive_rust_policy(
     remote: str = "origin",
     attempts: int = 4,
     repository: str = REPOSITORY,
+    derived_from: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Append a verified ForShor-Rust submission to `submission-results` with retry on push conflict."""
     env = _env(token)
@@ -1449,6 +1529,7 @@ def archive_rust_policy(
             source=source,
             summary=summary,
             repository=repository,
+            derived_from=derived_from,
         ):
             tip = _git(checkout, "rev-parse", "HEAD").stdout.strip()
             return {"path": f"{DIR}/{head_sha}", "commit": tip, "added": False, "boards": v.get("boards") or [v["board"]]}

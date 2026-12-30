@@ -97,8 +97,16 @@ function acceptedBody(state, result, metadata, author) {
   const snapshotPath = isPolicy ? `/results/v2/e/${metadata.epoch}/s/${result.snapshotId}/dashboard.json` : `/results/snapshots/${result.snapshotId}/dashboard.json`;
   const snapshot = result.snapshotId ? `\nSnapshot: [\`${result.snapshotId.slice(0, 12)}\`](${DASHBOARD}${snapshotPath}).` : '';
   const who = notify.mention(author);
+  const ppChain = result.ppChain && typeof result.ppChain === 'object' ? result.ppChain : null;
+  const chainNote = ppChain?.action === 'derive' && /^[a-f0-9]{40}$/.test(ppChain.entryId || '')
+    ? `Your PhaseProduct policy was entered on the PhaseProduct board as \`${ppChain.entryId.slice(0, 7)}\`. `
+    : ppChain?.action === 'rebind' && /^[a-f0-9]{40}$/.test(ppChain.entryId || '')
+      ? `Your order-finding design uses PhaseProduct entry \`${ppChain.entryId.slice(0, 7)}\`. `
+      : ppChain?.action === 'as_is' && /^[a-f0-9]{40}$/.test(ppChain.ignored || '')
+        ? `Note: \`phaseProductEntry\` (\`${ppChain.ignored.slice(0, 7)}\`) was ignored because this submission declares no order-finding design. `
+        : '';
   return `${marker}\n### Submission accepted and published\n\n`
-    + `${who ? `${who}, ` : ''}${notify.PASSED[rust ? 'rust' : 'lean']} and Google confirmed publication for commit \`${state.pr.headSha}\`.\n\n`
+    + `${who ? `${who}, ` : ''}${notify.PASSED[rust ? 'rust' : 'lean']} and Google confirmed publication for commit \`${state.pr.headSha}\`.${chainNote ? ` ${chainNote.trim()}` : ''}\n\n`
     + `[${rust ? 'ForShor-Rust verification' : 'Lean verification'}](${verification}) · [Qualtran and publication](${state.detailsUrl}) · [Archived ${isPolicy ? 'policy' : 'table'}](${archive}) · [Published dashboard](${DASHBOARD})${snapshot}\n\n`
     + (isPolicy ? `Refresh the dashboard to see ${result.name ? `\`${result.name}\`` : 'your policy'}. A valid policy need not take first place. ` : 'Refresh the dashboard to see the latest results. A valid table need not change the winning plan. ')
     + 'Accepted submission PRs are closed without merging; their results and source remain in the archive. '
@@ -134,7 +142,7 @@ function windowedSummary(source, doc) {
   return doc;
 }
 
-/** The comment for a verified windowed order-finding submission (Wave 2: zero GCS writes yet; unified order-finding leaderboard follow-up). */
+/** The comment for a verified windowed order-finding submission (nothing is written to GCS yet; a unified order-finding leaderboard is a follow-up). */
 function windowedVerifiedBody(state, summary, author) {
   const marker = `<!-- forshor-publication:${state.pr.headSha} -->`;
   const verification = `https://github.com/${REPOSITORY}/actions/runs/${state.run.id}/attempts/${state.run.attempt}`;
@@ -191,11 +199,11 @@ async function commentOnce(github, context, state, result, metadata, author) {
  * Lean passed but publication did not finish: tell the author it is not their policy's fault. Best effort: a failure to post must never
  * change the check or hide the original failure, and it never claims acceptance.
  */
-async function tellPublicationIncomplete({ github, context, core, state, author, cause = 'publication', stage, reason }) {
+async function tellPublicationIncomplete({ github, context, core, state, author, cause = 'publication', stage, reason, refusal, ppPublished, ppChainRefused }) {
   try {
     const route = publicationRoute();
     await notify.upsert({ github, context, prNumber: state.pr.number, marker: notify.markerOf(state.pr.headSha, 'incomplete'),
-      body: notify.buildComment({ outcome: 'incomplete', cause, stage, reason, login: author, headSha: state.pr.headSha, runUrl: state.detailsUrl, route }) });
+      body: notify.buildComment({ outcome: 'incomplete', cause, stage, reason, refusal, ppPublished, ppChainRefused, login: author, headSha: state.pr.headSha, runUrl: state.detailsUrl, route }) });
   } catch (error) {
     core.warning?.(`Could not post the notification: ${error.message}`);
   }
@@ -220,11 +228,18 @@ function readDuplicate() {
 
 /**
  * A refusal other than a duplicate, from the trusted publisher's result: its stage label and its reason, both reduced to plain text by the
- * notifier when the comment is built. Null unless the result is a refusal with a non-empty string reason. (A duplicate has its own notice.)
+ * notifier when the comment is built. Null unless the result is a refusal with a non-empty string reason, or carries a `refusal_object` the
+ * notifier can render (also on a failure: class `fault` or `wait`). (A duplicate has its own notice.)
  */
 function refusalOf(result) {
-  if (result?.refused !== true || result.stage === 'duplicate' || typeof result.reason !== 'string' || !result.reason.trim()) return null;
-  return { stage: result.stage, reason: result.reason };
+  if (result?.stage === 'duplicate') return null;
+  const refusal = notify.renderRefusal(result?.refusal_object) ? result.refusal_object : undefined;
+  const ppPublished = /^[a-f0-9]{40}$/.test(result?.ppPublished || '') ? result.ppPublished : undefined;
+  const ppChainRefused = result?.ppChainRefused === 'pp' ? 'pp' : undefined;
+  const chainExtra = { ...(ppPublished ? { ppPublished } : {}), ...(ppChainRefused ? { ppChainRefused } : {}) };
+  if (refusal && (result.refused === true || result.failed === true)) return { stage: result.stage, reason: refusal.class, refusal, ...chainExtra };
+  if (result?.refused !== true || typeof result.reason !== 'string' || !result.reason.trim()) return null;
+  return { stage: result.stage, reason: result.reason, ...chainExtra };
 }
 
 function readRefusal() {
@@ -240,7 +255,7 @@ function reverified() {
 function deferredOf(result) {
   if (result?.failed !== true || !['dependency', 'contract'].includes(result.deferred)) return null;
   const waitsFor = /^[a-f0-9]{40}$/.test(result.waitsFor || '') ? result.waitsFor : null;
-  return { kind: result.deferred, waitsFor };
+  return { kind: result.deferred, waitsFor, ...(result.refusal_object ? { refusal: result.refusal_object } : {}) };
 }
 
 function readDeferred() {
@@ -337,12 +352,15 @@ async function finalize({ github: client, context, core, outcome,
           : 'The publisher could not read this request yet (its contract is being updated). This is not a verdict on your policy: a maintainer re-runs the publication, and the submission is verified again under the current rules if they changed.')
         + ` Nothing was archived and published results are unchanged. [Inspect the run](${state.detailsUrl}).`);
       try {
+        const table = notify.renderRefusal(deferred.refusal, deferred.waitsFor);
         const body = `${notify.markerOf(state.pr.headSha, 'incomplete')}\n${waiting && deferred.waitsFor ? `${waitingMarkerOf(deferred.waitsFor, state.run)}\n` : ''}`
           + `### ${waiting ? 'Waiting for the PhaseProduct entry to be published' : 'Publication could not complete yet'}\n\n`
           + `${notify.mention(current.user?.login) ? `${notify.mention(current.user?.login)}, ` : ''}commit \`${state.pr.headSha.slice(0, 7)}\` passed verification. **This is not a verdict on your policy.** `
           + (waiting ? 'The PhaseProduct entry it names is not published yet; publication resumes by itself once it is. '
             : 'The publisher could not take the request yet; a maintainer re-runs the publication. ')
-          + `There is nothing for you to change. Nothing was archived and published results are unchanged.\n\n[Publication run](${state.detailsUrl})\n`;
+          + `There is nothing for you to change. Nothing was archived and published results are unchanged.\n`
+          + (table ? `\n\`\`\`text\n${table}\n\`\`\`\n` : '')
+          + `\n[Publication run](${state.detailsUrl})\n`;
         await notify.upsert({ github, context, prNumber: state.pr.number, marker: notify.markerOf(state.pr.headSha, 'incomplete'), body });
       } catch (error) {
         core.warning?.(`Could not post the notification: ${error.message}`);
@@ -351,8 +369,12 @@ async function finalize({ github: client, context, core, outcome,
     }
     const refused = outcome === 'failure' ? readRefusal() : null;
     if (refused) {
-      await finishCheck(github, context, state, 'failure', 'Publication refused',
-        `The publisher refused this submission; the reason is in the PR comment. [Inspect the run](${state.detailsUrl}). Published results are unchanged.`);
+      const cls = refused.refusal?.class;
+      const [title, said] = cls === 'fault' ? ['Publication could not complete', 'Publication could not complete (not a verdict on your policy)']
+        : cls === 'wait' ? ['Waiting for the PhaseProduct entry to be published', 'The publication waits for the PhaseProduct entry this design names (not a verdict on your policy)']
+          : ['Publication refused', 'The publisher refused this submission'];
+      await finishCheck(github, context, state, 'failure', title,
+        `${said}; the reason is in the PR comment. [Inspect the run](${state.detailsUrl}). Published results are unchanged.`);
       await tellPublicationIncomplete({ github, context, core, state, author: current.user?.login, cause: 'refused', ...refused });
       return;
     }

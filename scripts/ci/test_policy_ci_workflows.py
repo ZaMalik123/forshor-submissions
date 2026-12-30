@@ -13,6 +13,7 @@ import textwrap
 import unittest
 
 from policy_environment import cache_keys
+from test_job_budget import bash, run_text
 from verification_identity import INPUTS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +21,9 @@ ACTION = (ROOT / ".github/actions/policy-lean-environment/action.yml").read_text
 SUBMISSION = (ROOT / ".github/workflows/table-generation-submission.yml").read_text(encoding="utf-8")
 WARM = (ROOT / ".github/workflows/policy-build-cache.yml").read_text(encoding="utf-8")
 BACKUP = (ROOT / ".github/workflows/policy-build-cache-backup.yml").read_text(encoding="utf-8")
+PUBLISH = (ROOT / ".github/workflows/publish-results.yml").read_text(encoding="utf-8")
+TRUSTED = ROOT / ".github/workflows/trusted-tests.yml"
+SUITE_STEP = "Test archive and recovery trust boundaries"
 
 
 def code(text):
@@ -151,6 +155,67 @@ class StoSkipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as old_verifier:                                  # a verifier without is_tree_file
             self.assertEqual(self._route(b"namespace TreePolicySubmission\n", verifier=old_verifier)["route"], "band")
         self.assertEqual(self._route(b"namespace TreePolicySubmission\n\xff\xfe")["route"], "tree")  # undecodable bytes: same rule as the verifier (errors=replace)
+
+
+class TrustedTestsReuseTests(unittest.TestCase):
+    """The publisher may skip the archive test suite only when `trusted-tests.yml` already passed on the very commit it checked out."""
+
+    @staticmethod
+    def suite(script):
+        return [line.strip() for line in script.splitlines() if line.strip().startswith(("node ", "python3 "))]
+
+    def test_trusted_tests_runs_same_commands(self):
+        trusted = TRUSTED.read_text(encoding="utf-8")
+        published = self.suite(run_text(PUBLISH, SUITE_STEP))
+        self.assertEqual(len(published), 5)
+        self.assertEqual(run_text(trusted, SUITE_STEP).splitlines(), published)
+        self.assertRegex(trusted, r"(?m)^on:\n  push:\n    branches: \[main\]\npermissions:")
+        self.assertRegex(trusted, r"fetch-depth:\s*0")  # export_v2/epoch.py reads `git log`, as in the publisher
+
+    def test_publish_skips_only_on_exact_sha(self):
+        script = run_text(PUBLISH, SUITE_STEP)
+        self.assertIn("MAIN_SHA=$(git rev-parse HEAD)", script)
+        self.assertIn("actions/workflows/trusted-tests.yml/runs?head_sha=$MAIN_SHA&status=success", script)
+        self.assertNotIn("branch=", script)
+        for answer, skipped in (("1", True), ("3", True), ("0", False), ("", False), ("null", False), ("fail", False)):
+            with self.subTest(answer=answer):
+                commands, lookups = self.run_suite_step("workflow_run", answer)
+                self.assertEqual(len(commands), 0 if skipped else 5)
+                self.assertEqual(lookups, ["api repos/o/r/actions/workflows/trusted-tests.yml/runs?head_sha=abc123&status=success --jq .total_count"])
+
+    def test_dispatch_always_runs_suite(self):
+        commands, lookups = self.run_suite_step("workflow_dispatch", "1")
+        self.assertEqual(len(commands), 5)
+        self.assertEqual(lookups, [])
+
+    def test_trusted_tests_has_no_secrets(self):
+        trusted = TRUSTED.read_text(encoding="utf-8")
+        self.assertNotIn("secrets.", trusted)
+        self.assertNotIn("github.token", trusted)
+        self.assertRegex(trusted, r"(?m)^permissions:\n  contents: read\njobs:")
+        self.assertEqual(trusted.count("permissions:"), 1)
+        self.assertRegex(trusted, r"persist-credentials:\s*false")
+
+    def run_suite_step(self, event, answer):
+        """Run the publisher's step with stub tools. Returns (suite commands run, `gh` calls); the suite must never see the lookup token."""
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            stubs = {"git": "echo abc123",
+                     "gh": 'echo "$*" >> "$LOG/gh"\n[ "$ANSWER" = fail ] && { echo \'{"message":"Not Found"}\'; exit 1; }\necho "$ANSWER"',
+                     "node": 'echo "node $* ${GH_TOKEN-}" >> "$LOG/suite"',
+                     "python3": 'echo "python3 $* ${GH_TOKEN-}" >> "$LOG/suite"'}
+            logs_dir = directory / "log"
+            logs_dir.mkdir()
+            for name, body in stubs.items():
+                stub = directory / name
+                stub.write_text(f"#!/bin/bash\n{body}\n")
+                stub.chmod(0o755)
+            done = bash(run_text(PUBLISH, SUITE_STEP), {"PATH": f"{directory}:{os.environ['PATH']}", "LOG": str(logs_dir), "ANSWER": answer,
+                                                        "GITHUB_EVENT_NAME": event, "GITHUB_REPOSITORY": "o/r", "GH_TOKEN": "lookup-token"})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            logs = [(logs_dir / name).read_text().splitlines() if (logs_dir / name).exists() else [] for name in ("suite", "gh")]
+            self.assertNotIn("lookup-token", "\n".join(logs[0]))
+            return logs[0], logs[1]
 
 
 class NoIdentityOrCacheKeyInputTests(unittest.TestCase):

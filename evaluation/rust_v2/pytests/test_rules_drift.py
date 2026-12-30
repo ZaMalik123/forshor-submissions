@@ -1,4 +1,4 @@
-"""Tests for Task 14: vendored rules_v1.json, rules.py, refusal.py, and program_identity.py."""
+"""Tests for vendored rules_v1.json, rules.py, refusal.py, and program_identity.py."""
 from __future__ import annotations
 
 import hashlib
@@ -137,5 +137,5 @@ def test_refusal_dataclass_round_trip() -> None:
 
 
 def test_classify_rejection_uses_class_then_falls_back() -> None:
-    assert rust_preflight.classify_rejection(422, {"refusal": {"class": "fault"}}) == "publisher"
-    assert rust_preflight.classify_rejection(422, "Rejected: ...") == "verdict"
+    assert rust_preflight.classify_rejection(422, {"refusal": {"class": "fault"}}) == "fault"
+    assert rust_preflight.classify_rejection(422, "Rejected: ...") == "rule"

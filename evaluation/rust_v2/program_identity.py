@@ -20,10 +20,30 @@ def _resolve_binary(binary: Path | str | None = None) -> Path:
     raise RuntimeError("no forshor binary specified (pass binary=... or set FORSHOR_RUST_BIN)")
 
 
+_SUBMISSION_KEYS = frozenset({
+    "board",
+    "head",
+    "request",
+    "submitted",
+    "phaseProductEntry",
+    "experiment",
+    "power_order",
+    "delta",
+})
+
+
+def _prepare_policy(policy: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(policy, dict):
+        return policy
+    if policy.get("board") in ("pp", "full"):
+        return {k: v for k, v in policy.items() if k in _SUBMISSION_KEYS}
+    return {k: v for k, v in policy.items() if k != "schema"}
+
+
 def program_digest(policy: dict[str, Any], *, binary: Path | str | None = None, timeout: int = 60) -> dict[str, Any]:
     """Run `forshor program-digest` on `policy` and return `{"digest": ..., "pp_input": ...}`."""
     bin_path = _resolve_binary(binary)
-    payload = (json.dumps(policy, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+    payload = (json.dumps(_prepare_policy(policy), sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
     proc = subprocess.run(
         [str(bin_path), "program-digest"],
         input=payload,

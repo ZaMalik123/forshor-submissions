@@ -171,6 +171,17 @@ class PublisherRejectionTests(unittest.TestCase):
         self.assertEqual(result, {'refused': True, 'stage': 'publisher',
                                   'reason': 'This participant already has the semiclassical design for this policy'})
 
+    def test_a_rejection_with_an_object_is_a_refusal_only_for_a_rule_or_a_limit(self):
+        error = 'PublisherRejected: Publisher rejected the request: HTTP 400: some sentence'
+        for cls in ('rule', 'limit', 'fault', 'wait'):
+            obj = {'code': 'X', 'class': cls, 'rule_id': 'X', 'message': 'M', 'fix': 'F'}
+            failed = {'failed': True, 'error': error, 'refusal_object': obj}
+            with self.subTest(cls=cls):
+                _, result = self._run_publish_with_result(failed)
+                expected = ({'refused': True, 'stage': 'publisher', 'reason': 'some sentence', 'refusal_object': obj}
+                            if cls in ('rule', 'limit') else failed)
+                self.assertEqual(result, expected)
+
     def test_every_other_result_is_left_exactly_as_it_was(self):
         for original, returncode in (({'failed': True, 'error': 'RuntimeError: Publisher rejected the request: HTTP 400; inspect the publisher logs'}, 2),
                                      ({'failed': True, 'error': 'RetryPublication: Publisher HTTP 409; rereading current state'}, 2),

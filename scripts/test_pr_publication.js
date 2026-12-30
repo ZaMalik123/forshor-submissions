@@ -227,6 +227,29 @@ test('a hostile refusal reason cannot ping anyone or break the fence; an unusabl
   }
 }));
 
+test('a refusal that carries its object is rendered from the rule table, and only a rule or limit is titled as a refusal', () => fixture(async f => {
+  const object = cls => ({ code: 'X', class: cls, rule_id: 'X', message: 'M', fix: 'F' });
+  for (const [cls, title, shown] of [['rule', 'Publication refused', /Rejected: M\. Fix: F/], ['limit', 'Publication refused', /Rejected: M\. Fix: F/],
+    ['fault', 'Publication could not complete', /not a verdict on your policy/], ['wait', 'Waiting for the PhaseProduct entry to be published', /waits for the publication of/]]) {
+    f.comments.length = 0; f.checks.length = 0;
+    f.write('publication-result.json', cls === 'rule' || cls === 'limit'
+      ? { refused: true, stage: 'publisher', reason: 'x', refusal_object: object(cls) }
+      : { failed: true, stage: 'rust-intake', error: 'x', refusal_object: object(cls) });
+    await f.begin(); await f.finish('failure');
+    assert.equal(f.checks[0].output.title, title, cls);
+    assert.match(f.comments[0].body, shown, cls);
+  }
+}));
+
+test('a deferred publication with an object shows its message', () => fixture(async f => {
+  const entry = 'e'.repeat(40);
+  f.write('publication-result.json', { failed: true, stage: 'publisher', deferred: 'dependency', waitsFor: entry, error: 'x',
+    refusal_object: { code: 'R:pp-input-unknown', class: 'wait', rule_id: 'R:pp-input-unknown', message: 'M', fix: 'F' } });
+  await f.begin(); await f.finish('failure');
+  assert.match(f.comments[0].body, /waits for the publication of PhaseProduct entry eeeeeee/);
+  assert.match(f.comments[0].body, /forshor-waiting:e{40}:/);
+}));
+
 test('a duplicate refusal is still the duplicate notice, never the refusal notice', () => fixture(async f => {
   f.write('publication-result.json', refusal(REPEAT));
   await f.begin(); await f.finish('failure');
