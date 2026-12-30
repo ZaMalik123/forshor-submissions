@@ -991,7 +991,7 @@ def _receipt_leaf_item(
                 if len(sh) >= 2 and int(sh[0]) == lx and int(sh[-1]) == lz:
                     sh_t = int(str(it["t_exact"]).split("/")[0])
                     bd_t = int(it["board_t"])
-                    ch = int(it.get("charge", 0))
+                    ch = 0 if triple else max(0, 2 * (lx + lz) + 2 * lz + 1 - 4 * max(lx, lz))
                     return sh_t, bd_t, ch
     if triple:
         shell_t = 48 * lx * lz
