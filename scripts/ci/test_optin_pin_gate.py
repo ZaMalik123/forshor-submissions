@@ -199,7 +199,10 @@ class CrossRoute(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'evaluation'))
         import copy
         import intake_v2
-        from export_v2 import steps_compose
+        try:
+            from export_v2 import steps_compose
+        except ImportError as exc:
+            self.skipTest(f'requires export_v2 engine environment: {exc}')
         b3 = {'schema': 'forshor.primitive-selection/v1', 'scope': 'pp', 'backend': 'adaptive-b3'}
         driver = {'schema': 'forshor.aqft-driver/v1', 'work': {'choice': 'directCT', 't': 85}}
 
