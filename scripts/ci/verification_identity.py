@@ -23,7 +23,7 @@ INPUTS = ["TableGeneration", "TableGeneration.lean", "scripts/verifier.py",
           "scripts/check_ptp_policy.py", "scripts/exact_width.py", "scripts/ptp_exact_width.py",
           "scripts/memcap.py", "scripts/tree_copy.py", "scripts/PTPPolicyReport.lean", "scripts/BandedPolicyReport.lean",
           "scripts/policy_json_to_lean.py", "scripts/ptp_policy_json_to_lean.py", "scripts/ci/policy_source.py",
-          "evaluation/policy-trees.json", "evaluation/intake_v2.py", "evaluation/starter/pack/harness/policy_options.py",
+          "evaluation/policy-trees.json", "evaluation/forshor_pin.py", "evaluation/intake_v2.py", "evaluation/starter/pack/harness/policy_options.py",
           "evaluation/harness", "evaluation/export_v2", "evaluation/export_v2/data/synthesis", "evaluation/engine", "evaluation/tree_route", "evaluation/rust_v2"]
 # The rest of the ForShor-Rust verify path: files a verification reads that decide which binary runs, which catalogue row
 # it sees, or how its record is read back, but that are not verification RULES (a change here must not refuse every open
