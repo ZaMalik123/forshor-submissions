@@ -137,7 +137,7 @@ def test_the_primitive_verifier_pin_is_the_operational_pin():
     (`intake_v2._pinned_verifier_or_refused`), and the verifier checkout is provisioned at the operational pin. While
     the two differed every primitive qualification was refused against the shipped checkout."""
     trees = json.loads((Path(__file__).resolve().parents[2] / "policy-trees.json").read_text())
-    assert overlay.VERIFIER_PIN == trees["forshor"]["ref"] == "6230a6a4981a3395f9d195edd571e5e3b91863c9"
+    assert overlay.VERIFIER_PIN == trees["forshor"]["ref"] == "418d77d2540f070c0623e456d160221189027275"
 
 
 # --------------------------------------------------------------------- the four recorded prices

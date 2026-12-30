@@ -1412,7 +1412,7 @@ def compose_ancilla_free_refused(cli: Dict[str, Any]) -> bool:
 
 
 def _validate_primitive_spec(p: Any, *, where: str, require_schema: bool, board: str) -> Dict[str, Any]:
-    obj = _check_keys(p, frozenset({"schema", "backend", "scope"}), where)
+    obj = _check_keys(p, frozenset({"schema", "backend", "scope", "atlas"}), where)
     if require_schema:
         if obj.get("schema") != "forshor.primitive-selection/v1":
             raise StrictSubmissionError(f"{where}.schema must be 'forshor.primitive-selection/v1'")
@@ -1422,6 +1422,11 @@ def _validate_primitive_spec(p: Any, *, where: str, require_schema: bool, board:
     allowed_bk = ("catalytic-b2", "adaptive-b3") if require_schema else ("catalytic-b2", "catalyticB2", "adaptive-b3", "adaptiveB3")
     if bk not in allowed_bk:
         raise StrictSubmissionError(f"{where}.backend: unsupported primitive backend {bk!r}")
+    if "atlas" in obj:
+        if bk not in ("adaptive-b3", "adaptiveB3"):
+            raise StrictSubmissionError(f"{where}.atlas is only supported for adaptive-b3")
+        if obj["atlas"] not in ("auto", "standalone", "2^-40", "2^-41", "2^-45"):
+            raise StrictSubmissionError(f"{where}.atlas: unsupported atlas {obj['atlas']!r}")
     if board == "compose":
         if "scope" in obj and obj["scope"] not in ("pp", "ptp", "full"):
             raise StrictSubmissionError(f"{where}.scope: expected 'pp', 'ptp', or 'full'")

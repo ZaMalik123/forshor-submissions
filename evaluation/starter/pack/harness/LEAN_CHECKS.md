@@ -123,11 +123,11 @@ table policy JSON, which refuses every design key with `table policy JSON cannot
   `--readout submitted`, or without the readout declaration, ForShor refuses a design before printing anything:
   `full-run synthesis requires saved semiclassical readout and --balanced --readout submitted`. A design
   beside `.catalyticB2` names a PhaseProduct entry that carries `.catalyticB2` too (`R:pp-input-kind`); a design beside
-  `.adaptiveB3` is refused by name (`R:exclusive`).
+  `.adaptiveB3` is priced against the pinned b3 atlases (`standalone`, `2^-40`, `2^-41`, `2^-45`). Each run's error pool is delta / 2 (1/200 at the default delta = 1e-2): operator-norm error items count at full weight and half-diamond items (such as adaptive-b3 site allowances) count at half weight, and their weighted sum must stay strictly below delta / 2.
   `cd - && python starter.py forshor-doc $F/policy.json --source Policy.lean` prices this measured document as the boards do (row T
   and Q per board and delta, the readout alone and with the design, the catalyst register, the rule fingerprints);
   `./forshor check` runs the same build and checks the design.
-* **Local only; does not publish.** The standalone synthesis primitive `.adaptiveB3`, and `.catalyticB2` outside the readout-route form that
+* **Local only; does not publish.** `.catalyticB2` outside the readout-route form that
   `SUBMISSION_FORMAT.md` section 2 describes. The verifier attests the choice on your own machine; hosted intake refuses it and
   there is no publication route: attested and priced locally, not accepted by hosted intake, no score.
 * **Anything else.** No typed selector exists for it. A QFT design may set only the `data`, `work` and `scratch` families;

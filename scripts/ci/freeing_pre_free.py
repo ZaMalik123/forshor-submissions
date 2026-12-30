@@ -45,13 +45,14 @@ LEDGER = DATA / "readout_ledger_baseline.json"
 BASE_COMMIT = "3fb02c0d255366a9273272b5ef5e7778fa993aad"
 sys.path[:0] = [str(ROOT), str(HERE), str(ROOT / "evaluation"), str(ROOT / "scripts"), str(ROOT / "evaluation" / "starter")]
 
+import forshor_pin  # noqa: E402
 import source_gate_surface as sgs  # noqa: E402
 
-#: The two readout facts the task pins: four recorded pairs, and the current pair.
-CURRENT_PIN = "6230a6a4981a3395f9d195edd571e5e3b91863c9"
-CURRENT_RULE_PREFIX = "ef3fcdf1"
+#: The two readout facts the task pins: recorded pairs, and the current pair.
+CURRENT_PIN = forshor_pin.operational_pin()
+CURRENT_RULE_PREFIX = "b4902ce3"
 RECORDED_PAIR_PINS = ("3a2b878c7e6194e182e10ad9bc06dec90e027a06", "ca934108f733b51cd5c5098cb131074c346cf6ca",
-                      "3ed5646037137fe27be2c25c07d350c784424fb1", "99f671f8f1d08b25c78e2b51b736c3524e3f9998", "624ea86ce73cf508fa0906be05190beb9d5f8570", "b5f9485a850a89c046c5c73a21929c4d4a000a2b", "ef6ae76d97062a3e91202e2aa4d1173ac68892d0", "183ae1cec4b2fc27a1a115dcbf8b2b74638e8cc2")
+                      "3ed5646037137fe27be2c25c07d350c784424fb1", "99f671f8f1d08b25c78e2b51b736c3524e3f9998", "624ea86ce73cf508fa0906be05190beb9d5f8570", "b5f9485a850a89c046c5c73a21929c4d4a000a2b", "ef6ae76d97062a3e91202e2aa4d1173ac68892d0", "183ae1cec4b2fc27a1a115dcbf8b2b74638e8cc2", "6230a6a4981a3395f9d195edd571e5e3b91863c9")
 
 
 def h(text) -> str:

@@ -57,6 +57,9 @@ RECORDED_READOUT_PAIRS: Dict[Tuple[str, str], str] = {
     ("183ae1cec4b2fc27a1a115dcbf8b2b74638e8cc2",
      "88ee5a27a7b4cdcdf2456770453d9c8e45024b57003b61cf173634d00b26b2ab"):
         "operational pin before the windowed order-finding release (ForShor 183ae1c); archived evidence only",
+    ("6230a6a4981a3395f9d195edd571e5e3b91863c9",
+     "ef3fcdf1f0f6b5ea5887527de840ee4444e0bdc9a127f9f8e85eefc9669b514e"):
+        "operational pin before the adaptive-b3 full-run lowering release (ForShor 6230a6a); archived evidence only",
 }
 #: The first recorded pin: the only one whose receipts were published with design rule labels older than the current ones.
 FIRST_RECORDED_PIN = "3a2b878c7e6194e182e10ad9bc06dec90e027a06"

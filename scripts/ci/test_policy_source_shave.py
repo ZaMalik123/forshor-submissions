@@ -39,7 +39,8 @@ def design(fields):
 #: The operational pin before the local lift (upstream #317: ForShor ef6ae76): no `SHAVE_PINS` entry.
 FORMER_PIN = 'ef6ae76d97062a3e91202e2aa4d1173ac68892d0'
 #: Merged ForShor #102.
-LIVE_PIN = '6230a6a4981a3395f9d195edd571e5e3b91863c9'
+OLD_PIN = '6230a6a4981a3395f9d195edd571e5e3b91863c9'
+LIVE_PIN = '418d77d2540f070c0623e456d160221189027275'
 
 
 class CoherentMethods(unittest.TestCase):
@@ -102,6 +103,14 @@ class PinnedLive(unittest.TestCase):
     def test_the_live_pin_offers_every_board(self):
         self.assertEqual(ps.pinned_forshor_ref(), LIVE_PIN)
         self.assertEqual(ps.shave_boards(), frozenset({'pp', 'full', 'ptp'}))
+
+    def test_shave_offered_on_all_boards_after_move(self):
+        self.assertEqual(ps.SHAVE_PINS[LIVE_PIN], ps.SHAVE_PINS[OLD_PIN])        # the same lowerer and theorems, re-checked at the move
+        for ref in (OLD_PIN, LIVE_PIN):
+            self.assertEqual(set(ps.SHAVE_PINS[ref]['boards']), {'pp', 'full', 'ptp'})
+        for namespace in ('PolicySubmission', 'TreePolicySubmission', 'PTPPolicySubmission'):
+            with self.subTest(namespace=namespace):
+                self.assertEqual(ps.declared_overflow(src(SHAVE, namespace=namespace)), 'shave')
 
     def test_the_shipped_form_is_admitted_on_both_namespaces(self):
         self.assertEqual(ps.declared_overflow(src(SHAVE)), 'shave')

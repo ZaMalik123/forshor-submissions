@@ -221,6 +221,21 @@ class Docs(unittest.TestCase):
         for needle in ("## Queues and recovery", "### Recover a failed publication", "gh run rerun PUBLISH_RUN_ID", "four active verification jobs"):
             self.assertIn(needle, text)
 
+    def test_pool_text_from_rule_table(self):
+        """Each starter/pack doc's pool sentence equals `budget_rule.message` in `evaluation/rust_v2/rules_v1.json`."""
+        import json
+        rules_doc = json.loads(read(ROOT / "evaluation/rust_v2/rules_v1.json"))
+        by_id = {r["id"]: r for r in rules_doc["rules"]}
+        self.assertIn("budget_rule", by_id)
+        pool_sentence = by_id["budget_rule"]["message"]
+        self.assertTrue(pool_sentence.startswith("Each run's error pool is delta / 2"))
+        for rel in (
+            "evaluation/starter/pack/AGENT_RULES.md",
+            "evaluation/starter/pack/harness/LEAN_CHECKS.md",
+            "evaluation/starter/pack/SUBMISSION_FORMAT.md",
+        ):
+            self.assertIn(pool_sentence, read(ROOT / rel), f"{rel} is missing budget_rule.message")
+
 
 if __name__ == "__main__":
     unittest.main()

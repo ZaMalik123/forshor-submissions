@@ -37,7 +37,11 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+_EVALUATION = str(HERE.parent)
+if _EVALUATION not in sys.path:
+    sys.path.append(_EVALUATION)
 import epoch_rust  # noqa: E402
+import forshor_pin  # noqa: E402
 import qualtran_crosscheck  # noqa: E402
 
 # ---------------------------------------------------------------- contract constants
@@ -394,8 +398,8 @@ DEFAULT_MODEL: dict[str, Any] = {
 REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
-    "ruleSha256": "ef3fcdf1f0f6b5ea5887527de840ee4444e0bdc9a127f9f8e85eefc9669b514e",
-    "verifierPin": "6230a6a4981a3395f9d195edd571e5e3b91863c9",
+    "ruleSha256": "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7",
+    "verifierPin": forshor_pin.operational_pin(),
 }
 
 # forshor-rust-v1 (site v2 `forshorRustModelSchema`) constants.
@@ -3004,6 +3008,52 @@ def _build_pp_primitive_block(
 
 
 GROW_PRIMITIVE_RULE = "grow-rust-primitive/v1"
+FULL_B3_RULE = "full-rust-primitive-b3/v1"
+B3_BUDGET_RULE = "pool-half-delta-hd-half/v1"
+B3_ATLASES_PATH = Path(__file__).resolve().with_name("b3_atlases_v1.json")
+B3_ATLASES_V1: dict[str, Any] = json.loads(B3_ATLASES_PATH.read_text(encoding="utf-8"))
+B3_ATLASES_BY_ID: dict[str, dict[str, str]] = {a["id"]: a for a in B3_ATLASES_V1["atlases"]}
+
+
+def _validate_b3_atlas_and_phase(
+    atlas: Any,
+    sites: int,
+    phase_t: int,
+    *,
+    expected_t_raw: Any = None,
+    allowance_raw: Any = None,
+    error_unit: Any = "half_diamond",
+    budget_rule: Any = B3_BUDGET_RULE,
+    delta: str = "1e-2",
+    require_atlas: bool = False,
+) -> tuple[dict[str, str], Fraction, Fraction, Fraction]:
+    """Shared adaptive-b3 atlas + once-rounded phase_T + half-diamond budget-rule validator."""
+    if atlas is None:
+        if require_atlas:
+            raise RuntimeError("adaptive-b3: bill is missing its pinned atlas descriptor")
+        entry = dict(B3_ATLASES_BY_ID["standalone"])
+    else:
+        if not isinstance(atlas, dict) or atlas.get("id") not in B3_ATLASES_BY_ID or atlas != B3_ATLASES_BY_ID[atlas["id"]]:
+            raise RuntimeError("adaptive-b3: the bill's atlas is not one of the vendored b3_atlases_v1.json entries")
+        entry = dict(B3_ATLASES_BY_ID[atlas["id"]])
+    site_t = Fraction(entry["siteExpectedT"])
+    site_allow = Fraction(entry["siteAllowance"])
+    if expected_t_raw is not None and Fraction(expected_t_raw) != site_t:
+        raise RuntimeError("adaptive-b3: the bill's atlas constants are not the pinned atlas's")
+    if allowance_raw is not None and Fraction(allowance_raw) != site_allow:
+        raise RuntimeError("adaptive-b3: the bill's atlas constants are not the pinned atlas's")
+    if error_unit != "half_diamond":
+        raise RuntimeError(f"adaptive-b3: expected error_unit 'half_diamond', got {error_unit!r}")
+    if budget_rule not in (B3_BUDGET_RULE, "pool-delta-factor-one/v1"):
+        raise RuntimeError(f"adaptive-b3: unsupported budget_rule {budget_rule!r}")
+    want_phase_t = (sites * site_t.numerator + site_t.denominator - 1) // site_t.denominator
+    claim = sites * site_allow
+    half = DELTA_EXACT[delta] / 2
+    weighted_claim = claim if budget_rule == "pool-delta-factor-one/v1" else claim * Fraction(1, 2)
+    pool = DELTA_EXACT[delta] if budget_rule == "pool-delta-factor-one/v1" else half
+    if sites <= 0 or phase_t != want_phase_t or weighted_claim >= pool:
+        raise RuntimeError(f"adaptive-b3 {delta}: probe census does not add up")
+    return entry, site_t, site_allow, claim
 
 
 def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], board: str, delta: str) -> dict[str, Any]:
@@ -3011,10 +3061,10 @@ def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], boar
 
     The panel is the tree the submission declares; the primitive probes every signed-product leaf rotation (the panel's
     rotation census) against the pinned atlas and its price is the row's. One repeat-until-success probe costs
-    `114001/100` T in expectation, charged as one ceiling over the whole census and never per site; the probe holds one
+    `siteExpectedT` T in expectation, charged as one ceiling over the whole census and never per site; the probe holds one
     qubit beside the leaf's product register and is measured and reset, so it raises the tree's peak only where the
     leaf's own need does not already cover it. The rotations it replaces leave the tree's arithmetic
-    (`leafSavingT`), and the atlas's certified loss `1/225000000000` a site over the census is a claim on the run's
+    (`leafSavingT`), and the atlas's certified loss `siteAllowance` a site over the census is a claim on the run's
     error budget, within delta / 2. Every figure is re-derived here and again by the site's `checkPanel`; a bill that
     does not add up aborts the export."""
     attr = bill.get("attribution") or {}
@@ -3024,14 +3074,21 @@ def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], boar
     arithmetic, saving, probe = int(attr["arithmetic_T"]), int(attr["leaf_saving_T"]), int(attr["probe_qubits"])
     base_t = int(panel["tBreakdown"]["tFromToffoliClass"])
     rotations = int(panel["gateCounts"]["rotation"])
-    claim = sites * B3_SITE_ALLOWANCE
+    entry, site_t, site_allow, claim = _validate_b3_atlas_and_phase(
+        attr.get("atlas"),
+        sites,
+        phase_t,
+        expected_t_raw=attr.get("per_site_expected_T"),
+        allowance_raw=attr.get("site_allowance"),
+        error_unit=attr.get("error_unit", "half_diamond"),
+        budget_rule=attr.get("budget_rule", B3_BUDGET_RULE),
+        delta=delta,
+    )
     ranked = arithmetic + phase_t
     qubits = int(bill["Q"])
     extra = qubits - int(panel["qubits"])
-    if Fraction(attr["per_site_expected_T"]) != B3_SITE_T or Fraction(attr["site_allowance"]) != B3_SITE_ALLOWANCE:
-        raise RuntimeError("adaptive-b3: the bill's atlas constants are not the pinned atlas's")
-    if (sites != rotations or sites <= 0 or phase_t != math.ceil(sites * B3_SITE_T)
-            or claim > DELTA_EXACT[delta] / 2 or probe != 1 or saving < 0 or arithmetic != base_t - saving):
+    if (sites != rotations or (entry["id"] == "standalone" and claim > DELTA_EXACT[delta] / 2)
+            or probe != 1 or saving < 0 or arithmetic != base_t - saving):
         raise RuntimeError(f"adaptive-b3 {board}/{delta}: probe census does not add up")
     if not 0 <= extra <= probe:
         raise RuntimeError(f"adaptive-b3 {board}/{delta}: the probe qubit is charged {extra} times beside the tree's peak")
@@ -3039,9 +3096,100 @@ def build_grow_primitive_block(panel: dict[str, Any], bill: dict[str, Any], boar
         raise RuntimeError(f"adaptive-b3 {board}/{delta}: derived {ranked} vs forshor ({bill['Q']}, {bill['T']})")
     return {"rule": GROW_PRIMITIVE_RULE, "backend": "adaptive-b3", "form": "B3", "tKind": "expected",
             "sites": sites, "arithmeticT": arithmetic, "leafSavingT": saving, "phaseT": phase_t,
-            "probeQubits": probe, "probeExtraQubits": extra, "siteExpectedT": format_fraction(B3_SITE_T),
-            "siteAllowance": format_fraction(B3_SITE_ALLOWANCE), "atlasClaim": format_fraction(claim),
+            "probeQubits": probe, "probeExtraQubits": extra, "siteExpectedT": format_fraction(site_t),
+            "siteAllowance": format_fraction(site_allow), "atlasClaim": format_fraction(claim),
             "rankedT": ranked, "qubits": qubits}
+
+
+def build_full_b3_primitive_block(bill: dict[str, Any], delta: str = "1e-2") -> dict[str, Any]:
+    """`fullRun.primitive` (`full-rust-primitive-b3/v1`): full-board adaptive-b3 bill from the binary.
+
+    Reuses the grow arm's validator (`_validate_b3_atlas_and_phase`) to check that:
+      - the bill's `atlas` equals one entry of `b3_atlases_v1.json` (and agrees with any `siteExpectedT`/`siteAllowance`);
+      - `phase_T == ceil(sites * siteExpectedT)` once;
+      - the ledger item `unit == "half_diamond"` and the `budget_rule` id.
+    Computes no price; reads `T` and `Q` directly from the binary's bill."""
+    prim = bill.get("primitive") if isinstance(bill.get("primitive"), dict) else {}
+    attr = bill.get("attribution") if isinstance(bill.get("attribution"), dict) else {}
+    b3_attr: dict[str, Any] = {}
+    if isinstance(attr.get("B3"), dict):
+        b3_attr = attr["B3"]
+    elif isinstance(bill.get("kick"), dict) and bill["kick"].get("form") == "b3":
+        b3_attr = bill["kick"]
+    if prim.get("backend") != "adaptive-b3":
+        raise RuntimeError(f"full/{delta}: not a full-board adaptive-b3 bill")
+    atlas = prim.get("atlas") if "atlas" in prim else b3_attr.get("atlas")
+    if b3_attr.get("atlas") is not None and atlas != b3_attr.get("atlas"):
+        raise RuntimeError("adaptive-b3: primitive.atlas disagrees with attribution")
+    raw_sites = prim.get("sites", prim.get("kick_sites", b3_attr.get("sites")))
+    raw_phase_t = prim.get("phase_T", b3_attr.get("phase_T"))
+    if raw_sites is None or raw_phase_t is None:
+        raise RuntimeError("adaptive-b3: bill is missing sites or phase_T")
+    sites, phase_t = int(raw_sites), int(raw_phase_t)
+    if (b3_attr.get("sites") is not None and int(b3_attr["sites"]) != sites) or (
+        b3_attr.get("phase_T") is not None and int(b3_attr["phase_T"]) != phase_t
+    ):
+        raise RuntimeError("adaptive-b3: primitive sites/phase_T disagrees with attribution")
+    expected_t_raw = (
+        prim.get("siteExpectedT")
+        or b3_attr.get("per_site_expected_T")
+        or b3_attr.get("per_site_expected_T_exact")
+        or (atlas.get("siteExpectedT") if isinstance(atlas, dict) else None)
+    )
+    allowance_raw = (
+        prim.get("siteAllowance")
+        or b3_attr.get("site_allowance")
+        or (atlas.get("siteAllowance") if isinstance(atlas, dict) else None)
+    )
+    error_unit = prim.get("error_unit", b3_attr.get("error_unit", bill.get("error_unit")))
+    budget_rule = prim.get("budget_rule") or b3_attr.get("budget_rule") or bill.get("budget_rule") or B3_BUDGET_RULE
+    exact_err = ((bill.get("error") or {}).get("exact") if isinstance(bill.get("error"), dict) else None) or {}
+    if isinstance(exact_err, dict) and exact_err:
+        if exact_err.get("budget_rule") != budget_rule:
+            raise RuntimeError("adaptive-b3: exact ledger budget_rule disagrees with primitive budget_rule")
+        for item in exact_err.get("items") or ():
+            if isinstance(item, dict) and item.get("item") == "adaptive_b3_sites" and item.get("unit") != "half_diamond":
+                raise RuntimeError("adaptive-b3: exact ledger adaptive_b3_sites item unit must be 'half_diamond'")
+    entry, _site_t, _site_allow, claim = _validate_b3_atlas_and_phase(
+        atlas,
+        sites,
+        phase_t,
+        expected_t_raw=expected_t_raw,
+        allowance_raw=allowance_raw,
+        error_unit=error_unit,
+        budget_rule=budget_rule,
+        delta=delta,
+        require_atlas=True,
+    )
+    if str(bill.get("T_kind", "")).lower() != "expected":
+        raise RuntimeError(f"adaptive-b3 full/{delta}: expected T_kind='expected', got {bill.get('T_kind')!r}")
+    total_t = float(bill["T"])
+    qubits = int(bill["Q"])
+    if total_t < phase_t or qubits <= 0:
+        raise RuntimeError(f"adaptive-b3 full/{delta}: bill ({qubits}, {total_t}) below phase_T {phase_t}")
+    return {
+        "rule": FULL_B3_RULE,
+        "pricingRule": FULL_B3_RULE,
+        "primitive": "adaptiveB3",
+        "backend": "adaptive-b3",
+        "form": "B3",
+        "tKind": "expectedAdaptive",
+        "rankedTKind": "expectedAdaptive",
+        "atlas": entry,
+        "sites": sites,
+        "b3Sites": sites,
+        "phase_T": phase_t,
+        "phaseT": phase_t,
+        "b3PhaseT": phase_t,
+        "siteExpectedT": entry["siteExpectedT"],
+        "siteAllowance": entry["siteAllowance"],
+        "atlasClaim": format_fraction(claim),
+        "errorUnit": "half_diamond",
+        "budgetRule": budget_rule,
+        "T": total_t,
+        "rankedT": total_t,
+        "qubits": qubits,
+    }
 
 
 AF_PRIMITIVE_RULE = "shave-rust-primitive/v1"
@@ -3114,9 +3262,17 @@ def build_af_primitive_block(panel: dict[str, Any], bill: dict[str, Any], board:
         sites = int(k["sites"])
         phase_t = int(k["phase_T"])
         probe = int(k["probe_qubits"])
-        if Fraction(k["per_site_expected_T_exact"]) != B3_SITE_T or Fraction(k["site_allowance"]) != B3_SITE_ALLOWANCE:
-            raise RuntimeError("adaptive-b3: the bill's atlas constants are not the pinned atlas's")
-        if phase_t != math.ceil(sites * B3_SITE_T) or sites * B3_SITE_ALLOWANCE > half or not 0 < sites <= rotations:
+        entry, site_t, site_allow, claim = _validate_b3_atlas_and_phase(
+            k.get("atlas"),
+            sites,
+            phase_t,
+            expected_t_raw=k.get("per_site_expected_T_exact", k.get("per_site_expected_T")),
+            allowance_raw=k.get("site_allowance"),
+            error_unit=k.get("error_unit", "half_diamond"),
+            budget_rule=k.get("budget_rule", B3_BUDGET_RULE),
+            delta=delta,
+        )
+        if (entry["id"] == "standalone" and claim > half) or not 0 < sites <= rotations:
             raise RuntimeError(f"adaptive-b3 {board}/{delta}: probe census does not add up")
         arithmetic, walk = _kicked_walk_arithmetic(panel, bill, board, delta, "adaptive-b3")
         ranked = arithmetic + phase_t
@@ -3125,8 +3281,8 @@ def build_af_primitive_block(panel: dict[str, Any], bill: dict[str, Any], board:
             raise RuntimeError(f"adaptive-b3 {board}/{delta}: derived ({qubits}, {ranked}) vs forshor ({bill['Q']}, {bill['T']})")
         return {"rule": AF_PRIMITIVE_RULE, "backend": "adaptive-b3", "form": "AF-B3", "tKind": "expected",
                 "sites": sites, "arithmeticT": arithmetic, "phaseT": phase_t, "probeQubits": probe,
-                "siteExpectedT": format_fraction(B3_SITE_T), "siteAllowance": format_fraction(B3_SITE_ALLOWANCE),
-                "atlasClaim": format_fraction(sites * B3_SITE_ALLOWANCE), **walk, "rankedT": ranked, "qubits": qubits}
+                "siteExpectedT": format_fraction(site_t), "siteAllowance": format_fraction(site_allow),
+                "atlasClaim": format_fraction(claim), **walk, "rankedT": ranked, "qubits": qubits}
     if bill.get("kick", {}).get("form") == "b2u":
         k = bill["kick"]
         sites, w = int(k["sites"]), int(k["W"])
@@ -7777,8 +7933,6 @@ def _needs_compose_route(submission_doc: dict[str, Any], submitted: Optional[dic
     if isinstance(leaf, dict) and leaf.get("form") in ("hwp", "load_free_leaf_p"):
         return True
     prim = sub.get("submitted_primitive")
-    if isinstance(prim, dict) and prim.get("backend") in ("adaptive-b3", "adaptiveB3"):
-        return True
     if _has_extended_hrs_cuts(sub):
         return True
 
@@ -7800,7 +7954,7 @@ def _needs_compose_route(submission_doc: dict[str, Any], submitted: Optional[dic
         has_kick = any(isinstance(v, dict) and v.get("backend") == "selective_kick" for v in pp_steps.values())
         has_cat_qft = any(isinstance(v, dict) and v.get("backend") == "catalytic" for v in qft_map.values())
         has_non_rot_leaf = isinstance(leaf, dict) and leaf.get("form") != "rotations"
-        has_prim = isinstance(prim, dict)
+        has_prim = isinstance(prim, dict) and prim.get("backend") not in ("catalytic-b2", "catalyticB2", "adaptive-b3", "adaptiveB3")
         if has_cat_step or has_kick or has_cat_qft or has_non_rot_leaf or has_prim:
             return True
     return False
@@ -9866,6 +10020,24 @@ def export_publish_request(
                 row_t = float(fk_blk["rankedT"])
                 row_q = int(fk_blk["qubits"])
 
+            if af_primitive and _af_primitive_backend(submitted) == "adaptive-b3":
+                af_b3_sel = dict(submitted["submitted_primitive"])
+                af_b3_req: dict[str, Any] = {"board": "full", "request": request, "experiment": True,
+                                             "submitted": {"submitted_primitive": af_b3_sel}}
+                if delta != "1e-2":
+                    af_b3_req["delta"] = delta
+                fb3_env, fb3_res = call_cli(binary, af_b3_req, catalog_path)
+                sidecar_entries.append(_sidecar_entry("full", delta, "af_run_b3_overlay", fb3_env, fb3_res))
+                fb3_bill = fb3_res["bill"]
+                if int((fb3_bill.get("primitive") or {}).get("kick_sites", fb3_bill.get("kick_sites", 0))) > 0:
+                    archive_primitive = {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "adaptive-b3"}
+                    fp_b3 = build_full_b3_primitive_block(fb3_bill, delta)
+                    full_run["primitive"] = fp_b3
+                    active_base = fp_b3
+                    row_t = float(fp_b3["rankedT"])
+                    row_q = int(fp_b3["qubits"])
+                    row_t_kind = "expected"
+
             # The legacy profile qualifies QFT/hybrid/kick/synthesis/leaf at delta == "1e-2";
             # forshor-rust-v1 fans out across all 4 deltas whenever fixed error budgets fit inside delta / 2!
             delta_pool = DELTA_EXACT[delta] / 2
@@ -10165,6 +10337,47 @@ def export_publish_request(
                 row_t = float(fp_blk["rankedT"])
                 row_q = int(fp_blk["qubits"])
 
+            if grow_primitive:
+                archive_primitive = {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "adaptive-b3"}
+                if overlay_active:
+                    if not has_synth:
+                        b3_sub_full = dict(submitted)
+                    else:
+                        b3_sub_full = {k: v for k, v in submitted.items() if k != "submitted_full_run"}
+                        if "submitted_full_run" in submitted:
+                            des_orig = submitted["submitted_full_run"]["design"]
+                            p_des = {"schema": "forshor.design-local/v1", "qft": _extract_hybrid_design(submitted) or {}}
+                            if des_orig.get("phase_product"):
+                                p_des["phase_product"] = {
+                                    k: {kk: vv for kk, vv in v.items() if kk != "rotation_backend"}
+                                    for k, v in (des_orig.get("phase_product") or {}).items()
+                                    if isinstance(v, dict) and ("backend" in v)
+                                }
+                            b3_sub_full["submitted_full_run"] = {
+                                "schema": "forshor.full-run-selection/v1",
+                                "design": p_des,
+                            }
+                else:
+                    b3_sub_full = {
+                        k: v for k, v in submitted.items()
+                        if k in ("submitted_readout", "submitted_primitive", "submitted_phase_leaf", "submitted_aqft_driver")
+                    }
+                fb3_req_grow: dict[str, Any] = {
+                    "board": "full",
+                    "request": request,
+                    "submitted": b3_sub_full,
+                    "experiment": True,
+                    "delta": delta,
+                }
+                fb3_env, fb3_res = call_cli(binary, fb3_req_grow, catalog_path)
+                sidecar_entries.append(_sidecar_entry("full", delta, "full_primitive_b3_overlay", fb3_env, fb3_res))
+                fp_b3 = build_full_b3_primitive_block(fb3_res["bill"], delta)
+                full_run["primitive"] = fp_b3
+                active_base = fp_b3
+                row_t = float(fp_b3["rankedT"])
+                row_q = int(fp_b3["qubits"])
+                row_t_kind = "expected"
+
             # ---- Remaining overlays on full (kick, synthesis, leaf):
             if overlay_active:
                 full_ext72: list[dict[str, Any]] = []
@@ -10336,9 +10549,9 @@ def export_publish_request(
                     panel_eps,
                     full_run,
                     active_full_bill,
-                    # Beside a kicked run (`fullRun.afPrimitive`) the census is the plain run's, as on the product walk.
-                    float(full_run["T"]) if "afPrimitive" in full_run else row_t,
-                    int(full_run["qubits"]) if "afPrimitive" in full_run else row_q,
+                    # Beside a kicked run (`fullRun.afPrimitive` or `fullRun.primitive` under FULL_B3_RULE) the census is the plain run's, as on the product walk.
+                    float(full_run["T"]) if ("afPrimitive" in full_run or (full_run.get("primitive") or {}).get("pricingRule") == FULL_B3_RULE) else row_t,
+                    int(full_run["qubits"]) if ("afPrimitive" in full_run or (full_run.get("primitive") or {}).get("pricingRule") == FULL_B3_RULE) else row_q,
                     shave_digest,
                     product_ladder=product_ladder,
                     shave_driver_summary=shave_driver_summary,

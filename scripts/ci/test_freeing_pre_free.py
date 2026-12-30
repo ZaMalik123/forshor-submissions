@@ -335,7 +335,7 @@ class ReadoutLedger(unittest.TestCase):
         self.assertEqual(facts["currentPin"], pf.CURRENT_PIN)
         self.assertTrue(facts["currentRule"].startswith(pf.CURRENT_RULE_PREFIX))
         self.assertEqual([p for p, _ in facts["recordedPairs"]], sorted(pf.RECORDED_PAIR_PINS))
-        self.assertEqual(len(facts["recordedPairs"]), 8)
+        self.assertEqual(len(facts["recordedPairs"]), 9)
 
     def test_current_rule_is_the_sha256_of_the_readout_overlay_bytes(self):
         import hashlib

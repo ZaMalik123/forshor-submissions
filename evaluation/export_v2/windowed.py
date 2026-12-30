@@ -11,6 +11,11 @@ import stat
 
 from .canon import sha256_hex
 
+try:
+    from .. import forshor_pin
+except ImportError:  # run as the top-level package `export_v2` (cwd `evaluation/`): forshor_pin sits beside it
+    import forshor_pin
+
 
 EXPONENT_BITS = 4096
 MAX_BYTES = 65536
@@ -513,10 +518,10 @@ def participant_preflight(raw: bytes) -> dict:
     return result
 
 
-FORSHOR = '6230a6a4981a3395f9d195edd571e5e3b91863c9'
+FORSHOR = forshor_pin.operational_pin()
 # One reviewed source tree and one certified output set. A new revision needs a
 # new proof run and comparison; no proof names or prices come from the policy.
-TREE = '6423ec7f8d5e9a6e44d8efd062570cf31f6175e9'
+TREE = 'a37c0208146c412b97760edc0bc37efdfdd13a81'
 # LoweredFixture.ifN at this pin; offline preflight has no ForShor checkout.
 IF_N = int(
     'a92417dd1c4d5205d10c822c4d9eab0b08cff80bf64a8c26d8c3f212ec0d0fa917e15a96295470a570c08e36e7fd2bab'
