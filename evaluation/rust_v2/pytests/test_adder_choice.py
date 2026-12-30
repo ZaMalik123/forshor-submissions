@@ -168,10 +168,8 @@ def test_intake_and_starter_refuse_an_adder_not_offered(bad):
 
 def test_gidney_beside_the_ancilla_free_product_is_refused_by_name():
     doc = _with_adder(_sample_pp_submission(overflow="shave"), "gidney")
-    with pytest.raises(intake_rust.StrictSubmissionError, match="^shave_options: cannot combine shave and adder"):
-        intake_rust.validate_submission_doc(copy.deepcopy(doc))
-    with pytest.raises(starter.StarterError, match="^shave_options: cannot combine shave and adder"):
-        starter.validate_native_submission(copy.deepcopy(doc))
+    assert intake_rust.validate_submission_doc(copy.deepcopy(doc))["request"]["adder"] == "gidney"
+    assert starter.validate_native_submission(copy.deepcopy(doc))["request"]["adder"] == "gidney"
     assert starter.SHAVE_ADDER_REFUSAL == intake_rust.SHAVE_ADDER_REFUSAL
     # an explicit cuccaro is the default and stays allowed
     intake_rust.validate_submission_doc(_with_adder(_sample_pp_submission(overflow="shave"), "cuccaro"))

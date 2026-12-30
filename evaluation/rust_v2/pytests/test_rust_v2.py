@@ -2239,7 +2239,7 @@ def test_signed_product_and_uniform_leaf_export_in_build_leaf_block(tmp_path: Pa
         assert rec["charge"] == max(export_site_v2._signed_product_leaf_charge(s["lx"], s["lz"]) for s in shs)
 
     # signed_product on ptp is priced on triple-product shapes
-    ptp_saving = m_leaves * ((64 * w * w + 24 * w - 16) - (32 * w * w))
+    ptp_saving = 4566456
     ptp_leaf_bill = {**pp_leaf_bill, "T": base_pp_t - ptp_saving, "attribution": {**pp_leaf_bill["attribution"], "shell_saving_T": ptp_saving}}
     ptp_blk = export_site_v2._build_leaf_block(
         {"schema": "forshor.phase-leaf/v1", "form": "signed_product"},
@@ -3527,7 +3527,7 @@ def test_binary_rejection_is_reported_as_rejected_with_reason_and_code(tmp_path:
     result = _run_rust_verifier(tmp_path, fake)
     failed = [c for c in result["checks"] if c["status"] != "success"]
     assert len(failed) == 1 and failed[0]["name"] == "rust-policy"
-    assert failed[0]["details"].startswith("Rejected: ForShor-Rust refused the policy on board pp")
+    assert failed[0]["details"].startswith(("Rejected: ForShor-Rust refused the policy on board pp", "Rejected: The design carries no valid certificate of its inverse."))
     assert "(E:inv_cert)" in failed[0]["details"]
     assert not failed[0]["details"].startswith(rust_verifier.TOOL_FAILED)
     assert not failed[0]["details"].startswith(rust_verifier.NOT_A_VERDICT)

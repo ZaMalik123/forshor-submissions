@@ -882,6 +882,12 @@ def _validate_request_object(
     if all_shave:
         scratch_negation = False
         sliced_add = False
+    if scratch_negation and sliced_add:
+        raise StrictSubmissionError("sliced_options: cannot combine sliced_add and scratch_negation")
+    if any_shave and sliced_add:
+        raise StrictSubmissionError("shave_options: cannot combine shave and sliced_add")
+    if any_shave and scratch_negation:
+        raise StrictSubmissionError("shave_options: cannot combine shave and scratch_negation")
     if any_shave and not exact_widths:
         raise StrictSubmissionError("shave_options: shave requires exact_widths = true")
 
