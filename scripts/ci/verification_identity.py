@@ -95,9 +95,8 @@ CARRIED = {
     # the publish step, and a published row is re-verified only by that step or an operator re-price, under main's
     # rules), and main's fingerprint at a368012 (2abe7fef, this change's merge base): ForShor-Rust v1.1.0 (every Q and T
     # priced from one circuit) moves the board by a re-pricing epoch migration; verifications made under main's inputs
-    # stay valid until then, and main's fingerprint at d628dbe (a28a4c12, this change's merge base): ForShor-Rust v1.2.0
-    # epoch release.
-    "47cb700b7611cf0b25bcbafc9804ede5884f5f7714170e3bc324f07af2d35664": (
+    # stay valid until then.
+    "d1937b02f79dfd9ce46be933f4c87b7fb4a9994a3e7cdd98d1bbf70e3a3faf79": (
         "098ed0fa94a3e67d446090a1ef4e74e2beb04d995b0ea9323f4e5b8067bb8859",
         "01d74b1e80519e2ce10c5b13ca101257f84c33c5332ad7481ff8c2fadaa95ced",
         "84eb85dea44af8f1ecf5d7653cf4c1222f6682a556582956f2b2d3fc888132b4",
