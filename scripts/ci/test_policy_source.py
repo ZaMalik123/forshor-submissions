@@ -1263,3 +1263,13 @@ class HybridStep3(unittest.TestCase):
         # Fails if the PhaseTripleProduct board accepts the hybrid's Step 3 (it has no comparator option).
         with self.assertRaises(ValueError):
             self.ps.check_comparator_selector(self.src(self.BORROWED, namespace='PTPPolicySubmission'))
+
+    def test_policy_source_allows_universal_width_lemmas(self):
+        want = {
+            "ForShor.Lowering.Tree.width_geometry_universal",
+            "ForShor.Lowering.Tree.peak_universal",
+            "ForShor.Lowering.Tree.measuredHybrid_universal",
+        }
+        self.assertEqual(set(self.ps.UNIVERSAL_WIDTH_THEOREMS), want)
+        for pin_cfg in self.ps.SHAVE_PINS.values():
+            self.assertTrue(want.issubset(set(pin_cfg["theorems"])))
