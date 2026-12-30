@@ -311,7 +311,7 @@ def _write_mock_forshor_executable(
     """Create a runnable mock `forshor` CLI executable implementing `--provenance` and `--clean --envelope-v2`
     (its version is the live pin's unless given)."""
     ver_str = "9.9.9" if bad_provenance else (version or str(epoch_rust.load_pin()["version"]))
-    verus_cnt = 15 if bad_provenance else 16
+    verus_cnt = 15 if bad_provenance else (16 if ver_str.startswith(("1.0.", "1.1.")) else 34)
     prov_lines = [
         '        "repo": "https://github.com/zapatacomputing/ForShor-Rust",',
         f'        "version": {ver_str!r},',
@@ -357,20 +357,21 @@ def test_pin_descriptor_contents_and_s5_modules():
     pin = epoch_rust.load_pin()
     assert pin["schema"] == "forshor-rust.pin/v1"
     assert pin["repo"] == "https://github.com/zapatacomputing/ForShor-Rust"
-    assert pin["version"] == "1.1.0"
-    assert pin["releaseTag"] == "v1.1.0"
+    assert pin["version"] == "1.2.0"
+    assert pin["releaseTag"] == "v1.2.0"
     assert pin["verus"] == "0.2026.12.13.c2ee748"
-    assert pin["verusCrates"] == 16
+    assert pin["verusCrates"] == 34
     assert pin["lean"] == "leanprover/lean4:v4.36.0"
     assert pin["legacyEpoch"] == "ab1f8887b1b50e56"
     assert re.fullmatch(r"[0-9a-f]{40}", pin["commit"])
     assert re.fullmatch(r"[0-9a-f]{64}", pin["edition"]) and re.fullmatch(r"[0-9a-f]{64}", pin["d1SourcesSha256"])
     assert pin["edition"] != pin["d1SourcesSha256"]
-    # v1.1.0 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
+    # v1.2.0 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
     assert pin["edition"] in epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
-    assert pin["provenanceCheck"]["expectedVersion"] == "1.1.0"
-    # v1.1.0 is the epoch-defining release of epoch 663aa3a09a89b5e6, with v1.1.1 pinned under `verifier`.
-    assert "verifier" in pin and pin["verifier"]["version"] == "1.1.1"
+    assert pin["provenanceCheck"]["expectedVersion"] == "1.2.0"
+    # v1.2.0 is the epoch-defining release of epoch 7db2096a994ccb79 (no compatible verifier block).
+    assert "verifier" not in pin
+    assert epoch_rust.epoch_of(epoch_rust.forshor_rust_model(pin)) == "7db2096a994ccb79"
     assert set(pin["targets"].keys()) == {
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",
@@ -378,8 +379,8 @@ def test_pin_descriptor_contents_and_s5_modules():
     placeholders = set(pin.get("ownerPlaceholders") or ())
     for triple, spec in pin["targets"].items():
         assert spec["url"] == (
-            f"https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.1.0/"
-            f"forshor-rust-v1.1.0-{triple}.tar.gz"
+            f"https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.0/"
+            f"forshor-rust-v1.2.0-{triple}.tar.gz"
         )
         for field in ("tarballSha256", "binarySha256"):
             if f"targets.{triple}.{field}" in placeholders:
@@ -493,7 +494,7 @@ def test_rust_environment_refuses_unpinned_and_verifies_real_tarball(tmp_path: P
     )
     assert res["source"] == "release"
     assert res["binarySha256"] == bin_sha
-    assert res["provenance"]["verus_crates"] == 16
+    assert res["provenance"]["verus_crates"] == 34
     assert res["provenance"]["s5_kernels"] == 6
 
     # Second call hits cache with zero download!
@@ -4043,9 +4044,9 @@ def test_quotient_stream_multiplier_offered_with_the_release_that_prices_its_ver
     pin = epoch_rust.load_pin(V103_PIN_FIXTURE)
     assert epoch_rust.verifier_release(pin)["version"] == "1.0.3"
     assert epoch_rust.quotient_stream_priced(pin) is True
-    # v1.1.0 and v1.1.1 descend from v1.0.3 and keep the verified lowering: the live pin and the pack's pin offer it too.
+    # v1.1.0, v1.1.1 and v1.2.0 descend from v1.0.3 and keep the verified lowering: the live pin and the pack's pin offer it too.
     live = epoch_rust.load_pin()
-    assert epoch_rust.verifier_release(live)["version"] == "1.1.1"
+    assert epoch_rust.verifier_release(live)["version"] == "1.2.0"
     assert epoch_rust.quotient_stream_priced(live) is True and starter._quotient_stream_priced() is True
     assert starter.QUOTIENT_STREAM_PRICED_EDITIONS == epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
     # The epoch-defining release (v1.0.1) alone does not price it.

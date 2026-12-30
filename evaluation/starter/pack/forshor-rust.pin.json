@@ -1,41 +1,41 @@
 {
- "schema": "forshor-rust.starter-pin/v1",
- "repo": "https://github.com/zapatacomputing/ForShor-Rust",
- "release": "v1.1.1",
- "epoch": "forshor-rust-v1",
- "legacy_epoch": "ab1f8887b1b50e56",
- "commit": "a10178c9b56036ddd91058b3a1183dcceef8726e",
- "edition": "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",
- "d1_sources_sha256": "96775e45dc25b4001fa0910dee36159826eb9b738a03f06efc03e90a019c57c9",
- "rulesSha256": "5f34c7326a508446332a42a1605493736f99ecb559397e6b66caed6fb69c7a9e",
- "release_base_url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.1.1",
- "provenance_asset": "PROVENANCE.json",
- "checksums_asset": "SHA256SUMS.txt",
- "targets": {
-  "x86_64-unknown-linux-gnu": {
-   "asset": "forshor-rust-v1.1.1-x86_64-unknown-linux-gnu.tar.gz",
-   "binary": "forshor",
-   "tarball_sha256": "391a5f578707d7a6f4dd0fdbe57512164debbe190dab15b393059f845ee11838",
-   "binary_sha256": "de02b0440d8c098a3a9e868748f24a003738f53a9d9924fa48c79a6735692197"
+  "schema": "forshor-rust.starter-pin/v1",
+  "repo": "https://github.com/zapatacomputing/ForShor-Rust",
+  "release": "v1.2.0",
+  "epoch": "forshor-rust-v1",
+  "legacy_epoch": "ab1f8887b1b50e56",
+  "commit": "b622390193f4bd6a3ed8f8b59b53ab0301d9ffe2",
+  "edition": "e2233d917a2967d5f2a1a7fc700e7552f60cc721b2e27d75df530406f3fa6ca1",
+  "d1_sources_sha256": "dbff43c5e00487abfcf3bf69d63883fde3d2c6d98edf4675a866b36aaafee899",
+  "rulesSha256": "253699c42314aedc5e0a3c72b5efed9744dc9fd6f5a04225a690124e66572c9f",
+  "release_base_url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.0",
+  "provenance_asset": "PROVENANCE.json",
+  "checksums_asset": "SHA256SUMS.txt",
+  "targets": {
+    "x86_64-unknown-linux-gnu": {
+      "asset": "forshor-rust-v1.2.0-x86_64-unknown-linux-gnu.tar.gz",
+      "binary": "forshor",
+      "tarball_sha256": "980f87b10dfe96b8b220e6900ae7beba5641085cbec96b6377681b0f164118dd",
+      "binary_sha256": "1d79d668b8291609bbcaffce197d8c5a14603332ad4b076848e8814a005b346a"
+    },
+    "aarch64-apple-darwin": {
+      "asset": "forshor-rust-v1.2.0-aarch64-apple-darwin.tar.gz",
+      "binary": "forshor",
+      "tarball_sha256": "84ee1968cbf5b12b3b48346514cf28dd80db4551eb23ae6cbcc9bc351a5f1b26",
+      "binary_sha256": "4232179cb0c90d8e9df21e14bbd134d0365cd9783708d04b1edc5e21310a9ac9"
+    }
   },
-  "aarch64-apple-darwin": {
-   "asset": "forshor-rust-v1.1.1-aarch64-apple-darwin.tar.gz",
-   "binary": "forshor",
-   "tarball_sha256": "7ec96f9c9511b37bf6df2ea52cf09feffcfb6a1ba9c8eb19c3887bf802523b4c",
-   "binary_sha256": "a05b581be5c972d55747d26ae4891be6f825e540fbd3c189afdba80c8601620e"
+  "assurance": {
+    "crates": 65,
+    "verus_crates": 34,
+    "s5_kernels": [
+      "order_finding_s5",
+      "gadget_dag_core",
+      "f2_phase_verus",
+      "rns_arith_s5_core",
+      "forshor-kernel-op-ir",
+      "forshor-kernel-toomcook-fast"
+    ],
+    "qualtran_crosscheck": "CompiledCircuitIrBloq"
   }
- },
- "assurance": {
-  "crates": 65,
-  "verus_crates": 16,
-  "s5_kernels": [
-   "order_finding_s5",
-   "gadget_dag_core",
-   "f2_phase_verus",
-   "rns_arith_s5_core",
-   "forshor-kernel-op-ir",
-   "forshor-kernel-toomcook-fast"
-  ],
-  "qualtran_crosscheck": "CompiledCircuitIrBloq"
- }
 }
