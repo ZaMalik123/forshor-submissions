@@ -62,7 +62,7 @@ def walk(raw: dict, n: int, sliced: bool = False):
 
     def level(table, w, child):
         own = _counts(mode, (table,), (w, child))
-        counts = _sub(own, _counts(mode, (), (child,)), 2 * table.k - 1)
+        counts = _sub(own, _counts(mode, (), (child,)), tree_overlay._arity(table))
         # freeing:D3 begin
         if sliced:
             from . import sliced_add_overlay as sao
@@ -81,13 +81,13 @@ def walk(raw: dict, n: int, sliced: bool = False):
             table, child = s
             band = next(i for i, b in enumerate(policy.bands) if b.table is table)
             out.append(("node", d, w, band, table, child, level(table, w, child)))
-            for _ in range(2 * table.k - 1):
+            for _ in range(tree_overlay._arity(table)):
                 visit("bands", child, d + 1)
             return
         table = None
         if node != "leaf":
             _, band, children = node
-            if band < len(policy.bands) and len(children) == 2 * policy.bands[band].table.k - 1:
+            if band < len(policy.bands) and len(children) == tree_overlay._arity(policy.bands[band].table):
                 table = policy.bands[band].table
                 child = table.child_width(w, "exact")
                 if not child < w:
@@ -145,7 +145,7 @@ def pp_view(raw: dict, n: int, delta: float, title: str, negation=None, sliced=N
             _, _, w, band, table, child, _ = widest
             levels.append({"level": d, "width": w, "k": table.k, "table": base["bands"][band]["table"],
                            "digest": base["bands"][band]["digest"], "child_width": child,
-                           "children": 2 * table.k - 1, "nodes": len(here),
+                           "children": tree_overlay._arity(table), "nodes": len(here),
                            "adders": sum(sides * c[4].census()["addScaled"] for c in nodes),
                            "rotations": counts.get("rotation", 0), "T": t_of(counts)})
         else:

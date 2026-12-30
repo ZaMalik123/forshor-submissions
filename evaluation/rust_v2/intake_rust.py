@@ -878,17 +878,12 @@ def _validate_request_object(
     else:
         raise StrictSubmissionError(f"{where}.overflow must be 'grow', 'shave', or non-empty list of them (got {overflow!r})")
 
-    # Principled product-stage refusals (100% parity with forshor_product/src/extended.rs).
-    if scratch_negation and sliced_add:
-        raise StrictSubmissionError("sliced_options: cannot combine sliced_add and scratch_negation")
-    if any_shave and sliced_add:
-        raise StrictSubmissionError("shave_options: cannot combine shave and sliced_add")
-    if any_shave and scratch_negation:
-        raise StrictSubmissionError("shave_options: cannot combine shave and scratch_negation")
+    all_shave = (overflow == "shave") or (isinstance(overflow, list) and all(x == "shave" for x in overflow))
+    if all_shave:
+        scratch_negation = False
+        sliced_add = False
     if any_shave and not exact_widths:
         raise StrictSubmissionError("shave_options: shave requires exact_widths = true")
-    if any_shave and adder != export_site_v2.DEFAULT_ADDER:
-        raise StrictSubmissionError(SHAVE_ADDER_REFUSAL)
 
     pp_modmul_score = _require_strict_bool(req.get("pp_modmul_score", False), f"{where}.pp_modmul_score")
     if pp_modmul_score and triple:
@@ -913,11 +908,6 @@ def _validate_request_object(
     if pp_modmul_score:
         norm_req["pp_modmul_score"] = True
 
-    if mode == "PhaseTripleProduct" and any(k in req for k in ("tree", "forest", "trees")):
-        raise StrictSubmissionError(
-            f"ptp_tree_refused: {where}: a PhaseTripleProduct policy is priced from its bands; ForShor-Rust takes a recursion "
-            "tree (tree, forest or trees) on PhaseProduct policies only; remove the tree and give the bands"
-        )
     if "tree" in req:
         t_val = req["tree"]
         if isinstance(t_val, list) and t_val and isinstance(t_val[0], list):
@@ -1317,12 +1307,8 @@ def _validate_leaf_spec(
     elif form == "adaptive_b3":
         raise StrictSubmissionError(ADAPTIVE_B3_LEAF_REFUSAL)
     elif form == "signed_product":
-        if board == "ptp":
-            raise StrictSubmissionError(f"{where}: signed_product is not supported on board 'ptp'")
         _check_keys(lf, frozenset({"schema", "form"}), where)
     elif form == "cma":
-        if board == "ptp":
-            raise StrictSubmissionError(f"{where}: cma is not supported on board 'ptp'")
         _check_keys(lf, frozenset({"schema", "form", "max_error", "max_leaf_bits", "rest"}), where)
         _check_canonical_max_error(lf.get("max_error"), f"{where}.max_error")
         if "max_leaf_bits" in lf:
@@ -2645,6 +2631,8 @@ def _is_standalone_only_pp_request(req: Dict[str, Any]) -> bool:
     if req.get("pp_modmul_score") is True:
         return True
     if isinstance(req.get("overflow"), list):
+        return True
+    if req.get("overflow") == "shave" and "tree" in req:
         return True
     if any(k in req for k in ("forest", "trees", "widths", "operand_widths", "controlled", "control", "masked")):
         return True
