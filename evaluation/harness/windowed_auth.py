@@ -199,6 +199,7 @@ class TypedScopedResolver:
         self._contracts: List[SiteContract] = []
         self._by_id: Dict[str, SiteContract] = {}
         self._reverse_deps: Dict[str, Set[str]] = {}
+        self._verified_wire_tuples: Set[Tuple[int, Optional[int], Optional[bool], int, int]] = set()
 
     def register_provider(
         self,
@@ -283,24 +284,33 @@ class TypedScopedResolver:
                     f"provider {contract.provider_key!r} covered_dims={list(cov)}"
                 )
 
-        seen: Set[int] = set()
-        for op in contract.operands:
-            if op.width <= 0 or len(set(op.wires)) != len(op.wires):
-                raise ValueError(f"W07:operand-invalid: {op.name}")
-            if seen.intersection(op.wires):
-                raise ValueError(f"W07:operand-alias: {op.name}")
-            seen.update(op.wires)
-        if contract.control.wire is not None:
-            if contract.control.polarity is None or contract.control.wire in seen:
-                raise ValueError("W07:control-alias-or-polarity")
-            seen.add(contract.control.wire)
-        scratch_set = set(contract.cleanup.scratch_wires)
-        if len(scratch_set) != len(contract.cleanup.scratch_wires) or seen.intersection(scratch_set):
-            raise ValueError("W07:scratch-alias")
-        seen.update(scratch_set)
-        cat_set = set(contract.cleanup.catalyst_wires)
-        if len(cat_set) != len(contract.cleanup.catalyst_wires) or seen.intersection(cat_set):
-            raise ValueError("W07:catalyst-alias")
+        wire_key = (
+            id(contract.operands),
+            contract.control.wire,
+            contract.control.polarity,
+            id(contract.cleanup.scratch_wires),
+            id(contract.cleanup.catalyst_wires),
+        )
+        if wire_key not in self._verified_wire_tuples:
+            seen: Set[int] = set()
+            for op in contract.operands:
+                if op.width <= 0 or len(set(op.wires)) != len(op.wires):
+                    raise ValueError(f"W07:operand-invalid: {op.name}")
+                if seen.intersection(op.wires):
+                    raise ValueError(f"W07:operand-alias: {op.name}")
+                seen.update(op.wires)
+            if contract.control.wire is not None:
+                if contract.control.polarity is None or contract.control.wire in seen:
+                    raise ValueError("W07:control-alias-or-polarity")
+                seen.add(contract.control.wire)
+            scratch_set = set(contract.cleanup.scratch_wires)
+            if len(scratch_set) != len(contract.cleanup.scratch_wires) or seen.intersection(scratch_set):
+                raise ValueError("W07:scratch-alias")
+            seen.update(scratch_set)
+            cat_set = set(contract.cleanup.catalyst_wires)
+            if len(cat_set) != len(contract.cleanup.catalyst_wires) or seen.intersection(cat_set):
+                raise ValueError("W07:catalyst-alias")
+            self._verified_wire_tuples.add(wire_key)
         if not contract.cleanup.scratch_returned_zero or not contract.cleanup.catalyst_restored:
             raise ValueError("W07:dirty-cleanup")
         if contract.cleanup.transient_host not in ("fresh", "scratch", "unused"):
@@ -361,6 +371,22 @@ class TypedScopedResolver:
 # Composable Design + Windowing Pricer & Independent Qualtran QECGatesCost Replay
 # ---------------------------------------------------------------------------
 
+_LOCKED_EPOCH_VERIFIED: Optional[bool] = None
+
+
+def _verify_locked_engine_epoch() -> None:
+    global _LOCKED_EPOCH_VERIFIED
+    if _LOCKED_EPOCH_VERIFIED is True:
+        return
+    from export_v2 import epoch as _ep  # noqa: WPS433
+    from export_v2.canon import epoch_of  # noqa: WPS433
+
+    actual_epoch = epoch_of(_ep.model_of())
+    if actual_epoch != LOCKED_EPOCH:
+        raise ValueError(f"R:auth-schema: engine epoch mismatch {actual_epoch!r} != {LOCKED_EPOCH!r}")
+    _LOCKED_EPOCH_VERIFIED = True
+
+
 def _resolve_readout_synthesis_t(readout: str, synthesis: str) -> Tuple[int, Optional[float], bool]:
     """Return (readout_t, per_rotation_rate_or_none, engine_live_checked)."""
     pinned = PINNED_READOUT_SYNTHESIS_T[(readout, synthesis)]
@@ -369,11 +395,9 @@ def _resolve_readout_synthesis_t(readout: str, synthesis: str) -> Tuple[int, Opt
     rot_count = READOUT_ROTATIONS_COHERENT if readout == "coherent" else READOUT_ROTATIONS_SEMICLASSICAL
     eps = 1e-2 / rot_count
     try:
-        from export_v2 import epoch as _ep, fallback_overlay as fo  # noqa: WPS433
-        from export_v2.canon import epoch_of  # noqa: WPS433
+        from export_v2 import fallback_overlay as fo  # noqa: WPS433
 
-        if epoch_of(_ep.model_of()) != LOCKED_EPOCH:
-            raise ValueError(f"R:auth-schema: engine epoch drifted from {LOCKED_EPOCH}")
+        _verify_locked_engine_epoch()
         rate = fo.fallback_rate(eps) if synthesis == "fallback" else fo.mixed_fallback_rate(eps)
         live_t = math.ceil(rot_count * rate)
         if live_t != pinned:
@@ -407,19 +431,15 @@ def _qualtran_recount_composable_schedule(
 ) -> Dict[str, Any]:
     """Build real Qualtran Bloqs for the full windowed schedule and independently verify via QECGatesCost."""
     try:
-        from export_v2 import engine as _eng, epoch as _ep  # noqa: WPS433
-        from export_v2.canon import epoch_of  # noqa: WPS433
-
-        _eng.load()
-        actual_epoch = epoch_of(_ep.model_of())
-        if actual_epoch != LOCKED_EPOCH:
-            raise ValueError(f"R:auth-schema: engine epoch mismatch {actual_epoch!r} != {LOCKED_EPOCH!r}")
-
         import attrs  # noqa: WPS433
         from qualtran import Bloq, QAny, Register, Signature  # noqa: WPS433
         from qualtran.bloqs.basic_gates import TGate  # noqa: WPS433
         from qualtran.bloqs.mcmt import And  # noqa: WPS433
         from qualtran.resource_counting import QECGatesCost, SympySymbolAllocator, get_cost_value  # noqa: WPS433
+        from export_v2 import engine as _eng  # noqa: WPS433
+
+        _eng.load()
+        _verify_locked_engine_epoch()
     except ImportError:
         if require_qualtran:
             raise

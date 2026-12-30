@@ -542,10 +542,20 @@ IF_N = int(
     '2fc5331394e367cbf7d75acd78d923d9', 16)
 
 
-def lookup_rows(widths, modulus):
+import functools
+
+
+@functools.lru_cache(maxsize=8)
+def _powers_for_modulus(modulus: int) -> tuple[int, ...]:
     powers = [51]
     for _ in range(1, EXPONENT_BITS):
         powers.append(pow(powers[-1], 2, modulus))
+    return tuple(powers)
+
+
+@functools.lru_cache(maxsize=64)
+def _lookup_rows_cached(widths: tuple[int, ...], modulus: int) -> tuple[dict, ...]:
+    powers = _powers_for_modulus(modulus)
     rows = []
     prefix = 0
     for width in widths:
@@ -554,7 +564,11 @@ def lookup_rows(widths, modulus):
         rows.append({'width': width, 'exponentOffset': offset, 'feedbackOffset': prefix,
                      'multipliersSha256': sha256_hex(powers[offset:offset + width])})
         prefix += width
-    return rows
+    return tuple(rows)
+
+
+def lookup_rows(widths, modulus):
+    return [dict(r) for r in _lookup_rows_cached(tuple(widths), int(modulus))]
 
 
 def required_applications(binding: dict, rows: list[dict]) -> dict:
