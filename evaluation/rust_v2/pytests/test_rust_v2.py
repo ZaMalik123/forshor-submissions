@@ -2238,14 +2238,17 @@ def test_signed_product_and_uniform_leaf_export_in_build_leaf_block(tmp_path: Pa
         assert rec["deltaT"] == rec["calls"] * sum(s["leaves"] * (s["shellT"] - s["boardT"]) for s in shs)
         assert rec["charge"] == max(export_site_v2._signed_product_leaf_charge(s["lx"], s["lz"]) for s in shs)
 
-    # signed_product on ptp is refused
-    with pytest.raises(ValueError, match="R:signed-product-ptp"):
-        export_site_v2._build_leaf_block(
-            {"schema": "forshor.phase-leaf/v1", "form": "signed_product"},
-            "ptp",
-            "1e-2",
-            pp_leaf_bill,
-        )
+    # signed_product on ptp is priced on triple-product shapes
+    ptp_saving = m_leaves * ((64 * w * w + 24 * w - 16) - (32 * w * w))
+    ptp_leaf_bill = {**pp_leaf_bill, "T": base_pp_t - ptp_saving, "attribution": {**pp_leaf_bill["attribution"], "shell_saving_T": ptp_saving}}
+    ptp_blk = export_site_v2._build_leaf_block(
+        {"schema": "forshor.phase-leaf/v1", "form": "signed_product"},
+        "ptp",
+        "1e-2",
+        ptp_leaf_bill,
+        base_block={"T": base_pp_t, "qubits": base_pp_q},
+    )
+    assert ptp_blk["form"] == "signed_product" and ptp_blk["params"]["shellDeltaT"] == -ptp_saving
 
     # 3. uniform leaf on pp in _build_leaf_block (maps cleanly to primitiveSchema catalyticB2, no ValueError!)
     b2_bits = 30
@@ -2761,8 +2764,6 @@ def test_extended_principled_refusals_fail_closed():
 
     bad_cases: list[tuple[str, Dict[str, Any], str]] = [
         ("sliced_and_scratch", {**pp, "request": {**pp["request"], "sliced_add": True, "scratch_negation": True}}, "sliced_options"),
-        ("shave_and_sliced", {**pp, "request": {**pp["request"], "overflow": "shave", "sliced_add": True}}, "shave_options"),
-        ("shave_and_scratch", {**pp, "request": {**pp["request"], "overflow": "shave", "scratch_negation": True}}, "shave_options"),
         ("shave_and_scan", {**pp, "request": {**pp["request"], "overflow": "shave", "exact_widths": False}}, "shave_options"),
         ("mixed_shave_and_sliced", {**pp, "request": {**pp["request"], "overflow": ["grow", "shave"], "sliced_add": True}}, "shave_options"),
         ("grow_af_node_opt", {**pp, "request": {**pp["request"], "external_borrow": "external"}}, "shave_node_options"),

@@ -36,7 +36,10 @@ def _test_binary() -> Path:
     env_bin = os.environ.get("FORSHOR_BIN") or os.environ.get("FORSHOR_RUST_BINARY")
     if env_bin and Path(env_bin).is_file():
         return Path(env_bin)
-    return intake_rust.program_identity._resolve_binary()
+    try:
+        return intake_rust.program_identity._resolve_binary()
+    except RuntimeError:
+        pytest.skip('no forshor binary available')
 
 
 def _state_with_63c96efb(*, login: str = "npdeep", retired: bool = False) -> dict[str, Any]:

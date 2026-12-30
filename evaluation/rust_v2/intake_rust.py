@@ -3530,7 +3530,7 @@ def reverify_record(v: Dict[str, Any], *, binary: Path, login: str, catalog_path
                     result_out=work / "result.json", legacy_compat=legacy, summary_path=summary_path, catalog_path=catalog_path,
                     pin_path=pin_path, seal_key_file=seal_key_file, ir_compiler_path=ir_compiler_path, runner=runner,
                     created_at=v.get("createdAt") if isinstance(v.get("createdAt"), str) else None,
-                    state=state, pp_chain_flag=eff_flag, head_sha=eff_head)
+                    chain_state=state, pp_chain_flag=eff_flag, head_sha=eff_head)
         fresh = json.loads((work / "verification.json").read_text(encoding="utf-8"))
     if fresh.get("sourceSha256") != v.get("sourceSha256"):
         raise ValueError("verifying again changed the source digest")
@@ -4132,12 +4132,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         code = (ref_obj.get("code") if isinstance(ref_obj, dict) else None) or getattr(err, "code", None) or _reason_code(str(err))
         if code:
             doc["code"] = code
-            if not isinstance(ref_obj, dict):
-                try:
-                    import rules as _rules_mod
-                    ref_obj = _rules_mod.refusal(code).to_json()
-                except Exception:  # noqa: BLE001
-                    ref_obj = None
         if isinstance(ref_obj, dict):
             doc["refusal_object"] = ref_obj
         args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

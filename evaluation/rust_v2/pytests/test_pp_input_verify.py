@@ -37,7 +37,10 @@ def _test_binary() -> Path:
     env_bin = os.environ.get("FORSHOR_BIN") or os.environ.get("FORSHOR_RUST_BINARY")
     if env_bin and Path(env_bin).is_file():
         return Path(env_bin)
-    return program_identity._resolve_binary()
+    try:
+        return program_identity._resolve_binary()
+    except RuntimeError:
+        pytest.skip('no forshor binary available')
 
 
 def test_pr569_refused_at_verify_in_seconds(tmp_path: Path):

@@ -235,7 +235,7 @@ def sizes_match_n(sizes: Any, n: int, *, binary: Path | None = None) -> bool:
     if any(type(s[k]) is not int for k in ("n", "work", "rounds")):
         return False
     if n == PRIMARY_N:
-        return sizes_are_board(sizes, binary=binary)
+        return sizes_are_board(sizes, binary=binary, allow_legacy_v110=True)
     g = geometry(n, binary=binary)
     return s["n"] == n and s["work"] == int(g["work"]) and s["rounds"] == int(g["rounds"])
 
