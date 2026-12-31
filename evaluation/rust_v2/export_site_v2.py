@@ -4155,6 +4155,32 @@ def _build_qft_design_block(
             }
             t_base += (b_base - exact_t_base) * cnt
             rots += (b_rots - exact_rots) * cnt
+        elif backend in ("mb_linear_a", "mb_linear_b"):
+            ch = (overlay_bill.get("changes") or {}).get(fam, {})
+            b_param = int(ch.get("parameter", min(w, 32)))
+            b_base = int(ch.get("per_call_base", exact_t_base))
+            b_rots = int(ch.get("per_call_rotations", exact_rots))
+            m_ws = int(ch.get("workspace", 1))
+            families_out[fam] = {
+                "width": w,
+                "count": cnt,
+                "backend": backend,
+                "target": target,
+                "construction": "banded",
+                "maxError": max_err,
+                "allowance": format_fraction(allowance),
+                "exactTBase": exact_t_base,
+                "exactRotations": exact_rots,
+                "kMax": b_param,
+                "banded": b_param < (w - 1),
+                "bandedTBase": b_base,
+                "bandedRotations": b_rots,
+                "errorBound": err_double,
+                "realization": f"measurement-based linear QFT ({backend}, b={b_param})",
+            }
+            t_base += (b_base - exact_t_base) * cnt
+            rots += (b_rots - exact_rots) * cnt
+            max_ws = max(max_ws, m_ws)
         else:
             b_val = k_max + 1
             m_ands, m_ws = merged_plan(w, k_max)
@@ -4273,7 +4299,7 @@ def _build_qft_design_block(
         raise RuntimeError(f"QFT design T mismatch: derived={total_t} vs forshor={overlay_bill['T']}")
 
     cat_q = max_b if has_cat else 0
-    ws_q = max(0, max(max_ws, leaf_peak) - start_peak) if has_cat else 0
+    ws_q = max(0, max(max_ws, leaf_peak) - start_peak) if (has_cat or max_ws > 0) else 0
     rule_sha = sha256_canonical(
         {"qft_spec": qft_spec, "steps": step_names, "mode": "readoutQft" if measured else "qft"}
     )

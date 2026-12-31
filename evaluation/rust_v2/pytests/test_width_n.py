@@ -224,3 +224,43 @@ def test_carried_rekey_keeps_inflight_verifications() -> None:
     fp = verification_identity.identity(REPO_ROOT, "a" * 40)["fingerprint"]
     assert fp in verification_identity.CARRIED
     assert "1d6d51e289714897ec640b72c7009f940d48c044e2e8f719b51e99b8eda4f48a" in verification_identity.CARRIED[fp]
+
+
+def test_program_identity_folds_widths_n_and_matches_binary() -> None:
+    import program_identity
+    live = _live_bin()
+    pp_doc = json.loads((TEMPLATES / "pp_submission.json").read_text(encoding="utf-8"))
+    d_base = program_identity.entry_program(pp_doc, binary=live)
+    d_w1 = program_identity.entry_program({**copy.deepcopy(pp_doc), "widths_n": [4096, 16384]}, binary=live)
+    d_w2 = program_identity.entry_program({**copy.deepcopy(pp_doc), "widths_n": [128, 4096, 16384]}, binary=live)
+    assert d_base != d_w1
+    assert d_w1 != d_w2
+
+
+def test_mb_linear_a_and_b_accepted_by_intake_and_starter() -> None:
+    pp_doc = json.loads((TEMPLATES / "pp_submission.json").read_text(encoding="utf-8"))
+    for backend in ("mb_linear_a", "mb_linear_b"):
+        doc = {
+            "schema": "forshor-rust.submission/v1",
+            "board": "full",
+            "phaseProductEntry": "a" * 40,
+            "request": copy.deepcopy(pp_doc["request"]),
+            "submitted": {
+                "submitted_readout": "semiclassical",
+                "submitted_full_run": {
+                    "schema": "forshor.full-run-selection/v1",
+                    "design": {
+                        "schema": "forshor.design-local/v1",
+                        "qft": {
+                            "data": {
+                                "backend": backend,
+                                "target": "approximate",
+                                "max_error": "25e-5",
+                            }
+                        },
+                    },
+                },
+            },
+        }
+        assert intake_check(doc).ok, f"{backend}: {intake_check(doc).refusal}"
+        assert starter_check(doc).ok, f"{backend}: {starter_check(doc).refusal}"
