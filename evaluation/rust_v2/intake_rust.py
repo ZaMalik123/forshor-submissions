@@ -1557,7 +1557,14 @@ def _validate_fourier_choice(choice: Any, where: str) -> Dict[str, Any]:
     return dict(q)
 
 
-def _validate_transforms(tr: Any, where: str, *, provider_active: bool, primary_n: int = BOARD_OPERAND_WIDTH) -> Dict[str, Any]:
+def _validate_transforms(
+    tr: Any,
+    where: str,
+    *,
+    provider_active: bool,
+    primary_n: int = BOARD_OPERAND_WIDTH,
+    allow_legacy_v110: bool = False,
+) -> Dict[str, Any]:
     obj = _check_keys(tr, frozenset({"modulus", "base", "bases", "selective_kick", "catalytic"}), where)
     if "bases" in obj:
         raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
@@ -1565,7 +1572,7 @@ def _validate_transforms(tr: Any, where: str, *, provider_active: bool, primary_
     want_mod = int(want_mod_str)
     if "modulus" in obj:
         mod_n = _parse_positive_int_like(obj["modulus"], f"{where}.modulus")
-        if mod_n != want_mod:
+        if mod_n != want_mod and not allow_legacy_v110:
             raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
     else:
         mod_n = want_mod
@@ -1612,13 +1619,18 @@ def _validate_transforms(tr: Any, where: str, *, provider_active: bool, primary_
                 f"{where}: transform_base_scope (controlled step1/step5 requires base/bases; uncontrolled steps forbid base/bases)"
             )
         a = _parse_positive_int_like(obj["base"], f"{where}.base")
-        if a != int(board_base_dec(primary_n)):
+        if a != int(board_base_dec(primary_n)) and not allow_legacy_v110:
             raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
         if a <= 1 or a >= mod_n or math.gcd(a, mod_n) != 1:
             raise StrictSubmissionError(f"{where}.base: transform_base must satisfy 1 < base < modulus and gcd(base, modulus) == 1")
+    elif controlled and allow_legacy_v110:
+        raise StrictSubmissionError(
+            f"{where}: transform_base_scope (controlled step1/step5 requires base/bases; uncontrolled steps forbid base/bases)"
+        )
     out = dict(obj)
-    out["modulus"] = want_mod_str
-    if controlled:
+    if not allow_legacy_v110 or "modulus" not in out:
+        out["modulus"] = want_mod_str
+    if controlled and (not allow_legacy_v110 or "base" not in out):
         out["base"] = board_base_dec(primary_n)
     return out
 
@@ -2169,7 +2181,9 @@ def _validate_compose_submission(
         out["fourier"] = norm_f
 
     if "transforms" in doc:
-        out["transforms"] = _validate_transforms(doc["transforms"], "transforms", provider_active=provider_active)
+        out["transforms"] = _validate_transforms(
+            doc["transforms"], "transforms", provider_active=provider_active, allow_legacy_v110=allow_legacy_v110
+        )
 
     if "preparations" in doc:
         if not isinstance(doc["preparations"], dict):
@@ -2368,7 +2382,9 @@ def validate_submission_doc(
         out["provider"] = pv
 
     if "transforms" in doc:
-        out["transforms"] = _validate_transforms(doc["transforms"], "transforms", provider_active=provider_active)
+        out["transforms"] = _validate_transforms(
+            doc["transforms"], "transforms", provider_active=provider_active, allow_legacy_v110=allow_legacy_v110
+        )
     if "sizes" in doc:
         out["sizes"] = _validate_sizes(doc["sizes"], "sizes", allow_legacy_v110=allow_legacy_v110)
     if "widths_n" in doc:
@@ -2631,21 +2647,25 @@ def build_compose_cli_request(
         elif export_site_v2.sizes_are_board(cli["sizes"], binary=binary, allow_legacy_v110=True):
             cli["sizes"] = export_site_v2.board_sizes(binary, binary_version=binary_version)
         if isinstance(cli.get("transforms"), dict):
+            eff_ver = binary_version if binary_version is not None else (export_site_v2.forshor_binary_version(binary) if binary is not None else None)
+            enforce_board_instance = eff_ver is None or eff_ver >= (1, 2, 1)
             primary_n = (
                 int(cli["sizes"][0].get("n", BOARD_OPERAND_WIDTH))
                 if cli.get("sizes") and isinstance(cli["sizes"][0], dict) and "n" in cli["sizes"][0]
                 else BOARD_OPERAND_WIDTH
             )
             tr = dict(cli["transforms"])
-            tr.pop("bases", None)
-            tr["modulus"] = board_modulus_dec(primary_n)
+            if enforce_board_instance or "modulus" not in tr:
+                tr.pop("bases", None)
+                tr["modulus"] = board_modulus_dec(primary_n)
             has_ctrl = any(
                 st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
                 for st in ("step1", "step5")
             )
             if has_ctrl:
-                tr["base"] = board_base_dec(primary_n)
-            else:
+                if enforce_board_instance or ("base" not in tr and "bases" not in tr):
+                    tr["base"] = board_base_dec(primary_n)
+            elif enforce_board_instance:
                 tr.pop("base", None)
             cli["transforms"] = tr
         return cli
@@ -2766,15 +2786,19 @@ def build_compose_cli_request(
             merged_cats = dict(tr.get("catalytic") or {})
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
-        tr.pop("bases", None)
-        tr["modulus"] = board_modulus_dec(primary_n)
+        eff_ver = binary_version if binary_version is not None else (export_site_v2.forshor_binary_version(binary) if binary is not None else None)
+        enforce_board_instance = eff_ver is None or eff_ver >= (1, 2, 1)
+        if enforce_board_instance or "modulus" not in tr:
+            tr.pop("bases", None)
+            tr["modulus"] = board_modulus_dec(primary_n)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
         if has_ctrl:
-            tr["base"] = board_base_dec(primary_n)
-        else:
+            if enforce_board_instance or ("base" not in tr and "bases" not in tr):
+                tr["base"] = board_base_dec(primary_n)
+        elif enforce_board_instance:
             tr.pop("base", None)
         cli["transforms"] = tr
 

@@ -8829,17 +8829,21 @@ def _build_compose_cli_request(
         if not sizes_are_board(cli["sizes"], binary=binary, binary_version=binary_version):
             raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
         if isinstance(cli.get("transforms"), dict):
+            eff_ver = binary_version if binary_version is not None else (forshor_binary_version(binary) if binary is not None else None)
+            enforce_board_instance = eff_ver is None or eff_ver >= (1, 2, 1)
             primary_n = int(cli["sizes"][0].get("n", PRODUCT_BOARD_OPERAND_WIDTH))
             tr = dict(cli["transforms"])
-            tr.pop("bases", None)
-            tr["modulus"] = geometry.board_modulus_dec(primary_n)
+            if enforce_board_instance or "modulus" not in tr:
+                tr.pop("bases", None)
+                tr["modulus"] = geometry.board_modulus_dec(primary_n)
             has_ctrl = any(
                 st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
                 for st in ("step1", "step5")
             )
             if has_ctrl:
-                tr["base"] = geometry.board_base_dec(primary_n)
-            else:
+                if enforce_board_instance or ("base" not in tr and "bases" not in tr):
+                    tr["base"] = geometry.board_base_dec(primary_n)
+            elif enforce_board_instance:
                 tr.pop("base", None)
             cli["transforms"] = tr
         return cli
@@ -8954,15 +8958,19 @@ def _build_compose_cli_request(
             merged_cats = dict(tr.get("catalytic") or {})
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
-        tr.pop("bases", None)
-        tr["modulus"] = geometry.board_modulus_dec(primary_n)
+        eff_ver = binary_version if binary_version is not None else (forshor_binary_version(binary) if binary is not None else None)
+        enforce_board_instance = eff_ver is None or eff_ver >= (1, 2, 1)
+        if enforce_board_instance or "modulus" not in tr:
+            tr.pop("bases", None)
+            tr["modulus"] = geometry.board_modulus_dec(primary_n)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
         if has_ctrl:
-            tr["base"] = geometry.board_base_dec(primary_n)
-        else:
+            if enforce_board_instance or ("base" not in tr and "bases" not in tr):
+                tr["base"] = geometry.board_base_dec(primary_n)
+        elif enforce_board_instance:
             tr.pop("base", None)
         cli["transforms"] = tr
 

@@ -350,7 +350,9 @@ def _validate_parity_report(pin: Dict[str, Any], ver: Dict[str, Any], base: Path
         if reprice is not None and canonical_json(bills_of) != canonical_json(reprice):
             raise ValueError("pin verifier parity reports of the targets disagree on the reprice set or its prices")
         reprice = bills_of
-        if t.get("quotientStream", {}).get("rowRequests"):
+        if (t.get("quotientStream") or {}).get("differing", 0) != 0 or (
+            pin.get("edition") not in QUOTIENT_STREAM_PRICED_EDITIONS and (t.get("quotientStream") or {}).get("rowRequests")
+        ):
             raise ValueError(f"pin verifier parity report for {triple}: an epoch row uses a repriced multiplier")
     if board_rows is None or len(board_rows) != par["rustRows"]:
         raise ValueError("pin verifier parity.rustRows does not match its report")
@@ -386,7 +388,9 @@ def _validate_parity_report_v2(pin: Dict[str, Any], ver: Dict[str, Any], rep: Di
             if not r.get("requests") or r.get("differing") != 0 or (
                     r.get("kind") == "native" and not all(r.get(f) is True for f in _NATIVE_ROW_FLAGS)):
                 raise ValueError(f"pin verifier parity report for {triple}: row {rid} is not reproduced identically")
-        if t.get("quotientStream", {}).get("rowRequests"):
+        if (t.get("quotientStream") or {}).get("differing", 0) != 0 or (
+            pin.get("edition") not in QUOTIENT_STREAM_PRICED_EDITIONS and (t.get("quotientStream") or {}).get("rowRequests")
+        ):
             raise ValueError(f"pin verifier parity report for {triple}: an epoch row uses a repriced multiplier")
     if board_rows is None or len(board_rows) != par["rustRows"]:
         raise ValueError("pin verifier parity.rustRows does not match its report")
@@ -559,7 +563,7 @@ QUOTIENT_STREAM_PRICED_EDITIONS = frozenset({
     "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",  # v1.1.1
     "e2233d917a2967d5f2a1a7fc700e7552f60cc721b2e27d75df530406f3fa6ca1",  # v1.2.0 (pre-release)
     "f8738ea1dc51d31baf0a84e76916122fbdc67dffd7e11851e5c309e271b0a8e6",  # v1.2.0
-    "2c34ad2411bb39c1eec29ae71436a1451f9c44d0f9ebbc8ca28df3cb1c49a552",  # v1.2.1
+    "f23a2e56119a5b2ffd74d33615cd5cc2e0c25adc17a2cf110bebdc3753bbab31",  # v1.2.1 compatible verifier
 })
 
 

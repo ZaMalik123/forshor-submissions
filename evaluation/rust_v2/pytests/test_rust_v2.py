@@ -350,15 +350,13 @@ print(json.dumps(env, sort_keys=True))
 
 # ---------------------------------------------------------------- 1. Pin & rust_environment
 def test_pin_descriptor_contents_and_s5_modules():
-    """The pin names ForShor-Rust v1.1.0: its commit, the edition the binary itself reports (--version, --provenance and
-    every reply) and the build's staged sources, filled from the release build. Values only the published release can
-    supply are owner placeholders, listed in `ownerPlaceholders`, flagged `sha256Placeholder` per target so the installer
-    refuses to download against them, and refused by the epoch migration (scripts/ci/migrate_epoch.py)."""
+    """The root pin keeps ForShor-Rust v1.2.0 as the model epoch and adds v1.2.1 as its compatible verifier.
+    The v1.2.0 epoch fields and target assets remain intact; v1.2.1's build values live under `verifier`."""
     pin = epoch_rust.load_pin()
     assert pin["schema"] == "forshor-rust.pin/v1"
     assert pin["repo"] == "https://github.com/zapatacomputing/ForShor-Rust"
-    assert pin["version"] == "1.2.1"
-    assert pin["releaseTag"] == "v1.2.1"
+    assert pin["version"] == "1.2.0"
+    assert pin["releaseTag"] == "v1.2.0"
     assert pin["verus"] == "0.2026.12.13.c2ee748"
     assert pin["verusCrates"] == 34
     assert pin["lean"] == "leanprover/lean4:v4.36.0"
@@ -366,11 +364,15 @@ def test_pin_descriptor_contents_and_s5_modules():
     assert re.fullmatch(r"[0-9a-f]{40}", pin["commit"])
     assert re.fullmatch(r"[0-9a-f]{64}", pin["edition"]) and re.fullmatch(r"[0-9a-f]{64}", pin["d1SourcesSha256"])
     assert pin["edition"] != pin["d1SourcesSha256"]
-    # v1.2.1 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
+    # v1.2.0 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
     assert pin["edition"] in epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
-    assert pin["provenanceCheck"]["expectedVersion"] == "1.2.1"
-    # v1.2.0 is the epoch-defining release of epoch eb5d9cf6a030efdd (no compatible verifier block).
-    assert "verifier" not in pin
+    assert pin["provenanceCheck"]["expectedVersion"] == "1.2.0"
+    # v1.2.0 is the epoch-defining release; v1.2.1 is its compatible verifier and leaves the epoch unchanged.
+    assert epoch_rust.verifier_release(pin)["version"] == "1.2.1"
+    assert pin["verifier"]["compatibleWith"] == "eb5d9cf6a030efdd"
+    parity_report = json.loads((RUST_V2_DIR / pin["verifier"]["parity"]["report"]).read_text(encoding="utf-8"))
+    assert all(t["quotientStream"]["rowRequests"] == 58 and t["quotientStream"]["differing"] == 0
+               for t in parity_report["targets"].values())
     assert epoch_rust.epoch_of(epoch_rust.forshor_rust_model(pin)) == "eb5d9cf6a030efdd"
     assert set(pin["targets"].keys()) == {
         "x86_64-unknown-linux-gnu",
@@ -379,8 +381,8 @@ def test_pin_descriptor_contents_and_s5_modules():
     placeholders = set(pin.get("ownerPlaceholders") or ())
     for triple, spec in pin["targets"].items():
         assert spec["url"] == (
-            f"https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.1/"
-            f"forshor-rust-v1.2.1-{triple}.tar.gz"
+            f"https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.0/"
+            f"forshor-rust-v1.2.0-{triple}.tar.gz"
         )
         for field in ("tarballSha256", "binarySha256"):
             if f"targets.{triple}.{field}" in placeholders:
