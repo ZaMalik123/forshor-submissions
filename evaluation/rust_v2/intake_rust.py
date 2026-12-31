@@ -82,8 +82,16 @@ _PINNED_BASE_2048_HEX = (
     "04860ffbc8984fd34eb15893f2b187ce7a7e245b574a0d010e36128421f12d80"
     "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c"
 )
-PINNED_MODULUS_2048_DEC = str(int(_PINNED_MODULUS_2048_HEX, 16))
-PINNED_BASE_2048_DEC = str(int(_PINNED_BASE_2048_HEX, 16))
+PINNED_MODULUS_2048_DEC = geometry.PINNED_MODULUS_2048_DEC
+PINNED_BASE_2048_DEC = geometry.PINNED_BASE_2048_DEC
+
+
+def board_modulus_dec(n: int = geometry.PRIMARY_N) -> str:
+    return geometry.board_modulus_dec(n)
+
+
+def board_base_dec(n: int = geometry.PRIMARY_N) -> str:
+    return geometry.board_base_dec(n)
 
 _HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -197,6 +205,10 @@ _AF_MULTIPLIERS = frozenset({"reference", "quotient_stream", "quotientStream"})
 TAP_MERGE_REFUSAL = (
     "tap_merge_not_offered: merged controlled taps (tap_merge or u4_merge set to true) are not offered on any board; the published "
     "ancilla-free construction has one controlled tap per site (tapMerging false); remove tap_merge and u4_merge or set them to false"
+)
+TRANSFORM_INSTANCE_REFUSAL = (
+    "transform_instance_not_board: order-finding transforms are priced at the board's pinned instance (RULE-273); "
+    "omit modulus, base and bases from transforms, or set modulus and base to the board's pinned instance"
 )
 NOT_PRICED_CODE = "not_priced"
 # Result states that carry no complete price: never verified, archived or published.
@@ -1545,11 +1557,18 @@ def _validate_fourier_choice(choice: Any, where: str) -> Dict[str, Any]:
     return dict(q)
 
 
-def _validate_transforms(tr: Any, where: str, *, provider_active: bool) -> Dict[str, Any]:
+def _validate_transforms(tr: Any, where: str, *, provider_active: bool, primary_n: int = BOARD_OPERAND_WIDTH) -> Dict[str, Any]:
     obj = _check_keys(tr, frozenset({"modulus", "base", "bases", "selective_kick", "catalytic"}), where)
-    if "base" in obj and "bases" in obj:
-        raise StrictSubmissionError(f"{where}: conflicting_bases (cannot set both 'base' and 'bases')")
-    mod_n = _parse_positive_int_like(obj.get("modulus"), f"{where}.modulus")
+    if "bases" in obj:
+        raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
+    want_mod_str = board_modulus_dec(primary_n)
+    want_mod = int(want_mod_str)
+    if "modulus" in obj:
+        mod_n = _parse_positive_int_like(obj["modulus"], f"{where}.modulus")
+        if mod_n != want_mod:
+            raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
+    else:
+        mod_n = want_mod
     has_kick = "selective_kick" in obj
     max_bits = MAX_MODULUS_BITS if has_kick else MAX_MODULUS_BITS
     if (mod_n & 1) == 0 or mod_n.bit_length() < 2 or mod_n.bit_length() > max_bits:
@@ -1587,16 +1606,21 @@ def _validate_transforms(tr: Any, where: str, *, provider_active: bool) -> Dict[
                         raise StrictSubmissionError(f"{where}.catalytic.{site}.max_leaf_bits: catalytic_cutoff must be >= 1")
     if not selected_sites:
         raise StrictSubmissionError(f"{where}: empty_transform")
-    has_base = ("base" in obj) or ("bases" in obj)
-    if controlled != has_base:
-        raise StrictSubmissionError(
-            f"{where}: transform_base_scope (controlled step1/step5 requires base/bases; uncontrolled steps forbid base/bases)"
-        )
     if "base" in obj:
+        if not controlled:
+            raise StrictSubmissionError(
+                f"{where}: transform_base_scope (controlled step1/step5 requires base/bases; uncontrolled steps forbid base/bases)"
+            )
         a = _parse_positive_int_like(obj["base"], f"{where}.base")
+        if a != int(board_base_dec(primary_n)):
+            raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
         if a <= 1 or a >= mod_n or math.gcd(a, mod_n) != 1:
             raise StrictSubmissionError(f"{where}.base: transform_base must satisfy 1 < base < modulus and gcd(base, modulus) == 1")
-    return dict(obj)
+    out = dict(obj)
+    out["modulus"] = want_mod_str
+    if controlled:
+        out["base"] = board_base_dec(primary_n)
+    return out
 
 
 def _validate_sizes(sizes: Any, where: str, *, allow_legacy_v110: bool = False) -> List[Dict[str, Any]]:
@@ -2606,6 +2630,24 @@ def build_compose_cli_request(
             cli["sizes"] = export_site_v2.board_sizes(binary, binary_version=binary_version)
         elif export_site_v2.sizes_are_board(cli["sizes"], binary=binary, allow_legacy_v110=True):
             cli["sizes"] = export_site_v2.board_sizes(binary, binary_version=binary_version)
+        if isinstance(cli.get("transforms"), dict):
+            primary_n = (
+                int(cli["sizes"][0].get("n", BOARD_OPERAND_WIDTH))
+                if cli.get("sizes") and isinstance(cli["sizes"][0], dict) and "n" in cli["sizes"][0]
+                else BOARD_OPERAND_WIDTH
+            )
+            tr = dict(cli["transforms"])
+            tr.pop("bases", None)
+            tr["modulus"] = board_modulus_dec(primary_n)
+            has_ctrl = any(
+                st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
+                for st in ("step1", "step5")
+            )
+            if has_ctrl:
+                tr["base"] = board_base_dec(primary_n)
+            else:
+                tr.pop("base", None)
+            cli["transforms"] = tr
         return cli
 
     # Auto-route board: "full" -> board: "compose"
@@ -2724,14 +2766,16 @@ def build_compose_cli_request(
             merged_cats = dict(tr.get("catalytic") or {})
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
-        if "modulus" not in tr:
-            tr["modulus"] = PINNED_MODULUS_2048_DEC if primary_n == BOARD_OPERAND_WIDTH else str((1 << primary_n) - 1)
+        tr.pop("bases", None)
+        tr["modulus"] = board_modulus_dec(primary_n)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
-        if has_ctrl and "base" not in tr and "bases" not in tr:
-            tr["base"] = PINNED_BASE_2048_DEC if primary_n == BOARD_OPERAND_WIDTH else "2"
+        if has_ctrl:
+            tr["base"] = board_base_dec(primary_n)
+        else:
+            tr.pop("base", None)
         cli["transforms"] = tr
 
     if "submitted_primitive" in sub:

@@ -12,7 +12,7 @@ from pathlib import Path
 
 POLICY_TREES = Path(__file__).resolve().parent / "policy-trees.json"
 MODEL_PIN = "21e129aeefc0fd1bbb8fa63402f5799af2490788"
-OPERATIONAL_PIN = "de4503984cfc495c72fd000f7b63b69fd4737df7"
+OPERATIONAL_PIN = "247c2a7d71e78c5b02abf69f6abdb0932043fd8e"
 
 
 @functools.lru_cache(maxsize=None)

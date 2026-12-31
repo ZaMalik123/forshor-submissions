@@ -554,7 +554,7 @@ function validWindowedSummary(overrides = {}) {
       mode: 'forshor_windowed_policy_submission',
       compiledSubmission: true,
       verified: true,
-      forshor: 'de4503984cfc495c72fd000f7b63b69fd4737df7',
+      forshor: '247c2a7d71e78c5b02abf69f6abdb0932043fd8e',
     },
     recoveryVerified: true,
     gcsPublished: false,

@@ -4265,7 +4265,7 @@ def test_upfront_refusals_batch2_name_their_rule_before_any_work():
     sys.path.insert(0, str(EVAL_DIR / "starter" / "pack"))
     import starter
 
-    for name in ("COMPOSE_MODULE_PROGRAM_REFUSAL", "TAP_MERGE_REFUSAL", "CATALYTIC_CUTOFF_REFUSAL"):
+    for name in ("COMPOSE_MODULE_PROGRAM_REFUSAL", "TAP_MERGE_REFUSAL", "CATALYTIC_CUTOFF_REFUSAL", "TRANSFORM_INSTANCE_REFUSAL"):
         assert getattr(starter, name) == getattr(intake_rust, name), name
     assert export_site_v2.CATALYTIC_CUTOFF_REFUSAL == intake_rust.CATALYTIC_CUTOFF_REFUSAL
     tpl_dir = REPO_ROOT / "evaluation/starter/pack/templates"
@@ -4312,7 +4312,10 @@ def test_upfront_refusals_batch2_name_their_rule_before_any_work():
     af_compose = {**compose, "modules": {mid: shave_mod}}
     accepted(af_compose)
     accepted({**af_compose, "modules": {mid: shave_mod, "b": dict(shave_mod)}, "use": {"default": mid, "step1": "b", "step5": "b"}})
-    accepted({**af_compose, "transforms": {"modulus": "7", "selective_kick": {"step2": {"max_gradient_bits": 16}},
+    accepted({**af_compose, "transforms": {"selective_kick": {"step2": {"max_gradient_bits": 16}},
+                                            "catalytic": {"step4": {"max_error": "1e-4"}}}})
+    accepted({**af_compose, "transforms": {"modulus": intake_rust.PINNED_MODULUS_2048_DEC,
+                                            "selective_kick": {"step2": {"max_gradient_bits": 16}},
                                             "catalytic": {"step4": {"max_error": "1e-4"}}}})
     accepted({**af_compose, "multiplier": "reference"})
     # The quotient_stream multiplier, by its topology alone, is offered beside shave (owner ruling: RULE-282(e) lifted for
@@ -4331,10 +4334,9 @@ def test_upfront_refusals_batch2_name_their_rule_before_any_work():
                 {**af_compose, "leaf": {"schema": "forshor.phase-leaf/v1", "form": "signed_product"}},
                 {**af_compose, "primitive": {"schema": "forshor.primitive-selection/v1", "backend": "catalytic-b2", "scope": "full"}},
                 {**af_compose, "multiplier": "quotient_stream", "leaf": {"schema": "forshor.phase-leaf/v1", "form": "signed_product"}},
-                {**af_compose, "multiplier": "quotient_stream", "transforms": {"modulus": "7", "base": "3",
-                                                                               "selective_kick": {"step1": {"max_gradient_bits": 16}}}},
-                {**af_compose, "transforms": {"modulus": "7", "base": "3", "selective_kick": {"step1": {"max_gradient_bits": 16}}}},
-                {**af_compose, "transforms": {"modulus": "7", "base": "3", "catalytic": {"step5": {"max_error": "1e-4"}}}}):
+                {**af_compose, "multiplier": "quotient_stream", "transforms": {"selective_kick": {"step1": {"max_gradient_bits": 16}}}},
+                {**af_compose, "transforms": {"selective_kick": {"step1": {"max_gradient_bits": 16}}}},
+                {**af_compose, "transforms": {"catalytic": {"step5": {"max_error": "1e-4"}}}}):
         refused(bad, intake_rust.COMPOSE_ANCILLA_FREE_REFUSAL)
     accepted({**compose, "modules": {mid: {**module, "overflow": "grow"}}})
     assert starter.COMPOSE_ANCILLA_FREE_REFUSAL == intake_rust.COMPOSE_ANCILLA_FREE_REFUSAL
@@ -4936,5 +4938,101 @@ def test_asymmetric_toom_rect_widths_and_tap_merge_intake_and_starter():
         4097,
         "0" * 64,
     )
+    assert cp_shave.shave is True
     assert shave_blk["construction"]["tapMerging"] is True
+
+
+def test_transform_instance_not_board_and_unstructured_scaling_instances():
+    """`transforms` with non-board `modulus`, non-board `base`, or `bases` is refused as `transform_instance_not_board`
+    across `intake_rust` and `starter`, while omitting `modulus`/`base` or passing the pinned instance is accepted and
+    canonicalized; scaling widths `n != 2048` use repeated leading bits of the pinned instance."""
+    sys.path.insert(0, str(EVAL_DIR / "starter" / "pack"))
+    import starter
+
+    assert intake_rust.geometry.board_modulus_dec(2048) == intake_rust.PINNED_MODULUS_2048_DEC
+    assert intake_rust.geometry.board_base_dec(2048) == intake_rust.PINNED_BASE_2048_DEC
+    for n in (128, 256, 1024, 4096, 16384):
+        m_str = intake_rust.geometry.board_modulus_dec(n)
+        a_str = intake_rust.geometry.board_base_dec(n)
+        assert starter.geometry.board_modulus_dec(n) == m_str
+        assert starter.geometry.board_base_dec(n) == a_str
+        assert intake_rust.board_modulus_dec(n) == m_str
+        assert intake_rust.board_base_dec(n) == a_str
+        assert starter.board_modulus_dec(n) == m_str
+        assert starter.board_base_dec(n) == a_str
+        m_int, a_int = int(m_str), int(a_str)
+        assert m_int.bit_length() == n and (m_int & 1) == 1
+        assert m_int != (1 << n) - 1
+        assert 2 <= a_int < m_int and math.gcd(a_int, m_int) == 1
+        assert a_int != 2
+
+    tpl_dir = REPO_ROOT / "evaluation/starter/pack/templates"
+    compose = json.loads((tpl_dir / "compose_on_entry_submission.json").read_text(encoding="utf-8"))
+    full = json.loads((tpl_dir / "full_design_submission.json").read_text(encoding="utf-8"))
+    full.pop("experiment", None)
+    full["phaseProductEntry"] = "a" * 40
+
+    # Refused: modulus = 2^2048 - 1, base = 2^1024, base = 2, or bases
+    mersenne_2048 = str((1 << 2048) - 1)
+    pow2_1024 = str(1 << 1024)
+    bad_transforms = [
+        {"modulus": mersenne_2048, "selective_kick": {"step2": {"max_gradient_bits": 16}}},
+        {"modulus": mersenne_2048, "base": "2", "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+        {"base": pow2_1024, "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+        {"modulus": intake_rust.PINNED_MODULUS_2048_DEC, "base": pow2_1024, "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+        {"bases": [{"base": "2", "rounds": 4096}], "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+        {"modulus": intake_rust.PINNED_MODULUS_2048_DEC, "bases": ["2"], "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+    ]
+    for bad_tr in bad_transforms:
+        for base_doc in (compose, full):
+            doc = {**base_doc, "transforms": bad_tr}
+            with pytest.raises(intake_rust.StrictSubmissionError) as e_in:
+                intake_rust.validate_submission_doc(doc, allow_experiment=False)
+            assert str(e_in.value) == intake_rust.TRANSFORM_INSTANCE_REFUSAL
+            with pytest.raises(starter.StarterError) as e_st:
+                starter.validate_native_submission(doc, allow_experiment=False)
+            assert str(e_st.value) == starter.TRANSFORM_INSTANCE_REFUSAL
+
+    # Accepted: omitting modulus/base or passing the pinned instance
+    ok_unctrl_omit = {"selective_kick": {"step2": {"max_gradient_bits": 16}}}
+    ok_unctrl_pinned = {"modulus": intake_rust.PINNED_MODULUS_2048_DEC, "selective_kick": {"step2": {"max_gradient_bits": 16}}}
+    ok_ctrl_omit = {"selective_kick": {"step1": {"max_gradient_bits": 16}}}
+    ok_ctrl_pinned = {
+        "modulus": intake_rust.PINNED_MODULUS_2048_DEC,
+        "base": intake_rust.PINNED_BASE_2048_DEC,
+        "selective_kick": {"step1": {"max_gradient_bits": 16}},
+    }
+    for tr_in, is_ctrl in (
+        (ok_unctrl_omit, False),
+        (ok_unctrl_pinned, False),
+        (ok_ctrl_omit, True),
+        (ok_ctrl_pinned, True),
+    ):
+        for base_doc in (compose, full):
+            doc = {**base_doc, "transforms": tr_in}
+            v_in = intake_rust.validate_submission_doc(doc, allow_experiment=False)
+            v_st = starter.validate_native_submission(doc, allow_experiment=False)
+            for v in (v_in, v_st):
+                assert v["transforms"]["modulus"] == intake_rust.PINNED_MODULUS_2048_DEC
+                if is_ctrl:
+                    assert v["transforms"]["base"] == intake_rust.PINNED_BASE_2048_DEC
+                else:
+                    assert "base" not in v["transforms"]
+            cli_in = intake_rust.build_compose_cli_request(v_in, "1e-2")
+            cli_st = starter.build_cli_payload(v_st)
+            cli_ex = export_site_v2._build_compose_cli_request(v_in, "1e-2")
+            for cli in (cli_in, cli_st, cli_ex):
+                assert cli["transforms"]["modulus"] == intake_rust.PINNED_MODULUS_2048_DEC
+                if is_ctrl:
+                    assert cli["transforms"]["base"] == intake_rust.PINNED_BASE_2048_DEC
+                else:
+                    assert "base" not in cli["transforms"]
+            # At n_override = 1024, _build_compose_cli_request uses board_modulus_dec(1024) / board_base_dec(1024)
+            cli_1024 = export_site_v2._build_compose_cli_request(v_in, "1e-2", n_override=1024)
+            assert cli_1024["transforms"]["modulus"] == intake_rust.geometry.board_modulus_dec(1024)
+            if is_ctrl:
+                assert cli_1024["transforms"]["base"] == intake_rust.geometry.board_base_dec(1024)
+            else:
+                assert "base" not in cli_1024["transforms"]
+
 

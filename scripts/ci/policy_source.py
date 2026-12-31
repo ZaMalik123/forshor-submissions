@@ -539,7 +539,7 @@ SHAVE_PINS = {
             "ForShor.Lowering.Tree.measuredHybrid_universal",
         ],
     },
-    "de4503984cfc495c72fd000f7b63b69fd4737df7": {   # ForShor de45039: the entry of 418d77d, every theorem below re-checked at this commit
+    "247c2a7d71e78c5b02abf69f6abdb0932043fd8e": {   # ForShor 247c2a7: the entry of 418d77d, every theorem below re-checked at this commit
         "boards": ["pp", "full", "ptp"],
         "theorems": [
             "Shor.PhaseProductLowerer.ofPolicyShaved_signedPhaseProductQubits",
@@ -815,6 +815,7 @@ OPTIN_LIFTED_AT_PIN = {
 #: `shavePrimitivePTP` is not among them. An entry of `OPTIN_LIFTED_AT_PIN` names these once such a commit is pinned.
 OPTIN_B3_RANKABLE_LIFT = frozenset({'exclusive', 'comparatorExclusive', 'comparatorCatalyticStep', 'catalyticStepPrimitive',
                                     'primitiveGlobalSynthesis', 'aqftExclusive', 'aqftSynthesis'})
+OPTIN_LIFTED_AT_PIN["247c2a7d71e78c5b02abf69f6abdb0932043fd8e"] = OPTIN_B3_RANKABLE_LIFT
 OPTIN_LIFTED_AT_PIN["de4503984cfc495c72fd000f7b63b69fd4737df7"] = OPTIN_B3_RANKABLE_LIFT
 OPTIN_LIFTED_AT_PIN["418d77d2540f070c0623e456d160221189027275"] = OPTIN_B3_RANKABLE_LIFT
 _OPTIN_B3 = re.compile(r"(?<![\w'])submittedPrimitive[ \t]*(?::[ \t]*(?:Shor\.)?PrimitiveSynthesis[ \t]*)?:=[ \t]*"

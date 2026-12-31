@@ -531,7 +531,7 @@ def participant_preflight(raw: bytes) -> dict:
 FORSHOR = forshor_pin.operational_pin()
 # One reviewed source tree and one certified output set. A new revision needs a
 # new proof run and comparison; no proof names or prices come from the policy.
-TREE = '80259203818e65de47626cb7b5d51c3a356204c4'
+TREE = '4684d95bb1da0131bb818168e8e6f50e0223692c'
 # LoweredFixture.ifN at this pin; offline preflight has no ForShor checkout.
 IF_N = int(
     'a92417dd1c4d5205d10c822c4d9eab0b08cff80bf64a8c26d8c3f212ec0d0fa917e15a96295470a570c08e36e7fd2bab'

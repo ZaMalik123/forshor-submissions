@@ -80,26 +80,18 @@ MAX_POINT_BITS = 1024
 _I128_MIN = -(1 << 127)
 _I128_MAX = (1 << 127) - 1
 _BILLION = 1_000_000_000
-_PINNED_MODULUS_2048_DEC = str(int(
-    "9d07bee21f9556cc2f65685c896c833c653dd8ac68daaab5853b54bf62e92cfb"
-    "22f65a2a989b5427d7af795a40cba79e4539567cc010e3505e0b0c8ebbc967ea"
-    "e5e507739c1b22467f8525138aa97cd11273714b1bcd311a4df3c63d6eb0e5f7"
-    "f775d2541d70f52c55beda6d11057c8d75116b5ad29503b9270e159039430dff"
-    "546cf9f6fa33e4698b4b7ef9313cdfec29caae7a8d165eb03bdda329ea985a9c"
-    "47ca4b8eb03e7b7c3d68799ec6f98f7651f8d501c9327208e95229cd0863604a"
-    "4ce866c4d447fb9b5f3beb5bea23c781e37b48c27b2db088106d178b65c5be69"
-    "ead57085a37e0d4c6dc89279211de5b98ee2c9eee8a09a82c74e6093c9a2f51b", 16
-))
-_PINNED_BASE_2048_DEC = str(int(
-    "448cafb4216627dd0f8d0faefa43d318a85e1a2fd5cde418b2052b0e0f640387"
-    "0ca485430b71dfdf6d661b2c1e4ae7ae1c22139122ef21610462725b06858fe0"
-    "3450b6b7a8f84bb7a635a281be99bc18ce175155466575453d546bb4b854a038"
-    "a082e11930103f444de39aa635af8fb82eed13834c291a64502e603c6ad64ac9"
-    "6f35e7f2ef8cc738bcba4e131b17ccaa083de33288625bb3e08b21476dea2002"
-    "6dcdda79134194545a522203d4b13ee097c8d50f95af5769ac3067d8fecb8b43"
-    "04860ffbc8984fd34eb15893f2b187ce7a7e245b574a0d010e36128421f12d80"
-    "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c", 16
-))
+_PINNED_MODULUS_2048_DEC = geometry.PINNED_MODULUS_2048_DEC
+_PINNED_BASE_2048_DEC = geometry.PINNED_BASE_2048_DEC
+PINNED_MODULUS_2048_DEC = geometry.PINNED_MODULUS_2048_DEC
+PINNED_BASE_2048_DEC = geometry.PINNED_BASE_2048_DEC
+
+
+def board_modulus_dec(n: int = N) -> str:
+    return geometry.board_modulus_dec(n)
+
+
+def board_base_dec(n: int = N) -> str:
+    return geometry.board_base_dec(n)
 SCHEMA = "forshor-starter.price/1"
 RUST_PRICE_SCHEMA = "forshor-starter.rust-price/1"
 RUST_VERIFY_SCHEMA = "forshor-starter.rust-verify/1"
@@ -354,6 +346,10 @@ TAP_MERGE_REFUSAL = (
     'tap_merge_not_offered: merged controlled taps (tap_merge or u4_merge set to true) are not offered on any board; the '
     'published ancilla-free construction has one controlled tap per site (tapMerging false); remove tap_merge and u4_merge '
     'or set them to false'
+)
+TRANSFORM_INSTANCE_REFUSAL = (
+    "transform_instance_not_board: order-finding transforms are priced at the board's pinned instance (" + "RULE" + "-273); "
+    "omit modulus, base and bases from transforms, or set modulus and base to the board's pinned instance"
 )
 
 
@@ -1285,11 +1281,18 @@ def _validate_fourier_choice(choice: Any, where: str) -> Dict[str, Any]:
     return dict(qobj)
 
 
-def _validate_transforms(tr: Any, where: str, *, provider_active: bool) -> Dict[str, Any]:
+def _validate_transforms(tr: Any, where: str, *, provider_active: bool, primary_n: int = N) -> Dict[str, Any]:
     obj = _check_keys(tr, frozenset({"modulus", "base", "bases", "selective_kick", "catalytic"}), where)
-    if "base" in obj and "bases" in obj:
-        raise StarterError(f"{where}: conflicting_bases")
-    mod_n = _parse_positive_int_like(obj.get("modulus"), f"{where}.modulus")
+    if "bases" in obj:
+        raise StarterError(TRANSFORM_INSTANCE_REFUSAL)
+    want_mod_str = board_modulus_dec(primary_n)
+    want_mod = int(want_mod_str)
+    if "modulus" in obj:
+        mod_n = _parse_positive_int_like(obj["modulus"], f"{where}.modulus")
+        if mod_n != want_mod:
+            raise StarterError(TRANSFORM_INSTANCE_REFUSAL)
+    else:
+        mod_n = want_mod
     max_bits = MAX_MODULUS_BITS if "selective_kick" in obj else MAX_MODULUS_BITS
     if (mod_n & 1) == 0 or mod_n.bit_length() < 2 or mod_n.bit_length() > max_bits:
         raise StarterError(f"{where}.modulus: transform_modulus must be odd with 2..{max_bits} bits")
@@ -1319,14 +1322,19 @@ def _validate_transforms(tr: Any, where: str, *, provider_active: bool) -> Dict[
                     raise StarterError(f"{where}.catalytic.{site}.max_leaf_bits: expected integer >= 1")
     if not seen:
         raise StarterError(f"{where}: empty_transform")
-    has_base = ("base" in obj) or ("bases" in obj)
-    if controlled != has_base:
-        raise StarterError(f"{where}: transform_base_scope")
     if "base" in obj:
+        if not controlled:
+            raise StarterError(f"{where}: transform_base_scope")
         a = _parse_positive_int_like(obj["base"], f"{where}.base")
+        if a != int(board_base_dec(primary_n)):
+            raise StarterError(TRANSFORM_INSTANCE_REFUSAL)
         if a <= 1 or a >= mod_n or math.gcd(a, mod_n) != 1:
             raise StarterError(f"{where}.base: transform_base must be coprime unit in (1, modulus)")
-    return dict(obj)
+    out = dict(obj)
+    out["modulus"] = want_mod_str
+    if controlled:
+        out["base"] = board_base_dec(primary_n)
+    return out
 
 
 def _validate_submitted(
@@ -2358,6 +2366,17 @@ def build_cli_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         cli["pool_ppb"] = pool_ppb
         if "sizes" not in cli:
             cli["sizes"] = [dict(x) for x in BOARD_SIZES]
+        if isinstance(cli.get("transforms"), dict):
+            prim_n = int(cli["sizes"][0].get("n", N)) if cli.get("sizes") and isinstance(cli["sizes"][0], dict) and "n" in cli["sizes"][0] else N
+            tr = dict(cli["transforms"])
+            tr.pop("bases", None)
+            tr["modulus"] = board_modulus_dec(prim_n)
+            has_ctrl = any(st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {}) for st in ("step1", "step5"))
+            if has_ctrl:
+                tr["base"] = board_base_dec(prim_n)
+            else:
+                tr.pop("base", None)
+            cli["transforms"] = tr
         return cli
 
     if board == "full" and needs_compose_route(payload):
@@ -2451,11 +2470,13 @@ def build_cli_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
                 tr["selective_kick"] = {**(tr.get("selective_kick") or {}), **kicks}
             if cats:
                 tr["catalytic"] = {**(tr.get("catalytic") or {}), **cats}
-            if "modulus" not in tr:
-                tr["modulus"] = _PINNED_MODULUS_2048_DEC if prim_n == N else str((1 << prim_n) - 1)
+            tr.pop("bases", None)
+            tr["modulus"] = board_modulus_dec(prim_n)
             has_ctrl = any(st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {}) for st in ("step1", "step5"))
-            if has_ctrl and "base" not in tr and "bases" not in tr:
-                tr["base"] = _PINNED_BASE_2048_DEC if prim_n == N else "2"
+            if has_ctrl:
+                tr["base"] = board_base_dec(prim_n)
+            else:
+                tr.pop("base", None)
             cli["transforms"] = tr
         if "submitted_primitive" in sub:
             cli["primitive"] = dict(sub["submitted_primitive"])

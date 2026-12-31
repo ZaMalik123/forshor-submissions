@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'evaluation' / 'rust_v2'))
 import policy_source as ps  # noqa: E402
 
 OLD_PIN = '6230a6a4981a3395f9d195edd571e5e3b91863c9'
-PIN = 'de4503984cfc495c72fd000f7b63b69fd4737df7'
+PIN = '247c2a7d71e78c5b02abf69f6abdb0932043fd8e'
 HEAD = 'import ForShor.ShorVerification.Framework.Policy\n'
 B3 = 'def submittedPrimitive : Shor.PrimitiveSynthesis := .adaptiveB3'
 B2 = 'def submittedPrimitive : Shor.PrimitiveSynthesis := .catalyticB2'

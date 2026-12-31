@@ -26,7 +26,7 @@ EPOCH = "ab1f8887b1b50e56"
 #: The FROZEN model/mirror pin: the ForShor commit the archived STO-mirror evidence was produced at. DO NOT MOVE.
 MODEL_PIN = "21e129aeefc0fd1bbb8fa63402f5799af2490788"
 #: The OPERATIONAL pin: the ForShor commit the verifier checkout is provisioned at.
-OPERATIONAL_PIN = "de4503984cfc495c72fd000f7b63b69fd4737df7"
+OPERATIONAL_PIN = "247c2a7d71e78c5b02abf69f6abdb0932043fd8e"
 READOUT_VERIFIER_PIN = "418d77d2540f070c0623e456d160221189027275"
 #: `sha256` of `export_v2/readout_overlay.py`, which is the `ruleSha256` every measured row carries and which the
 #: published contract pins as a literal on the publisher side. One byte of drift in that file rejects every readout panel.

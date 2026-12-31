@@ -8808,6 +8808,19 @@ def _build_compose_cli_request(
             cli["pool_ppb"] = compose_pool_ppb(submission_doc, delta, _fixed_reserved_fraction(submission_doc))
         if n_override is not None:
             cli["sizes"] = geometry.sizes_for_n(n_override, binary=binary)
+            if isinstance(cli.get("transforms"), dict):
+                tr_ov = dict(cli["transforms"])
+                tr_ov.pop("bases", None)
+                tr_ov["modulus"] = geometry.board_modulus_dec(n_override)
+                has_ctrl_ov = any(
+                    st in (tr_ov.get("selective_kick") or {}) or st in (tr_ov.get("catalytic") or {})
+                    for st in ("step1", "step5")
+                )
+                if has_ctrl_ov:
+                    tr_ov["base"] = geometry.board_base_dec(n_override)
+                else:
+                    tr_ov.pop("base", None)
+                cli["transforms"] = tr_ov
             return cli
         if "sizes" not in cli:
             cli["sizes"] = board_sizes(binary=binary, binary_version=binary_version)
@@ -8815,6 +8828,20 @@ def _build_compose_cli_request(
             cli["sizes"] = board_sizes(binary=binary, binary_version=binary_version)
         if not sizes_are_board(cli["sizes"], binary=binary, binary_version=binary_version):
             raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
+        if isinstance(cli.get("transforms"), dict):
+            primary_n = int(cli["sizes"][0].get("n", PRODUCT_BOARD_OPERAND_WIDTH))
+            tr = dict(cli["transforms"])
+            tr.pop("bases", None)
+            tr["modulus"] = geometry.board_modulus_dec(primary_n)
+            has_ctrl = any(
+                st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
+                for st in ("step1", "step5")
+            )
+            if has_ctrl:
+                tr["base"] = geometry.board_base_dec(primary_n)
+            else:
+                tr.pop("base", None)
+            cli["transforms"] = tr
         return cli
 
     req = submission_doc["request"]
@@ -8927,14 +8954,16 @@ def _build_compose_cli_request(
             merged_cats = dict(tr.get("catalytic") or {})
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
-        if "modulus" not in tr:
-            tr["modulus"] = PHASE_INSTANCE_N_STR if primary_n == PRODUCT_BOARD_OPERAND_WIDTH else str((1 << primary_n) - 1)
+        tr.pop("bases", None)
+        tr["modulus"] = geometry.board_modulus_dec(primary_n)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
-        if has_ctrl and "base" not in tr and "bases" not in tr:
-            tr["base"] = PHASE_INSTANCE_A_STR if primary_n == PRODUCT_BOARD_OPERAND_WIDTH else "2"
+        if has_ctrl:
+            tr["base"] = geometry.board_base_dec(primary_n)
+        else:
+            tr.pop("base", None)
         cli["transforms"] = tr
 
     if "submitted_primitive" in sub:
