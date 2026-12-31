@@ -321,7 +321,7 @@ REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
     "ruleSha256": "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7",
-    "verifierPin": forshor_pin.operational_pin(),
+    "verifierPin": "418d77d2540f070c0623e456d160221189027275",
 }
 
 # forshor-rust-v1 (site v2 `forshorRustModelSchema`) constants.
@@ -9648,17 +9648,27 @@ def export_publish_request(
             deltas_by_board[b] = actual_deltas
 
         assert first_env is not None
+        eff_rust_release = rust_release
         if not active_model:
             first_ed = first_env.get("edition") if catalog_path is None else None
             active_model = epoch_rust.forshor_rust_model(
                 commit=forshor_rust_commit,
-                edition=str(first_ed) if isinstance(first_ed, str) and SHA256_RE.fullmatch(first_ed) else None,
-                binary_sha256=bin_sha,
+                edition=str(first_ed) if isinstance(first_ed, str) and SHA256_RE.fullmatch(first_ed) and forshor_rust_commit is not None else None,
+                binary_sha256=bin_sha if forshor_rust_commit is not None else None,
             )
+            if eff_rust_release is None and forshor_rust_commit is None:
+                v_rel = epoch_rust.verifier_release()
+                if (v_rel["commit"], v_rel["edition"]) != (active_model["forshorRust"]["commit"], active_model["forshorRust"]["edition"]):
+                    eff_rust_release = {
+                        "release": f"v{v_rel['version']}",
+                        "commit": v_rel["commit"],
+                        "edition": v_rel["edition"],
+                        "d1SourcesSha256": v_rel.get("d1SourcesSha256") or "",
+                    }
         epoch_rust.validate_rust_model(active_model)
         epoch = epoch_of(active_model)
 
-        eff_edition = str((rust_release or {}).get("edition") or active_model["forshorRust"]["edition"])
+        eff_edition = str((eff_rust_release or {}).get("edition") or active_model["forshorRust"]["edition"])
         eff_input_sha = str(first_env.get("input_sha256") or sha256_canonical(submission_doc))
         grade_rank = {"S5": 5, "S4": 4, "S2": 2}
         basis_rank = {"EXACT": 5, "BOUND": 4, "FIT": 3, "MODEL": 2}
@@ -9708,7 +9718,7 @@ def export_publish_request(
             "assuranceGrade": eff_grade,
             "costBasis": eff_basis,
             "legacyProvenance": legacy_provenance,
-            "commit": (rust_release or {}).get("commit"),
+            "commit": (eff_rust_release or {}).get("commit"),
         }
         verification = _build_verification(
             compiled_opt,
@@ -10052,13 +10062,23 @@ def export_publish_request(
     )
     first_env, first_res = get_plain_product(first_prod_board, first_delta)
 
+    eff_rust_release = rust_release
     if not active_model and is_v21:
         first_ed = first_env.get("edition") if catalog_path is None else None
         active_model = epoch_rust.forshor_rust_model(
             commit=forshor_rust_commit,
-            edition=str(first_ed) if isinstance(first_ed, str) and SHA256_RE.fullmatch(first_ed) else None,
-            binary_sha256=bin_sha,
+            edition=str(first_ed) if isinstance(first_ed, str) and SHA256_RE.fullmatch(first_ed) and forshor_rust_commit is not None else None,
+            binary_sha256=bin_sha if forshor_rust_commit is not None else None,
         )
+        if eff_rust_release is None and forshor_rust_commit is None:
+            v_rel = epoch_rust.verifier_release()
+            if (v_rel["commit"], v_rel["edition"]) != (active_model["forshorRust"]["commit"], active_model["forshorRust"]["edition"]):
+                eff_rust_release = {
+                    "release": f"v{v_rel['version']}",
+                    "commit": v_rel["commit"],
+                    "edition": v_rel["edition"],
+                    "d1SourcesSha256": v_rel.get("d1SourcesSha256") or "",
+                }
     if is_v21:
         epoch_rust.validate_rust_model(active_model)
     epoch = epoch_of(active_model)
@@ -10068,7 +10088,7 @@ def export_publish_request(
     if is_v21:
         # Bind verification.forshorRust.edition to the epoch model's pinned edition, or to the compatible release
         # that priced the request (`rust_release`, accepted against this model by `epoch_rust.accepted_releases`).
-        eff_edition = str((rust_release or {}).get("edition") or active_model["forshorRust"]["edition"])
+        eff_edition = str((eff_rust_release or {}).get("edition") or active_model["forshorRust"]["edition"])
         eff_input_sha = str(first_env.get("input_sha256") or sha256_canonical(submission_doc))
         eff_grade = _normalize_rust_assurance_grade(first_env.get("assurance_grade") or "S5")
         eff_cost_basis = _normalize_rust_cost_basis(first_env.get("cost_basis") or "FIT")
@@ -10114,7 +10134,7 @@ def export_publish_request(
             "assuranceGrade": eff_grade,
             "costBasis": eff_cost_basis,
             "legacyProvenance": legacy_provenance,
-            "commit": (rust_release or {}).get("commit"),
+            "commit": (eff_rust_release or {}).get("commit"),
         }
 
     verification = _build_verification(

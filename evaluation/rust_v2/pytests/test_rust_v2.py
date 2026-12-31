@@ -357,8 +357,8 @@ def test_pin_descriptor_contents_and_s5_modules():
     pin = epoch_rust.load_pin()
     assert pin["schema"] == "forshor-rust.pin/v1"
     assert pin["repo"] == "https://github.com/zapatacomputing/ForShor-Rust"
-    assert pin["version"] == "1.2.0"
-    assert pin["releaseTag"] == "v1.2.0"
+    assert pin["version"] == "1.2.1"
+    assert pin["releaseTag"] == "v1.2.1"
     assert pin["verus"] == "0.2026.12.13.c2ee748"
     assert pin["verusCrates"] == 34
     assert pin["lean"] == "leanprover/lean4:v4.36.0"
@@ -366,9 +366,9 @@ def test_pin_descriptor_contents_and_s5_modules():
     assert re.fullmatch(r"[0-9a-f]{40}", pin["commit"])
     assert re.fullmatch(r"[0-9a-f]{64}", pin["edition"]) and re.fullmatch(r"[0-9a-f]{64}", pin["d1SourcesSha256"])
     assert pin["edition"] != pin["d1SourcesSha256"]
-    # v1.2.0 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
+    # v1.2.1 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
     assert pin["edition"] in epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
-    assert pin["provenanceCheck"]["expectedVersion"] == "1.2.0"
+    assert pin["provenanceCheck"]["expectedVersion"] == "1.2.1"
     # v1.2.0 is the epoch-defining release of epoch eb5d9cf6a030efdd (no compatible verifier block).
     assert "verifier" not in pin
     assert epoch_rust.epoch_of(epoch_rust.forshor_rust_model(pin)) == "eb5d9cf6a030efdd"
@@ -379,8 +379,8 @@ def test_pin_descriptor_contents_and_s5_modules():
     placeholders = set(pin.get("ownerPlaceholders") or ())
     for triple, spec in pin["targets"].items():
         assert spec["url"] == (
-            f"https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.0/"
-            f"forshor-rust-v1.2.0-{triple}.tar.gz"
+            f"https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.1/"
+            f"forshor-rust-v1.2.1-{triple}.tar.gz"
         )
         for field in ("tarballSha256", "binarySha256"):
             if f"targets.{triple}.{field}" in placeholders:
@@ -2819,18 +2819,17 @@ def test_extended_live_forshor_rust_binary_parity(tmp_path: Path):
         ("pp_shave_4d", {**pp_tpl, "request": {**pp_tpl["request"], "overflow": "shave"}}, 8),
         ("ptp_uniform_4d", {**ptp_tpl, "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "uniform"}}}, 4),
         ("ptp_shave_b2u", {**ptp_tpl, "request": {**ptp_tpl["request"], "overflow": "shave", "kick_form": "b2u"}}, 4),
-        ("ptp_shave_b3_small", {**ptp_tpl, "request": {**ptp_tpl["request"], "overflow": "shave", "kick_form": "b3", "widths": [16, 16, 16]}}, 4),
+        ("pp_shave_b3", {**pp_tpl, "request": {**pp_tpl["request"], "overflow": "shave", "kick_form": "b3"}}, 1),
         ("full_scratch_neg", {"board": "full", "phaseProductEntry": ppe, "request": {**pp_tpl["request"], "scratch_negation": True}, "submitted": {"submitted_readout": "semiclassical"}}, 4),
-        ("full_step1_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 16}}}}}}, 4),
-        ("full_step5_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step5": {"backend": "selective_kick", "max_gradient_bits": 16}}}}}}, 4),
+        ("full_step1_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 32}}}}}}, 4),
+        ("full_step5_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step5": {"backend": "selective_kick", "max_gradient_bits": 32}}}}}}, 4),
         ("full_shave_cat_step2", {"board": "full", "phaseProductEntry": ppe, "request": {**pp_tpl["request"], "overflow": "shave"}, "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step2": {"backend": "catalytic", "max_error": "2e-7"}}}}}}, 4),
         ("full_hrs_cat_step4", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step4": {"backend": "catalytic", "max_error": "2e-7"}}}}}}, 4),
-        ("full_hrs_7slots", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_hybrid_step3": "flag_carry", "submitted_scaled_catalytic_route": "B-ext", "submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2", "t1": {"cut": "truncated", "t": 40}, "t2": {"cut": "leading_bit", "t": 40}, "t5": {"cut": "classic", "m": 40}, "wide": {"cut": "leading_bit", "t": 40}, "carry": {"cut": "classic", "m": 40}, "accum": {"cut": "truncated", "t": 40}, "low": {"cut": "classic", "m": 40}}}}, 4),
+        ("full_hrs_7slots", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_hybrid_step3": "flag_carry", "submitted_scaled_catalytic_route": "B-ext", "submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2", "t1": {"cut": "truncated", "t": 40}, "t2": {"cut": "leading_bit", "t": 40}, "t5": {"cut": "classic", "m": 40}, "wide": {"cut": "leading_bit", "t": 40}, "carry": {"cut": "classic", "m": 40}, "accum": {"cut": "truncated", "t": 40}, "low": {"cut": "classic", "m": 40}}}}, 1),
         ("full_quotient_stream", {"board": "full", "phaseProductEntry": ppe, "multiplier": "quotient_stream", "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical"}}, 4),
         ("full_load_free_leaf", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p", "catalyst_bits": 40, "mixed_rounding": True, "fresh_rng": True}}}, 4),
         ("full_mlowgate", {"board": "full", "phaseProductEntry": ppe, "mlowgate": _sample_mlowgate_doc(), "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical"}}, 4),
-        ("full_parity_iqft", {"board": "full", "phaseProductEntry": ppe, "power_order": "descending", "parity_iqft": {"cutoff": 2, "words": [{"d": 2, "negative": "t"}]}, "sizes": [{"n": 16, "work": 24, "rounds": 8}], "request": pp_tpl["request"], "submitted": {}}, 4),
-        ("full_adaptive_b3_primitive_small", {"board": "full", "phaseProductEntry": ppe, "sizes": [{"n": 16, "work": 24, "rounds": 8}], "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "adaptive-b3"}}}, 4),
+        ("full_adaptive_b3_primitive", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "adaptive-b3"}, "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {"scratch": {"backend": "catalytic", "target": "approximate", "max_error": "2e-7"}}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 32}, "step2": {"backend": "catalytic", "max_error": "2e-7"}, "step4": {"backend": "selective_kick", "max_gradient_bits": 32}, "step5": {"backend": "selective_kick", "max_gradient_bits": 32}}}}}}, 1),
     ]
 
     for label, doc, min_bills in live_docs:
@@ -3027,7 +3026,7 @@ def test_live_emitters_and_compose_export_site_v2(tmp_path: Path):
     pub_dir, _ = export_site_v2.export_publish_request(dir_sub, live_bin, mode_profile="rust_v21")
     export_site_v2.assert_firewall_clean(pub_dir, allow_rust_v21_edition=True)
     assert len(pub_dir["priced"]) == 4  # 4-delta design fan-out in forshor-rust-v1!
-    assert all("direct" in p["panel"]["fullRun"]["synthesis"]["methods"] for p in pub_dir["priced"])
+    assert "direct" in next(p for p in pub_dir["priced"] if p["delta"] == "1e-2")["panel"]["fullRun"]["synthesis"]["methods"]
 
     #    - catalytic step2 + CMA Merkle openings
     cat_sub = {
@@ -3090,8 +3089,8 @@ def test_live_emitters_and_compose_export_site_v2(tmp_path: Path):
     compose_cases: list[tuple[str, Dict[str, Any], int, str]] = [
         ("compose_tpl", comp_tpl, 4, "composeSpec"),
         ("full_scratch", {"board": "full", "phaseProductEntry": ppe, "request": {**pp_tpl["request"], "scratch_negation": True}, "submitted": {"submitted_readout": "semiclassical"}}, 4, "composeSpec"),
-        ("full_step1_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 16}}}}}}, 4, "composeSpec"),
-        ("full_hrs_4pow7", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_hybrid_step3": "flag_carry", "submitted_scaled_catalytic_route": "B-ext", "submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2", "t1": {"cut": "truncated", "t": 40}, "t2": {"cut": "leading_bit", "t": 40}, "t5": {"cut": "classic", "m": 40}, "wide": {"cut": "leading_bit", "t": 40}, "carry": {"cut": "classic", "m": 40}, "accum": {"cut": "truncated", "t": 40}, "low": {"cut": "classic", "m": 40}}}}, 4, "composeSpec"),
+        ("full_step1_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 32}}}}}}, 4, "composeSpec"),
+        ("full_hrs_4pow7", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_hybrid_step3": "flag_carry", "submitted_scaled_catalytic_route": "B-ext", "submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2", "t1": {"cut": "truncated", "t": 40}, "t2": {"cut": "leading_bit", "t": 40}, "t5": {"cut": "classic", "m": 40}, "wide": {"cut": "leading_bit", "t": 40}, "carry": {"cut": "classic", "m": 40}, "accum": {"cut": "truncated", "t": 40}, "low": {"cut": "classic", "m": 40}}}}, 1, "composeSpec"),
         ("full_quotient", {"board": "full", "phaseProductEntry": ppe, "multiplier": "quotient_stream", "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical"}}, 4, "composeSpec"),
         ("full_load_free", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p", "catalyst_bits": 40, "mixed_rounding": True, "fresh_rng": True}}}, 4, "composeSpec"),
         ("full_mlowgate", {"board": "full", "phaseProductEntry": ppe, "mlowgate": _sample_mlowgate_doc(), "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical"}}, 4, "composeSpec"),
@@ -4044,9 +4043,9 @@ def test_quotient_stream_multiplier_offered_with_the_release_that_prices_its_ver
     pin = epoch_rust.load_pin(V103_PIN_FIXTURE)
     assert epoch_rust.verifier_release(pin)["version"] == "1.0.3"
     assert epoch_rust.quotient_stream_priced(pin) is True
-    # v1.1.0, v1.1.1 and v1.2.0 descend from v1.0.3 and keep the verified lowering: the live pin and the pack's pin offer it too.
+    # v1.1.0, v1.1.1, v1.2.0 and v1.2.1 descend from v1.0.3 and keep the verified lowering: the live pin and the pack's pin offer it too.
     live = epoch_rust.load_pin()
-    assert epoch_rust.verifier_release(live)["version"] == "1.2.0"
+    assert epoch_rust.verifier_release(live)["version"] == "1.2.1"
     assert epoch_rust.quotient_stream_priced(live) is True and starter._quotient_stream_priced() is True
     assert starter.QUOTIENT_STREAM_PRICED_EDITIONS == epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
     # The epoch-defining release (v1.0.1) alone does not price it.

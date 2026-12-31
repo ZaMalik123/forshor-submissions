@@ -160,16 +160,22 @@ def forshor_rust_model(
 ) -> Dict[str, Any]:
     """Construct and validate the canonical v2.1 `forshorRustModelSchema` object."""
     p = pin if pin is not None else load_pin(pin_path)
-    eff_commit = commit if commit is not None else str(p["commit"])
-    eff_edition = edition if edition is not None else str(p["edition"])
-    eff_binary_sha = binary_sha256 if binary_sha256 is not None else _default_binary_sha256_from_pin(p)
+    em = p.get("epochModel") if isinstance(p.get("epochModel"), dict) else {}
+    eff_version = str(em.get("version") or p["version"])
+    eff_commit = commit if commit is not None else str(em.get("commit") or p["commit"])
+    eff_edition = edition if edition is not None else str(em.get("edition") or p["edition"])
+    eff_binary_sha = (
+        binary_sha256
+        if binary_sha256 is not None
+        else (str(em["binarySha256"]) if isinstance(em.get("binarySha256"), str) and _HEX64_RE.fullmatch(em["binarySha256"]) else _default_binary_sha256_from_pin(p))
+    )
     s5_kernels = [str(k["sfCheckModule"]) for k in p["s5Kernels"]]
     model: Dict[str, Any] = {
         "id": RUST_MODEL_ID,
         "legacyEpoch": LEGACY_EPOCH,
         "forshorRust": {
             "repo": str(p["repo"]),
-            "version": str(p["version"]),
+            "version": eff_version,
             "commit": eff_commit,
             "binarySha256": eff_binary_sha,
             "edition": eff_edition,
@@ -553,6 +559,7 @@ QUOTIENT_STREAM_PRICED_EDITIONS = frozenset({
     "f6274d6994b22a8bdbf075501070485c97a3cebfeb7d354f355b589fdf493453",  # v1.1.1
     "e2233d917a2967d5f2a1a7fc700e7552f60cc721b2e27d75df530406f3fa6ca1",  # v1.2.0 (pre-release)
     "f8738ea1dc51d31baf0a84e76916122fbdc67dffd7e11851e5c309e271b0a8e6",  # v1.2.0
+    "2c34ad2411bb39c1eec29ae71436a1451f9c44d0f9ebbc8ca28df3cb1c49a552",  # v1.2.1
 })
 
 
@@ -577,8 +584,15 @@ def verifier_view(pin: Dict[str, Any]) -> Dict[str, Any]:
 def accepted_releases(pin: Optional[Dict[str, Any]] = None, *, pin_path: Optional[Path] = None) -> List[Dict[str, Any]]:
     """Every release whose rows this pin's epoch takes: the epoch-defining one, then its compatible verifier."""
     p = pin if pin is not None else load_pin(pin_path)
-    # The epoch-defining release: exactly the binary its model names (as the publisher's model equality checked before).
-    out = [{"commit": str(p["commit"]), "edition": str(p["edition"]), "binaries": [_default_binary_sha256_from_pin(p)]}]
+    em = p.get("epochModel") if isinstance(p.get("epochModel"), dict) else None
+    if em is not None and (str(em.get("commit")), str(em.get("edition"))) != (str(p["commit"]), str(p["edition"])):
+        out = [{"commit": str(em["commit"]), "edition": str(em["edition"]),
+                "binaries": [str(em.get("binarySha256") or _default_binary_sha256_from_pin(p))]}]
+        out.append({"commit": str(p["commit"]), "edition": str(p["edition"]),
+                    "binaries": sorted({str(t["binarySha256"]) for t in p["targets"].values()})})
+    else:
+        # The epoch-defining release: exactly the binary its model names (as the publisher's model equality checked before).
+        out = [{"commit": str(p["commit"]), "edition": str(p["edition"]), "binaries": [_default_binary_sha256_from_pin(p)]}]
     ver = _validate_verifier(p)
     if ver is not None:
         out.append({"commit": str(ver["commit"]), "edition": str(ver["edition"]),
@@ -591,9 +605,15 @@ def release_of_binary(pin: Dict[str, Any], binary_sha256: Any) -> Optional[Dict[
     release and False for its compatible verifier; None for any other binary."""
     if not isinstance(binary_sha256, str) or not _HEX64_RE.fullmatch(binary_sha256):
         return None
-    own_bins = {str(t.get("binarySha256")) for t in (pin.get("targets") or {}).values() if isinstance(t, dict)}
-    own_bins.add(_default_binary_sha256_from_pin(pin))
-    if binary_sha256 in own_bins:
+    em = pin.get("epochModel") if isinstance(pin.get("epochModel"), dict) else None
+    pin_bins = {str(t.get("binarySha256")) for t in (pin.get("targets") or {}).values() if isinstance(t, dict)}
+    pin_bins.add(_default_binary_sha256_from_pin(pin))
+    if em is not None and (str(em.get("commit")), str(em.get("edition"))) != (str(pin["commit"]), str(pin["edition"])):
+        if binary_sha256 in pin_bins:
+            return {"commit": str(pin["commit"]), "edition": str(pin["edition"]), "version": str(pin["version"]), "own": False}
+        if binary_sha256 == str(em.get("binarySha256")):
+            return {"commit": str(em["commit"]), "edition": str(em["edition"]), "version": str(em.get("version") or "1.2.0"), "own": True}
+    elif binary_sha256 in pin_bins:
         return {"commit": str(pin["commit"]), "edition": str(pin["edition"]), "version": str(pin["version"]), "own": True}
     ver = _validate_verifier(pin)
     if ver is not None and binary_sha256 in {str(t["binarySha256"]) for t in ver["targets"].values()}:

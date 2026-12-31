@@ -160,11 +160,11 @@ def test_the_publish_request_must_be_the_sealed_bills_row_for_row():
     intake_rust.require_request_matches_bills(req([("1e-2", 4096, 1.0e6)]), three)
 
 
-# ---------------------------------------------------------------- the pinned binary
+    # ---------------------------------------------------------------- the pinned binary
 def test_live_cma_leaf_publishes_at_1e_2(tmp_path):
     live = _live_bin()
     cma = _cma_doc()
-    cma["submitted"]["submitted_phase_leaf"]["max_error"] = "1e-12"
+    cma["submitted"]["submitted_phase_leaf"]["max_error"] = "1e-6"
     src = tmp_path / "policy.json"
     src.write_text(json.dumps(cma), encoding="utf-8")
     intake_rust.verify_only(source_path=src, binary=live, login="alice", verification_out=tmp_path / "v.json",

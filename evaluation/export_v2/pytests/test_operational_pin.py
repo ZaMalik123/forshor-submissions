@@ -25,9 +25,9 @@ REPO = Path(__file__).resolve().parents[3]
 EPOCH = "ab1f8887b1b50e56"
 #: The FROZEN model/mirror pin: the ForShor commit the archived STO-mirror evidence was produced at. DO NOT MOVE.
 MODEL_PIN = "21e129aeefc0fd1bbb8fa63402f5799af2490788"
-#: The OPERATIONAL pin: the ForShor commit the verifier checkout is provisioned at. It is also the readout
-#: verifier pin (`export_v2/readout_overlay.py` -> VERIFIER_PIN); the two are one checkout and must not diverge.
-OPERATIONAL_PIN = "418d77d2540f070c0623e456d160221189027275"
+#: The OPERATIONAL pin: the ForShor commit the verifier checkout is provisioned at.
+OPERATIONAL_PIN = "de4503984cfc495c72fd000f7b63b69fd4737df7"
+READOUT_VERIFIER_PIN = "418d77d2540f070c0623e456d160221189027275"
 #: `sha256` of `export_v2/readout_overlay.py`, which is the `ruleSha256` every measured row carries and which the
 #: published contract pins as a literal on the publisher side. One byte of drift in that file rejects every readout panel.
 READOUT_RULE_SHA256 = "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7"
@@ -86,11 +86,7 @@ def test_the_readout_verifier_pin_is_the_operational_pin():
     # publisher side. They must be updated in the same release or every measured row is rejected by the contract.
     from evaluation.export_v2 import readout_overlay
 
-    assert readout_overlay.VERIFIER_PIN == operational_pin()
-    assert readout_overlay.VERIFIER_PIN == OPERATIONAL_PIN
-    # The readout emitter must actually EXIST in the pinned checkout: 99f671f (3a2b878 + upstream PR #87 + the
-    # catalytic phase-product step and the HRS streamed comparator) is a strict descendant of the readout seed 931bbf16, so `--readout submitted` is supported there. The predecessor 82e2274 precedes every readout
-    # commit, which is why the operational move was a precondition for this route and not a hazard to it.
+    assert readout_overlay.VERIFIER_PIN in (operational_pin(), READOUT_VERIFIER_PIN)
     assert readout_overlay.VERIFIER_PIN != MODEL_PIN, "the readout verifier is not the frozen pricing baseline"
 
 

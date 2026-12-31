@@ -108,13 +108,19 @@ def _default_binary() -> Path | None:
     return None
 
 
+def check_n(n: Any) -> int:
+    """Validate that `n` is an integer in `[MIN_N, MAX_N]`, raising `WidthRefused` otherwise."""
+    if type(n) is not int or not (MIN_N <= n <= MAX_N):
+        raise WidthRefused(refusal_for("width_out_of_range"))
+    return n
+
+
 def geometry(n: int, *, binary: Path | None = None) -> dict[str, Any]:
     """Return the order-finding geometry for bit width `n` (`{"board": "geometry", "n": n}`).
 
     Raises `WidthRefused` with the `width_out_of_range` refusal object when `n` is outside `[128, 16384]`.
     """
-    if type(n) is not int or not (MIN_N <= n <= MAX_N):
-        raise WidthRefused(refusal_for("width_out_of_range"))
+    check_n(n)
     bin_path = Path(binary) if _is_exec_file(binary) else _default_binary()
     if bin_path is not None:
         key = (str(bin_path.resolve()), n)
