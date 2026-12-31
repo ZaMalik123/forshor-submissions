@@ -1293,18 +1293,23 @@ def dyadic_point(point: str) -> bool:
 
 
 def table_program(policy_json: dict[str, Any]) -> dict[str, Any]:
+    bands = []
+    for b in policy_json["bands"]:
+        entry: dict[str, Any] = {
+            "threshold": b["threshold"],
+            "mode": b["mode"],
+            "k": None if ("kx" in b or "ky" in b or "kz" in b) else b["k"],
+            "operations": b["operations"],
+            "point_order": b["pointOrder"],
+        }
+        if "kx" in b or "ky" in b or "kz" in b:
+            entry["kx"] = b.get("kx")
+            entry["ky"] = b.get("ky")
+            entry["kz"] = b.get("kz")
+        bands.append(entry)
     return {
         "mode": policy_json["mode"],
-        "bands": [
-            {
-                "threshold": b["threshold"],
-                "mode": b["mode"],
-                "k": b["k"],
-                "operations": b["operations"],
-                "point_order": b["pointOrder"],
-            }
-            for b in policy_json["bands"]
-        ],
+        "bands": bands,
     }
 
 
@@ -1707,12 +1712,23 @@ class CompiledPolicy:
         )
         for idx, (orig_idx, band) in enumerate(indexed_bands):
             self.orig_to_sorted[orig_idx] = idx
-            k = int(band["k"])
+            k_raw = band.get("k")
+            kx_raw, ky_raw, kz_raw = band.get("kx"), band.get("ky"), band.get("kz")
+            if k_raw is not None:
+                k = int(k_raw)
+                kx, ky, kz = k, k, k
+                asymmetric = False
+            else:
+                kx = int(kx_raw)
+                kz = int(kz_raw)
+                ky = int(ky_raw) if (self.triple and ky_raw is not None) else kx
+                k = max(kx, ky, kz) if self.triple else max(kx, kz)
+                asymmetric = (not (kx == ky == kz)) if self.triple else (kx != kz)
             threshold = int(band["threshold"])
             raw_pts = band.get("points") if "points" in band else band["pointOrder"]
             point_order = [wire_point_to_str(p) for p in raw_pts]
             wire_points = [wire_point_to_tuple(p) for p in raw_pts]
-            raw_ops = band.get("ops") if "ops" in band else band["operations"]
+            raw_ops = band.get("ops") if "ops" in band else (band.get("operations") or [])
             site_ops = [wire_op_to_site(op) for op in raw_ops]
             wire_ops = [site_op_to_wire(op) for op in raw_ops]
             full_digest = sha256_canonical(
@@ -1768,6 +1784,10 @@ class CompiledPolicy:
                 "origIndex": orig_idx,
                 "threshold": threshold,
                 "k": k,
+                "kx": kx,
+                "ky": ky,
+                "kz": kz,
+                "asymmetric": asymmetric,
                 "table": table_id,
                 "digest": short_digest,
                 "fullDigest": full_digest,
@@ -1780,13 +1800,19 @@ class CompiledPolicy:
                 "addCount": census["addScaled"],
                 "negateCount": census["negate"],
             })
-            policy_json_bands.append({
+            pj_band: dict[str, Any] = {
                 "threshold": threshold,
                 "mode": self.mode,
                 "k": k,
                 "pointOrder": point_order,
                 "operations": site_ops,
-            })
+            }
+            if asymmetric:
+                pj_band["kx"] = kx
+                if self.triple:
+                    pj_band["ky"] = ky
+                pj_band["kz"] = kz
+            policy_json_bands.append(pj_band)
 
         self.tables: list[dict[str, Any]] = list(tables_by_digest.values())
         self.policy_json: dict[str, Any] = {
@@ -6634,6 +6660,7 @@ def _build_shave_block(
 
     leaf_method = leaf_obj["method"] if (leaf_obj and leaf_obj.get("form") == "rotations") else None
     channel = (leaf_method in ("fallback", "mixed_fallback")) or bool(synthesis and synthesis.get("qubitsExtraUnproved"))
+    tap_merging = bool(compiled.request.get("tap_merge") or compiled.request.get("u4_merge"))
 
     def _maybe_admission(doc: dict[str, Any]) -> dict[str, Any]:
         if compiled.non_dyadic and product_ladder is not None:
@@ -6693,7 +6720,7 @@ def _build_shave_block(
             "currency": "lean",
             "currencyText": "ForShor-Rust ancilla-free internal-borrow PhaseTripleProduct currency",
             "canonicalDigest": canonical_digest,
-            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
             "slicePolicy": {
                 "name": "AfPp2048",
                 "canonicalDigest": "3c279a910de9d88efc81354c0f58cbb47c32d8eec18fb7e95b27c3de19766090",
@@ -6790,7 +6817,7 @@ def _build_shave_block(
             "currency": "lean",
             "currencyText": "ForShor-Rust ancilla-free internal-borrow PhaseProduct currency",
             "canonicalDigest": canonical_digest,
-            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
             "qubitConvention": "board",
             "qubits": row_q,
             "qubitsStrict": row_q + 1,
@@ -6975,7 +7002,7 @@ def _build_shave_block(
             "currency": "lean",
             "currencyText": "ForShor-Rust ancilla-free internal-borrow HRS-PP-hybrid currency",
             "canonicalDigest": canonical_digest,
-            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
             "qubitConvention": "board",
             "qubits": row_q,
             "qubitsStrict": row_q + 1,
@@ -7048,7 +7075,7 @@ def _build_shave_block(
             "currency": "lean",
             "currencyText": "ForShor-Rust ancilla-free internal-borrow AQFT driver currency",
             "canonicalDigest": canonical_digest,
-            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
             "qubitConvention": "board",
             "qubits": row_q,
             "qubitsStrict": row_q + 1,
@@ -7124,7 +7151,7 @@ def _build_shave_block(
         "currency": "lean",
         "currencyText": "ForShor-Rust ancilla-free internal-borrow J5 full order-finding currency",
         "canonicalDigest": canonical_digest,
-        "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+        "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
         "qubitConvention": "board",
         "qubits": row_q,
         "qubitsStrict": row_q + 1,
@@ -7953,6 +7980,13 @@ def _has_extended_hrs_cuts(submitted: dict[str, Any]) -> bool:
     return False
 
 
+def _has_asymmetric_band(req: dict[str, Any]) -> bool:
+    for b in req.get("bands") or []:
+        if isinstance(b, dict) and ("kx" in b or "ky" in b or "kz" in b):
+            return True
+    return False
+
+
 def _is_standalone_only_pp_request(req: dict[str, Any]) -> bool:
     if req.get("scratch_negation") is True:
         return True
@@ -7963,6 +7997,8 @@ def _is_standalone_only_pp_request(req: dict[str, Any]) -> bool:
     if isinstance(req.get("overflow"), list):
         return True
     if req.get("overflow") == "shave" and "tree" in req:
+        return True
+    if _has_asymmetric_band(req):
         return True
     if any(k in req for k in ("forest", "trees", "widths", "operand_widths", "controlled", "control", "masked")):
         return True
@@ -7977,6 +8013,8 @@ def _is_extended_product_request(req: dict[str, Any]) -> bool:
     if req.get("pp_modmul_score") is True or req.get("ptp_squarer_a2z") is True:
         return True
     if isinstance(req.get("overflow"), list):
+        return True
+    if _has_asymmetric_band(req):
         return True
     if any(k in req for k in ("widths", "operand_widths", "controlled", "control", "masked", "kick_form")):
         return True
@@ -9100,9 +9138,12 @@ def _site_compose_spec(
         for i, band in enumerate(compiled.request.get("bands") or []):
             cert = band.get("inv_cert") if isinstance(band, dict) else None
             if isinstance(cert, dict):
+                k_val = band.get("k")
+                if k_val is None:
+                    k_val = max(int(band.get("kx", 2)), int(band.get("ky", 2)), int(band.get("kz", 2)))
                 certs.append({
                     "bandIndex": i,
-                    "k": int(band["k"]),
+                    "k": int(k_val),
                     "rule": "goodPointsByInv",
                     "scaleD": str(int(cert["scale_d"])),
                     "certSha256": sha256_canonical(cert),

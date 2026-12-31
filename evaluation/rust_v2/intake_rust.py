@@ -188,7 +188,7 @@ _AF_COMPOSE_KEYS = frozenset({
     "use", "readout", "power_order", "synthesis", "pool_ppb", "shares_ppb", "limit_ppb", "sizes", "plan_sha256", "fourier",
     "transforms", "leaf", "multiplier",
 })
-_AF_MODULE_KEYS = frozenset({"mode", "bands", "exact_widths", "overflow", "scratch_negation", "sliced_add"})
+_AF_MODULE_KEYS = frozenset({"mode", "bands", "exact_widths", "overflow", "scratch_negation", "sliced_add", "tap_merge", "u4_merge"})
 _AF_TRANSFORM_KEYS = frozenset({"modulus", "selective_kick", "catalytic"})
 _AF_UNCONTROLLED_STEPS = frozenset({"step2", "step4"})
 # The multipliers an ancilla-free composed design may name, by topology alone (no profile): the reference multiplier and
@@ -306,8 +306,8 @@ ALLOWED_REQUEST_KEYS = frozenset({
     "ptp_squarer_a2z",
 })
 ALLOWED_MODULE_OVERLAY_KEYS = frozenset({"leaf_method", "max_error", "max_leaf_bits", "rest"})
-ALLOWED_BAND_KEYS = frozenset({"threshold", "k", "points", "ops", "inv_cert"})
-REQUIRED_BAND_KEYS = frozenset({"threshold", "k", "points", "ops"})
+ALLOWED_BAND_KEYS = frozenset({"threshold", "k", "kx", "ky", "kz", "points", "ops", "inv_cert"})
+REQUIRED_BAND_KEYS = frozenset({"threshold", "points"})
 ALLOWED_INV_CERT_KEYS = frozenset({"inv_t_flat", "scale_d"})
 ALLOWED_SLICE_POLICY_KEYS = frozenset({
     "name",
@@ -567,10 +567,15 @@ def _validate_tree_wire(tree: Any, bands: List[Dict[str, Any]], *, mode: str = "
             b_idx, m_cnt = tree[pos + 1], tree[pos + 2]
             if b_idx < 0 or b_idx >= len(bands):
                 raise StrictSubmissionError(f"{where} node band index {b_idx} out of range 0..{len(bands) - 1}")
-            k = bands[b_idx]["k"]
-            expected = (3 * k - 2) if mode == "PhaseTripleProduct" else (2 * k - 1)
+            b_rec = bands[b_idx]
+            if "k" in b_rec and b_rec["k"] is not None:
+                k = b_rec["k"]
+                expected = (3 * k - 2) if mode == "PhaseTripleProduct" else (2 * k - 1)
+            else:
+                kx, ky, kz = b_rec["kx"], b_rec.get("ky", b_rec["kx"]), b_rec["kz"]
+                expected = (kx + ky + kz - 2) if mode == "PhaseTripleProduct" else (kx + kz - 1)
             if m_cnt != expected:
-                raise StrictSubmissionError(f"{where} node child count {m_cnt} != {expected} for {mode} k={k}")
+                raise StrictSubmissionError(f"{where} node child count {m_cnt} != {expected} for {mode} band {b_idx}")
             pos += 3
             pending = pending - 1 + m_cnt
         else:
@@ -791,16 +796,36 @@ def _validate_bands(raw_bands: List[Any], mode: str, where: str) -> List[Dict[st
                 f"{where} thresholds must strictly decrease ({threshold} after {prev_t})"
             )
         prev_t = threshold
-        k = _require_strict_int(b["k"], f"{b_where}.k")
-        if not (MIN_ARITY <= k <= MAX_ARITY):
-            raise StrictSubmissionError(f"{b_where}.k={k} out of range {MIN_ARITY}..{MAX_ARITY}")
+        triple = mode == "PhaseTripleProduct"
+        k_val = b.get("k")
+        kx_val = b.get("kx")
+        ky_val = b.get("ky")
+        kz_val = b.get("kz")
+        if k_val is None and kx_val is None and ky_val is None and kz_val is None:
+            raise StrictSubmissionError(f"{b_where} missing required key(s): ['k']")
+        if not triple and ky_val is not None:
+            raise StrictSubmissionError(f"{b_where}.ky is not allowed on PhaseProduct")
+        for rname, rval in (("k", k_val), ("kx", kx_val), ("ky", ky_val), ("kz", kz_val)):
+            if rval is not None:
+                rv = _require_strict_int(rval, f"{b_where}.{rname}")
+                if not (MIN_ARITY <= rv <= MAX_ARITY):
+                    raise StrictSubmissionError(f"{b_where}.{rname}={rv} out of range {MIN_ARITY}..{MAX_ARITY}")
+        rx = kx_val if kx_val is not None else k_val
+        rz = kz_val if kz_val is not None else k_val
+        ry = (ky_val if ky_val is not None else k_val) if triple else rx
+        if rx is None or rz is None or (triple and ry is None):
+            raise StrictSubmissionError(f"{b_where}: must specify 'k' or per-side radices ('kx', 'kz' on PP; 'kx', 'ky', 'kz' on PTP)")
+        asymmetric = (not (rx == ry == rz)) if triple else (rx != rz)
+        if not asymmetric and k_val is not None and rx != k_val:
+            raise StrictSubmissionError(f"{b_where}: conflicting k={k_val} and kx={rx}")
+        k_max = max(rx, ry, rz) if triple else max(rx, rz)
         pts = b["points"]
         if not isinstance(pts, list) or not pts:
             raise StrictSubmissionError(f"{b_where}.points must be a non-empty list")
-        expected_pts = (3 * k - 2) if mode == "PhaseTripleProduct" else (2 * k - 1)
+        expected_pts = (rx + ry + rz - 2) if triple else (rx + rz - 1)
         if len(pts) != expected_pts:
             raise StrictSubmissionError(
-                f"{b_where}.points length {len(pts)} != expected {expected_pts} for {mode} k={k}"
+                f"{b_where}.points length {len(pts)} != expected {expected_pts} for {mode}"
             )
         norm_pts: List[List[Any]] = []
         seen_pts = set()
@@ -811,21 +836,34 @@ def _validate_bands(raw_bands: List[Any], mode: str, where: str) -> List[Dict[st
                 raise StrictSubmissionError(f"{b_where}.points[{j}]: duplicate evaluation point {np!r}")
             seen_pts.add(norm_key)
             norm_pts.append(np)
-        ops = b["ops"]
-        if not isinstance(ops, list) or not (1 <= len(ops) <= 65536):
-            raise StrictSubmissionError(f"{b_where}.ops must contain 1 to 65536 operations")
-        total_ops += len(ops)
-        if total_ops > MAX_COMBINED_BAND_OPS:
-            raise StrictSubmissionError(
-                f"{where}: combined ops count {total_ops} exceeds limit {MAX_COMBINED_BAND_OPS}"
-            )
-        norm_ops = [_validate_op(op, k, f"{b_where}.ops[{j}]") for j, op in enumerate(ops)]
-        pp_cnt = sum(1 for op in norm_ops if op[0] == 4)
-        if pp_cnt != expected_pts:
-            raise StrictSubmissionError(
-                f"{b_where}.ops has {pp_cnt} phaseProduct checkpoint(s), expected {expected_pts}"
-            )
-        band_out: Dict[str, Any] = {"threshold": threshold, "k": k, "points": norm_pts, "ops": norm_ops}
+        if "ops" in b and b["ops"] is not None:
+            ops = b["ops"]
+            if not isinstance(ops, list) or (not asymmetric and not (1 <= len(ops) <= 65536)) or (asymmetric and len(ops) > 65536):
+                raise StrictSubmissionError(f"{b_where}.ops must contain 1 to 65536 operations")
+            total_ops += len(ops)
+            if total_ops > MAX_COMBINED_BAND_OPS:
+                raise StrictSubmissionError(
+                    f"{where}: combined ops count {total_ops} exceeds limit {MAX_COMBINED_BAND_OPS}"
+                )
+            norm_ops = [_validate_op(op, k_max, f"{b_where}.ops[{j}]") for j, op in enumerate(ops)]
+            if norm_ops:
+                pp_cnt = sum(1 for op in norm_ops if op[0] == 4)
+                if pp_cnt != expected_pts:
+                    raise StrictSubmissionError(
+                        f"{b_where}.ops has {pp_cnt} phaseProduct checkpoint(s), expected {expected_pts}"
+                    )
+        elif asymmetric:
+            norm_ops = []
+        else:
+            raise StrictSubmissionError(f"{b_where} missing required key(s): ['ops']")
+        if asymmetric:
+            band_out: Dict[str, Any] = {"threshold": threshold, "kx": rx, "kz": rz, "points": norm_pts}
+            if triple:
+                band_out["ky"] = ry
+            if norm_ops:
+                band_out["ops"] = norm_ops
+        else:
+            band_out = {"threshold": threshold, "k": rx, "points": norm_pts, "ops": norm_ops}
         if "inv_cert" in b:
             band_out["inv_cert"] = _validate_inv_cert(b["inv_cert"], expected_pts, f"{b_where}.inv_cert")
         norm_bands.append(band_out)
@@ -956,7 +994,7 @@ def _validate_request_object(
                 if not (1 <= wi <= MAX_ROOT_WIDTH):
                     raise StrictSubmissionError(f"{where}.{w_key}[{j}]: width {wi} out of range 1..{MAX_ROOT_WIDTH}")
                 norm_ws.append(wi)
-            if norm_ws != [BOARD_OPERAND_WIDTH] * want_len:
+            if allow_module_overlays and norm_ws != [BOARD_OPERAND_WIDTH] * want_len:
                 raise StrictSubmissionError(widths_refusal(f"{where}.{w_key}", norm_ws, mode))
             norm_req[w_key] = norm_ws
 
@@ -965,8 +1003,6 @@ def _validate_request_object(
     u4_m = _require_strict_bool(req["u4_merge"], f"{where}.u4_merge") if "u4_merge" in req else None
     if tap_m is not None and u4_m is not None and tap_m != u4_m:
         raise StrictSubmissionError(f"{where}: conflicting_tap_merge between tap_merge and u4_merge")
-    if tap_m or u4_m:
-        raise StrictSubmissionError(TAP_MERGE_REFUSAL)
     if tap_m is not None:
         norm_req["tap_merge"] = tap_m
     if u4_m is not None:
@@ -2230,6 +2266,12 @@ def validate_submission_doc(
 
     expected_mode = "PhaseTripleProduct" if board == "ptp" else "PhaseProduct"
     norm_req = _validate_request_object(doc.get("request"), expected_mode=expected_mode, where="request")
+    if not allow_experiment:
+        for w_key in ("widths", "operand_widths"):
+            if w_key in norm_req:
+                want_len = 3 if board == "ptp" else 2
+                if norm_req[w_key] != [BOARD_OPERAND_WIDTH] * want_len:
+                    raise StrictSubmissionError(widths_refusal(f"request.{w_key}", norm_req[w_key], expected_mode))
 
     mult_topo: Optional[str] = None
     norm_mult: Any = None

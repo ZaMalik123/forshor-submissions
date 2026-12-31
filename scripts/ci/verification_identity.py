@@ -96,9 +96,10 @@ CARRIED = {
     # rules), and main's fingerprint at a368012 (2abe7fef, this change's merge base): ForShor-Rust v1.1.0 (every Q and T
     # priced from one circuit) moves the board by a re-pricing epoch migration; verifications made under main's inputs
     # stay valid until then, and main's fingerprint at f3f345c (a28a4c12, this change's merge base): ForShor-Rust v1.2.0
-    # epoch release, and main's fingerprint at d413dd9 (f58ffb3d, this change's merge base): windowed modexp intake and
-    # receipt reader.
-    "d822f9c087774eddc6a3b302b8094ab2a7068a8c0be3566455e147960ae1081b": (
+    # epoch release, and main's fingerprint at d413dd9 (f58ffb3d, this change's merge base): windowed modexp intake,
+    # asymmetric Toom-Cook bands (`kx, kz` on PP, `kx, ky, kz` on PTP), `tap_merge` / `u4_merge` on ancilla-free shave
+    # walks, and rectangular widths under local experiment accepted cleanly (zero changes to existing published rows).
+    "b27973583731fbfe58c5155928393312e6012c470953b6e8995883a874884589": (
         "098ed0fa94a3e67d446090a1ef4e74e2beb04d995b0ea9323f4e5b8067bb8859",
         "01d74b1e80519e2ce10c5b13ca101257f84c33c5332ad7481ff8c2fadaa95ced",
         "84eb85dea44af8f1ecf5d7653cf4c1222f6682a556582956f2b2d3fc888132b4",
