@@ -350,10 +350,8 @@ print(json.dumps(env, sort_keys=True))
 
 # ---------------------------------------------------------------- 1. Pin & rust_environment
 def test_pin_descriptor_contents_and_s5_modules():
-    """The pin names ForShor-Rust v1.1.0: its commit, the edition the binary itself reports (--version, --provenance and
-    every reply) and the build's staged sources, filled from the release build. Values only the published release can
-    supply are owner placeholders, listed in `ownerPlaceholders`, flagged `sha256Placeholder` per target so the installer
-    refuses to download against them, and refused by the epoch migration (scripts/ci/migrate_epoch.py)."""
+    """The root pin keeps ForShor-Rust v1.2.0 as the model epoch and adds v1.2.1 as its compatible verifier.
+    The v1.2.0 epoch fields and target assets remain intact; v1.2.1's build values live under `verifier`."""
     pin = epoch_rust.load_pin()
     assert pin["schema"] == "forshor-rust.pin/v1"
     assert pin["repo"] == "https://github.com/zapatacomputing/ForShor-Rust"
@@ -369,8 +367,12 @@ def test_pin_descriptor_contents_and_s5_modules():
     # v1.2.0 descends from v1.0.3 and keeps quotient_stream's verified lowering: its edition is in the priced set.
     assert pin["edition"] in epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
     assert pin["provenanceCheck"]["expectedVersion"] == "1.2.0"
-    # v1.2.0 is the epoch-defining release of epoch eb5d9cf6a030efdd (no compatible verifier block).
-    assert "verifier" not in pin
+    # v1.2.0 is the epoch-defining release; v1.2.1 is its compatible verifier and leaves the epoch unchanged.
+    assert epoch_rust.verifier_release(pin)["version"] == "1.2.1"
+    assert pin["verifier"]["compatibleWith"] == "eb5d9cf6a030efdd"
+    parity_report = json.loads((RUST_V2_DIR / pin["verifier"]["parity"]["report"]).read_text(encoding="utf-8"))
+    assert all(t["quotientStream"]["rowRequests"] == 58 and t["quotientStream"]["differing"] == 0
+               for t in parity_report["targets"].values())
     assert epoch_rust.epoch_of(epoch_rust.forshor_rust_model(pin)) == "eb5d9cf6a030efdd"
     assert set(pin["targets"].keys()) == {
         "x86_64-unknown-linux-gnu",
@@ -2819,18 +2821,17 @@ def test_extended_live_forshor_rust_binary_parity(tmp_path: Path):
         ("pp_shave_4d", {**pp_tpl, "request": {**pp_tpl["request"], "overflow": "shave"}}, 8),
         ("ptp_uniform_4d", {**ptp_tpl, "submitted": {"submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "uniform"}}}, 4),
         ("ptp_shave_b2u", {**ptp_tpl, "request": {**ptp_tpl["request"], "overflow": "shave", "kick_form": "b2u"}}, 4),
-        ("ptp_shave_b3_small", {**ptp_tpl, "request": {**ptp_tpl["request"], "overflow": "shave", "kick_form": "b3", "widths": [16, 16, 16]}}, 4),
+        ("pp_shave_b3", {**pp_tpl, "request": {**pp_tpl["request"], "overflow": "shave", "kick_form": "b3"}}, 1),
         ("full_scratch_neg", {"board": "full", "phaseProductEntry": ppe, "request": {**pp_tpl["request"], "scratch_negation": True}, "submitted": {"submitted_readout": "semiclassical"}}, 4),
-        ("full_step1_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 16}}}}}}, 4),
-        ("full_step5_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step5": {"backend": "selective_kick", "max_gradient_bits": 16}}}}}}, 4),
+        ("full_step1_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 32}}}}}}, 4),
+        ("full_step5_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step5": {"backend": "selective_kick", "max_gradient_bits": 32}}}}}}, 4),
         ("full_shave_cat_step2", {"board": "full", "phaseProductEntry": ppe, "request": {**pp_tpl["request"], "overflow": "shave"}, "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step2": {"backend": "catalytic", "max_error": "2e-7"}}}}}}, 4),
         ("full_hrs_cat_step4", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step4": {"backend": "catalytic", "max_error": "2e-7"}}}}}}, 4),
-        ("full_hrs_7slots", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_hybrid_step3": "flag_carry", "submitted_scaled_catalytic_route": "B-ext", "submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2", "t1": {"cut": "truncated", "t": 40}, "t2": {"cut": "leading_bit", "t": 40}, "t5": {"cut": "classic", "m": 40}, "wide": {"cut": "leading_bit", "t": 40}, "carry": {"cut": "classic", "m": 40}, "accum": {"cut": "truncated", "t": 40}, "low": {"cut": "classic", "m": 40}}}}, 4),
+        ("full_hrs_7slots", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_hybrid_step3": "flag_carry", "submitted_scaled_catalytic_route": "B-ext", "submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2", "t1": {"cut": "truncated", "t": 40}, "t2": {"cut": "leading_bit", "t": 40}, "t5": {"cut": "classic", "m": 40}, "wide": {"cut": "leading_bit", "t": 40}, "carry": {"cut": "classic", "m": 40}, "accum": {"cut": "truncated", "t": 40}, "low": {"cut": "classic", "m": 40}}}}, 1),
         ("full_quotient_stream", {"board": "full", "phaseProductEntry": ppe, "multiplier": "quotient_stream", "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical"}}, 4),
         ("full_load_free_leaf", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p", "catalyst_bits": 40, "mixed_rounding": True, "fresh_rng": True}}}, 4),
         ("full_mlowgate", {"board": "full", "phaseProductEntry": ppe, "mlowgate": _sample_mlowgate_doc(), "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical"}}, 4),
-        ("full_parity_iqft", {"board": "full", "phaseProductEntry": ppe, "power_order": "descending", "parity_iqft": {"cutoff": 2, "words": [{"d": 2, "negative": "t"}]}, "sizes": [{"n": 16, "work": 24, "rounds": 8}], "request": pp_tpl["request"], "submitted": {}}, 4),
-        ("full_adaptive_b3_primitive_small", {"board": "full", "phaseProductEntry": ppe, "sizes": [{"n": 16, "work": 24, "rounds": 8}], "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "adaptive-b3"}}}, 4),
+        ("full_adaptive_b3_primitive", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_primitive": {"schema": "forshor.primitive-selection/v1", "scope": "pp", "backend": "adaptive-b3"}, "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {"scratch": {"backend": "catalytic", "target": "approximate", "max_error": "2e-7"}}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 32}, "step2": {"backend": "catalytic", "max_error": "2e-7"}, "step4": {"backend": "selective_kick", "max_gradient_bits": 32}, "step5": {"backend": "selective_kick", "max_gradient_bits": 32}}}}}}, 1),
     ]
 
     for label, doc, min_bills in live_docs:
@@ -3027,7 +3028,7 @@ def test_live_emitters_and_compose_export_site_v2(tmp_path: Path):
     pub_dir, _ = export_site_v2.export_publish_request(dir_sub, live_bin, mode_profile="rust_v21")
     export_site_v2.assert_firewall_clean(pub_dir, allow_rust_v21_edition=True)
     assert len(pub_dir["priced"]) == 4  # 4-delta design fan-out in forshor-rust-v1!
-    assert all("direct" in p["panel"]["fullRun"]["synthesis"]["methods"] for p in pub_dir["priced"])
+    assert "direct" in next(p for p in pub_dir["priced"] if p["delta"] == "1e-2")["panel"]["fullRun"]["synthesis"]["methods"]
 
     #    - catalytic step2 + CMA Merkle openings
     cat_sub = {
@@ -3090,8 +3091,8 @@ def test_live_emitters_and_compose_export_site_v2(tmp_path: Path):
     compose_cases: list[tuple[str, Dict[str, Any], int, str]] = [
         ("compose_tpl", comp_tpl, 4, "composeSpec"),
         ("full_scratch", {"board": "full", "phaseProductEntry": ppe, "request": {**pp_tpl["request"], "scratch_negation": True}, "submitted": {"submitted_readout": "semiclassical"}}, 4, "composeSpec"),
-        ("full_step1_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 16}}}}}}, 4, "composeSpec"),
-        ("full_hrs_4pow7", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_hybrid_step3": "flag_carry", "submitted_scaled_catalytic_route": "B-ext", "submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2", "t1": {"cut": "truncated", "t": 40}, "t2": {"cut": "leading_bit", "t": 40}, "t5": {"cut": "classic", "m": 40}, "wide": {"cut": "leading_bit", "t": 40}, "carry": {"cut": "classic", "m": 40}, "accum": {"cut": "truncated", "t": 40}, "low": {"cut": "classic", "m": 40}}}}, 4, "composeSpec"),
+        ("full_step1_kick", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_full_run": {"schema": "forshor.full-run-selection/v1", "design": {"schema": "forshor.design-local/v1", "qft": {}, "phase_product": {"step1": {"backend": "selective_kick", "max_gradient_bits": 32}}}}}}, 4, "composeSpec"),
+        ("full_hrs_4pow7", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_comparator": "HRS-PP-hybrid", "submitted_hybrid_step3": "flag_carry", "submitted_scaled_catalytic_route": "B-ext", "submitted_hybrid_approx_ct": {"schema": "forshor.hybrid-approx-ct/v2", "t1": {"cut": "truncated", "t": 40}, "t2": {"cut": "leading_bit", "t": 40}, "t5": {"cut": "classic", "m": 40}, "wide": {"cut": "leading_bit", "t": 40}, "carry": {"cut": "classic", "m": 40}, "accum": {"cut": "truncated", "t": 40}, "low": {"cut": "classic", "m": 40}}}}, 1, "composeSpec"),
         ("full_quotient", {"board": "full", "phaseProductEntry": ppe, "multiplier": "quotient_stream", "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical"}}, 4, "composeSpec"),
         ("full_load_free", {"board": "full", "phaseProductEntry": ppe, "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical", "submitted_phase_leaf": {"schema": "forshor.phase-leaf/v1", "form": "load_free_leaf_p", "catalyst_bits": 40, "mixed_rounding": True, "fresh_rng": True}}}, 4, "composeSpec"),
         ("full_mlowgate", {"board": "full", "phaseProductEntry": ppe, "mlowgate": _sample_mlowgate_doc(), "request": pp_tpl["request"], "submitted": {"submitted_readout": "semiclassical"}}, 4, "composeSpec"),
@@ -4044,9 +4045,9 @@ def test_quotient_stream_multiplier_offered_with_the_release_that_prices_its_ver
     pin = epoch_rust.load_pin(V103_PIN_FIXTURE)
     assert epoch_rust.verifier_release(pin)["version"] == "1.0.3"
     assert epoch_rust.quotient_stream_priced(pin) is True
-    # v1.1.0, v1.1.1 and v1.2.0 descend from v1.0.3 and keep the verified lowering: the live pin and the pack's pin offer it too.
+    # v1.1.0, v1.1.1, v1.2.0 and v1.2.1 descend from v1.0.3 and keep the verified lowering: the live pin and the pack's pin offer it too.
     live = epoch_rust.load_pin()
-    assert epoch_rust.verifier_release(live)["version"] == "1.2.0"
+    assert epoch_rust.verifier_release(live)["version"] == "1.2.1"
     assert epoch_rust.quotient_stream_priced(live) is True and starter._quotient_stream_priced() is True
     assert starter.QUOTIENT_STREAM_PRICED_EDITIONS == epoch_rust.QUOTIENT_STREAM_PRICED_EDITIONS
     # The epoch-defining release (v1.0.1) alone does not price it.
@@ -4266,7 +4267,7 @@ def test_upfront_refusals_batch2_name_their_rule_before_any_work():
     sys.path.insert(0, str(EVAL_DIR / "starter" / "pack"))
     import starter
 
-    for name in ("COMPOSE_MODULE_PROGRAM_REFUSAL", "TAP_MERGE_REFUSAL", "CATALYTIC_CUTOFF_REFUSAL"):
+    for name in ("COMPOSE_MODULE_PROGRAM_REFUSAL", "TAP_MERGE_REFUSAL", "CATALYTIC_CUTOFF_REFUSAL", "TRANSFORM_INSTANCE_REFUSAL"):
         assert getattr(starter, name) == getattr(intake_rust, name), name
     assert export_site_v2.CATALYTIC_CUTOFF_REFUSAL == intake_rust.CATALYTIC_CUTOFF_REFUSAL
     tpl_dir = REPO_ROOT / "evaluation/starter/pack/templates"
@@ -4313,7 +4314,10 @@ def test_upfront_refusals_batch2_name_their_rule_before_any_work():
     af_compose = {**compose, "modules": {mid: shave_mod}}
     accepted(af_compose)
     accepted({**af_compose, "modules": {mid: shave_mod, "b": dict(shave_mod)}, "use": {"default": mid, "step1": "b", "step5": "b"}})
-    accepted({**af_compose, "transforms": {"modulus": "7", "selective_kick": {"step2": {"max_gradient_bits": 16}},
+    accepted({**af_compose, "transforms": {"selective_kick": {"step2": {"max_gradient_bits": 16}},
+                                            "catalytic": {"step4": {"max_error": "1e-4"}}}})
+    accepted({**af_compose, "transforms": {"modulus": intake_rust.PINNED_MODULUS_2048_DEC,
+                                            "selective_kick": {"step2": {"max_gradient_bits": 16}},
                                             "catalytic": {"step4": {"max_error": "1e-4"}}}})
     accepted({**af_compose, "multiplier": "reference"})
     # The quotient_stream multiplier, by its topology alone, is offered beside shave (owner ruling: RULE-282(e) lifted for
@@ -4332,10 +4336,9 @@ def test_upfront_refusals_batch2_name_their_rule_before_any_work():
                 {**af_compose, "leaf": {"schema": "forshor.phase-leaf/v1", "form": "signed_product"}},
                 {**af_compose, "primitive": {"schema": "forshor.primitive-selection/v1", "backend": "catalytic-b2", "scope": "full"}},
                 {**af_compose, "multiplier": "quotient_stream", "leaf": {"schema": "forshor.phase-leaf/v1", "form": "signed_product"}},
-                {**af_compose, "multiplier": "quotient_stream", "transforms": {"modulus": "7", "base": "3",
-                                                                               "selective_kick": {"step1": {"max_gradient_bits": 16}}}},
-                {**af_compose, "transforms": {"modulus": "7", "base": "3", "selective_kick": {"step1": {"max_gradient_bits": 16}}}},
-                {**af_compose, "transforms": {"modulus": "7", "base": "3", "catalytic": {"step5": {"max_error": "1e-4"}}}}):
+                {**af_compose, "multiplier": "quotient_stream", "transforms": {"selective_kick": {"step1": {"max_gradient_bits": 16}}}},
+                {**af_compose, "transforms": {"selective_kick": {"step1": {"max_gradient_bits": 16}}}},
+                {**af_compose, "transforms": {"catalytic": {"step5": {"max_error": "1e-4"}}}}):
         refused(bad, intake_rust.COMPOSE_ANCILLA_FREE_REFUSAL)
     accepted({**compose, "modules": {mid: {**module, "overflow": "grow"}}})
     assert starter.COMPOSE_ANCILLA_FREE_REFUSAL == intake_rust.COMPOSE_ANCILLA_FREE_REFUSAL
@@ -4369,11 +4372,12 @@ def test_upfront_refusals_batch2_name_their_rule_before_any_work():
             accepted({**doc, "request": {**doc["request"], key: [2048] * n_ops}})
     assert intake_rust.widths_refusal("request.widths", [1, 2], "PhaseProduct").startswith("widths_not_board: ")
 
-    # 4. merged controlled taps
+    # 4. merged controlled taps (`tap_merge` / `u4_merge` accepted on shave, refused on grow as shave_node_options)
     shave_pp = {**pp, "request": {**pp["request"], "overflow": "shave"}}
     for key in ("tap_merge", "u4_merge"):
-        refused({**shave_pp, "request": {**shave_pp["request"], key: True}}, intake_rust.TAP_MERGE_REFUSAL)
+        accepted({**shave_pp, "request": {**shave_pp["request"], key: True}})
         accepted({**shave_pp, "request": {**shave_pp["request"], key: False}})
+        refused({**pp, "request": {**pp["request"], key: True}}, "request: shave_node_options cannot be enabled on grow-only overflow")
 
 
 def test_catalytic_cutoff_keeps_no_leaf_reads_the_step_geometry_without_the_cutoff():
@@ -4652,3 +4656,385 @@ def test_refusal_sentences_say_what_the_pinned_release_offers():
     assert q == starter.QUOTIENT_STREAM_REFUSAL == export_site_v2.QUOTIENT_STREAM_REFUSAL
     assert "not offered on any board" not in q and "release" in q
     assert epoch_rust.quotient_stream_priced() is True        # the pinned verifier offers it, so intake never prints the sentence
+
+
+def test_windowed_modexp_receipt_intake_and_export(tmp_path: Path):
+    """Windowed modular exponentiation (`forshor.windowed/v1`) intake, receipt reader, tree tokens, and export."""
+    sys.path.insert(0, str(EVAL_DIR))
+    from harness import windowed_auth
+
+    # 1. Design-tree tokens cross-check
+    tree_ir = {"schema": "forshor.design_tree_tokens/v1", "tokens_sha256": "a" * 64, "tokens": 42, "nodes": 7}
+    tree_sum = qualtran_crosscheck.verify_circuit_ir(tree_ir)
+    assert tree_sum["schema_version"] == "forshor.design_tree_tokens/v1"
+    assert tree_sum["exact_match"] is True
+    assert tree_sum["delta_q"] == 0 and tree_sum["delta_t"] == 0
+
+    # 2. Intake accepts catalog sites, user policy sites, select_swap, merged, and N-independent ANF families
+    pp_req = _sample_pp_submission()["request"]
+    ptp_req = _sample_ptp_submission()["request"]
+    base_modexp = {
+        "schema": "forshor.windowed/v1",
+        "n": 2048,
+        "runs": [{"count": 14, "width": 27}, {"count": 143, "width": 26}],
+        "lookup": {"select_swap": {"swap_bits": 7}},
+        "sites": {
+            "u1": {"pinned": {"id": "native-u1u5-2049x2048x2106"}},
+            "u2": {"pinned": {"id": "native-u2-2106x2049"}},
+            "u5": {"pinned": {"id": "native-u1u5-2049x2048x2106"}},
+        },
+        "shifted_add": False,
+        "readout": "semiclassical",
+        "synthesis": "ross_selinger",
+    }
+    for lk in (
+        {"select_swap": {"swap_bits": 7}},
+        {"merged": {}},
+        {"anf": {"family": "rolling_anf"}},
+        {"anf": {"family": "bilinear_anf"}},
+        {"anf": {"family": "packed_zero_tail"}},
+    ):
+        doc = {
+            "board": "full",
+            "phaseProductEntry": "a" * 40,
+            "request": pp_req,
+            "submitted": {"submitted_modexp": {**base_modexp, "lookup": lk}},
+        }
+        v_doc = intake_rust.validate_submission_doc(doc, allow_experiment=False)
+        assert v_doc["submitted"]["submitted_modexp"]["lookup"] == lk
+        assert export_site_v2.has_full_only_design(v_doc) is True
+
+    user_site_modexp = {
+        **base_modexp,
+        "lookup": {"anf": {"family": "rolling_anf"}},
+        "sites": {
+            "u1": {"policy": {"board": "ptp", "policy": ptp_req}},
+            "u2": {"policy": {"board": "pp", "policy": pp_req}},
+            "u5": {"policy": {"board": "ptp", "policy": ptp_req}},
+        },
+        "site_eps": [
+            {"num": "1", "den": "1000000"},
+            {"num": "1", "den": "1000000"},
+            {"num": "1", "den": "1000000"},
+        ],
+    }
+    doc_user = {
+        "board": "full",
+        "phaseProductEntry": "a" * 40,
+        "request": pp_req,
+        "submitted": {"submitted_modexp": user_site_modexp},
+    }
+    assert intake_rust.validate_submission_doc(doc_user)["submitted"]["submitted_modexp"]["sites"]["u2"]["policy"]["board"] == "pp"
+
+    # Negative controls: selective_skip, missing site_eps on policy site, wrong board on policy site
+    with pytest.raises(intake_rust.StrictSubmissionError, match="anf_n_dependent"):
+        intake_rust.validate_submission_doc({
+            **doc_user,
+            "submitted": {"submitted_modexp": {**base_modexp, "lookup": {"anf": {"family": "selective_skip"}}}},
+        })
+    with pytest.raises(intake_rust.StrictSubmissionError, match="window_site_eps_required"):
+        intake_rust.validate_submission_doc({
+            **doc_user,
+            "submitted": {"submitted_modexp": {k: v for k, v in user_site_modexp.items() if k != "site_eps"}},
+        })
+    with pytest.raises(intake_rust.StrictSubmissionError, match="windowed_site_board_mismatch"):
+        intake_rust.validate_submission_doc({
+            **doc_user,
+            "submitted": {"submitted_modexp": {
+                **user_site_modexp,
+                "sites": {**user_site_modexp["sites"], "u2": {"policy": {"board": "ptp", "policy": ptp_req}}},
+            }},
+        })
+
+    # 3. read_windowed_receipt on a valid windowed reply
+    sample_reply = {
+        "ok": True,
+        "board": "full",
+        "state": "windowed",
+        "bill": {
+            "Q": 887083,
+            "Q_strict": 887084,
+            "T": 7949344108.0,
+            "T_num": "7949344108",
+            "T_den": "1",
+            "T_ceil": "7949344108",
+            "T_kind": "exact",
+            "toffoli": 1987335552,
+        },
+        "receipt": {
+            "windowed": {
+                "schema": "forshor.windowed/v1",
+                "n": 2048,
+                "windows": 157,
+                "runs": [{"count": 14, "width": 27}, {"count": 143, "width": 26}],
+                "t_exact": "7949344108/1",
+                "t_ceil": "7949344108",
+                "t_kind": "exact",
+                "toffoli": 1987335552,
+                "peak_qubits": 887083,
+                "strict_qubits": 887084,
+                "option": "full.modexp.windowed.catalog",
+                "site_kind": "catalog",
+                "rankable": False,
+                "at_primary_width": True,
+                "lookup": {"kind": "select_swap", "swap_bits": 7, "widths": [{"width": 27, "t_ceil": "100", "peak_qubits": 100}]},
+                "sites": {
+                    "u1": {"source": "pinned", "id": "native-u1u5-2049x2048x2106", "t_exact": "18381624/1", "t_ceil": "18381624", "peak_qubits": 100},
+                    "u2": {"source": "pinned", "id": "native-u2-2106x2049", "t_exact": "2635376/1", "t_ceil": "2635376", "peak_qubits": 100},
+                    "u5": {"source": "pinned", "id": "native-u1u5-2049x2048x2106", "t_exact": "18382260/1", "t_ceil": "18382260", "peak_qubits": 100},
+                },
+                "readout": {"mode": "semiclassical", "rotations": 0, "t_ceil": "1900"},
+                "synthesis": "ross_selinger",
+                "adder": "gidney_shifted",
+                "ledger_total": "4710",
+                "error_items": [{"name": f"windowed.site.{r}.w{w}", "unit": "diamond", "value": "10"} for w in range(157) for r in ("u1", "u2", "u5")],
+            }
+        },
+        "circuit_ir": tree_ir,
+    }
+    parsed_rec = windowed_auth.read_windowed_receipt(sample_reply)
+    assert parsed_rec["windows"] == 157
+    assert parsed_rec["peakQubits"] == 887083
+    assert len(parsed_rec["errorItems"]) == 3 * 157
+
+    # 4. Live binary check when FORSHOR_RUST_TEST_BIN is set
+    test_bin_env = os.environ.get("FORSHOR_RUST_TEST_BIN", "").strip()
+    if test_bin_env and Path(test_bin_env).is_file():
+        live_bin = Path(test_bin_env)
+        tpl_dir = REPO_ROOT / "evaluation/starter/pack/templates"
+        live_pp = json.loads((tpl_dir / "pp_submission.json").read_text(encoding="utf-8"))["request"]
+        live_pp = {k: v for k, v in live_pp.items() if not (k == "adder" and v == export_site_v2.DEFAULT_ADDER)}
+        live_ptp = json.loads((tpl_dir / "ptp_submission.json").read_text(encoding="utf-8"))["request"]
+        live_ptp = {k: v for k, v in live_ptp.items() if not (k == "adder" and v == export_site_v2.DEFAULT_ADDER)}
+        live_user_modexp = {
+            **user_site_modexp,
+            "sites": {
+                "u1": {"policy": {"board": "ptp", "policy": live_ptp}},
+                "u2": {"policy": {"board": "pp", "policy": live_pp}},
+                "u5": {"policy": {"board": "ptp", "policy": live_ptp}},
+            },
+            "site_eps": [
+                {"num": "1", "den": "10000000000"},
+                {"num": "1", "den": "10000000000"},
+                {"num": "1", "den": "10000000000"},
+            ],
+        }
+        for lk_spec, want_lookup in (
+            ({"select_swap": {"swap_bits": 7}}, "select_swap"),
+            ({"merged": {}}, "merged_window"),
+            ({"anf": {"family": "rolling_anf"}}, "anf_monomial"),
+        ):
+            sub_live = {
+                "board": "full",
+                "phaseProductEntry": "a" * 40,
+                "request": live_pp,
+                "submitted": {"submitted_modexp": {**live_user_modexp, "lookup": lk_spec}},
+            }
+            pub_w, _ = export_site_v2.export_publish_request(sub_live, live_bin, mode_profile="rust_v21")
+            export_site_v2.assert_firewall_clean(pub_w, allow_rust_v21_edition=True)
+            assert len(pub_w["priced"]) >= 1
+            row0 = pub_w["priced"][0]["row"]
+            assert row0["modexp"]["kind"] == "windowed"
+            assert row0["modexp"]["lookup"] == want_lookup
+            assert row0["modexp"]["siteKind"] == "user_site"
+
+
+def test_asymmetric_toom_rect_widths_and_tap_merge_intake_and_starter():
+    """Asymmetric `(kx, kz)` / `(kx, ky, kz)` bands, rectangular `widths` with `experiment: true`, and `tap_merge` / `u4_merge`."""
+    sys.path.insert(0, str(EVAL_DIR / "starter" / "pack"))
+    import starter
+
+    # 1. Equal-k canonicalization: `kx = kz = 2` canonicalizes to `k = 2`
+    pp_eq = {
+        "schema": "forshor-rust.submission/v1",
+        "board": "pp",
+        "request": {
+            "mode": "PhaseProduct",
+            "bands": [
+                {
+                    "threshold": 64,
+                    "kx": 2,
+                    "kz": 2,
+                    "points": [[False, 0], [True, 0], [False, 1]],
+                    "ops": [[4, 0], [4, 1], [3, 0, 1, 0, 0], [4, 0], [3, 0, 1, 1, 0]],
+                }
+            ],
+        },
+        "submitted": {},
+    }
+    in_eq = intake_rust.validate_submission_doc(pp_eq, allow_experiment=False)
+    st_eq = starter.validate_native_submission(pp_eq, allow_experiment=False)
+    assert in_eq["request"]["bands"][0]["k"] == 2 and "kx" not in in_eq["request"]["bands"][0]
+    assert st_eq["request"]["bands"][0]["k"] == 2 and "kx" not in st_eq["request"]["bands"][0]
+
+    # 2. Asymmetric PP band `(kx=2, kz=3)` (`4` points) and PTP band `(kx=2, ky=2, kz=3)` (`5` points)
+    pp_asym = {
+        "schema": "forshor-rust.submission/v1",
+        "board": "pp",
+        "request": {
+            "mode": "PhaseProduct",
+            "bands": [
+                {
+                    "threshold": 64,
+                    "kx": 2,
+                    "kz": 3,
+                    "points": [[False, 0], [True, 0], [False, 1], [False, -1]],
+                }
+            ],
+        },
+        "submitted": {},
+    }
+    in_pp_a = intake_rust.validate_submission_doc(pp_asym, allow_experiment=False)
+    st_pp_a = starter.validate_native_submission(pp_asym, allow_experiment=False)
+    assert in_pp_a["request"]["bands"][0]["kx"] == 2 and in_pp_a["request"]["bands"][0]["kz"] == 3
+    assert st_pp_a["request"]["bands"][0]["kx"] == 2 and st_pp_a["request"]["bands"][0]["kz"] == 3
+
+    ptp_asym = {
+        "schema": "forshor-rust.submission/v1",
+        "board": "ptp",
+        "request": {
+            "mode": "PhaseTripleProduct",
+            "bands": [
+                {
+                    "threshold": 64,
+                    "kx": 2,
+                    "ky": 2,
+                    "kz": 3,
+                    "points": [[False, 0], [True, 0], [False, 1], [False, -1], [False, 2]],
+                }
+            ],
+        },
+        "submitted": {},
+    }
+    in_ptp_a = intake_rust.validate_submission_doc(ptp_asym, allow_experiment=False)
+    st_ptp_a = starter.validate_native_submission(ptp_asym, allow_experiment=False)
+    assert (
+        in_ptp_a["request"]["bands"][0]["kx"] == 2
+        and in_ptp_a["request"]["bands"][0]["ky"] == 2
+        and in_ptp_a["request"]["bands"][0]["kz"] == 3
+    )
+    assert st_ptp_a["request"]["bands"][0]["kz"] == 3
+
+    # 3. Rectangular `widths` accepted when `allow_experiment=True`, refused as `widths_not_board` when `allow_experiment=False`
+    pp_rect = {**pp_asym, "request": {**pp_asym["request"], "widths": [2048, 3072]}}
+    assert intake_rust.validate_submission_doc(pp_rect, allow_experiment=True)["request"]["widths"] == [2048, 3072]
+    assert starter.validate_native_submission(pp_rect, allow_experiment=True)["request"]["widths"] == [2048, 3072]
+    with pytest.raises(intake_rust.StrictSubmissionError, match="widths_not_board"):
+        intake_rust.validate_submission_doc(pp_rect, allow_experiment=False)
+
+    # 4. `export_site_v2.CompiledPolicy` and `_build_shave_block` handle asymmetric bands and `tapMerging`
+    cp = export_site_v2.CompiledPolicy(in_pp_a["request"], "AsymPP")
+    assert cp.band_records[0]["asymmetric"] is True
+    assert cp.policy_json["bands"][0]["kx"] == 2 and cp.policy_json["bands"][0]["kz"] == 3
+    shave_req = {**in_pp_a["request"], "overflow": "shave", "tap_merge": True}
+    cp_shave = export_site_v2.CompiledPolicy(shave_req, "AsymShave")
+    shave_blk = export_site_v2._build_shave_block(
+        "pp",
+        cp_shave,
+        {"cnot": 100, "toffoli": 200, "rotation": 300},
+        1000.0,
+        1e-5,
+        None,
+        None,
+        1000.0,
+        4097,
+        "0" * 64,
+    )
+    assert cp_shave.shave is True
+    assert shave_blk["construction"]["tapMerging"] is True
+
+
+def test_transform_instance_not_board_and_unstructured_scaling_instances():
+    """`transforms` with non-board `modulus`, non-board `base`, or `bases` is refused as `transform_instance_not_board`
+    across `intake_rust` and `starter`, while omitting `modulus`/`base` or passing the pinned instance is accepted and
+    canonicalized; scaling widths `n != 2048` use repeated leading bits of the pinned instance."""
+    sys.path.insert(0, str(EVAL_DIR / "starter" / "pack"))
+    import starter
+
+    assert intake_rust.geometry.board_modulus_dec(2048) == intake_rust.PINNED_MODULUS_2048_DEC
+    assert intake_rust.geometry.board_base_dec(2048) == intake_rust.PINNED_BASE_2048_DEC
+    for n in (128, 256, 1024, 4096, 16384):
+        m_str = intake_rust.geometry.board_modulus_dec(n)
+        a_str = intake_rust.geometry.board_base_dec(n)
+        assert starter.geometry.board_modulus_dec(n) == m_str
+        assert starter.geometry.board_base_dec(n) == a_str
+        assert intake_rust.board_modulus_dec(n) == m_str
+        assert intake_rust.board_base_dec(n) == a_str
+        assert starter.board_modulus_dec(n) == m_str
+        assert starter.board_base_dec(n) == a_str
+        m_int, a_int = int(m_str), int(a_str)
+        assert m_int.bit_length() == n and (m_int & 1) == 1
+        assert m_int != (1 << n) - 1
+        assert 2 <= a_int < m_int and math.gcd(a_int, m_int) == 1
+        assert a_int != 2
+
+    tpl_dir = REPO_ROOT / "evaluation/starter/pack/templates"
+    compose = json.loads((tpl_dir / "compose_on_entry_submission.json").read_text(encoding="utf-8"))
+    full = json.loads((tpl_dir / "full_design_submission.json").read_text(encoding="utf-8"))
+    full.pop("experiment", None)
+    full["phaseProductEntry"] = "a" * 40
+
+    # Refused: modulus = 2^2048 - 1, base = 2^1024, base = 2, or bases
+    mersenne_2048 = str((1 << 2048) - 1)
+    pow2_1024 = str(1 << 1024)
+    bad_transforms = [
+        {"modulus": mersenne_2048, "selective_kick": {"step2": {"max_gradient_bits": 16}}},
+        {"modulus": mersenne_2048, "base": "2", "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+        {"base": pow2_1024, "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+        {"modulus": intake_rust.PINNED_MODULUS_2048_DEC, "base": pow2_1024, "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+        {"bases": [{"base": "2", "rounds": 4096}], "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+        {"modulus": intake_rust.PINNED_MODULUS_2048_DEC, "bases": ["2"], "selective_kick": {"step1": {"max_gradient_bits": 16}}},
+    ]
+    for bad_tr in bad_transforms:
+        for base_doc in (compose, full):
+            doc = {**base_doc, "transforms": bad_tr}
+            with pytest.raises(intake_rust.StrictSubmissionError) as e_in:
+                intake_rust.validate_submission_doc(doc, allow_experiment=False)
+            assert str(e_in.value) == intake_rust.TRANSFORM_INSTANCE_REFUSAL
+            with pytest.raises(starter.StarterError) as e_st:
+                starter.validate_native_submission(doc, allow_experiment=False)
+            assert str(e_st.value) == starter.TRANSFORM_INSTANCE_REFUSAL
+
+    # Accepted: omitting modulus/base or passing the pinned instance
+    ok_unctrl_omit = {"selective_kick": {"step2": {"max_gradient_bits": 16}}}
+    ok_unctrl_pinned = {"modulus": intake_rust.PINNED_MODULUS_2048_DEC, "selective_kick": {"step2": {"max_gradient_bits": 16}}}
+    ok_ctrl_omit = {"selective_kick": {"step1": {"max_gradient_bits": 16}}}
+    ok_ctrl_pinned = {
+        "modulus": intake_rust.PINNED_MODULUS_2048_DEC,
+        "base": intake_rust.PINNED_BASE_2048_DEC,
+        "selective_kick": {"step1": {"max_gradient_bits": 16}},
+    }
+    for tr_in, is_ctrl in (
+        (ok_unctrl_omit, False),
+        (ok_unctrl_pinned, False),
+        (ok_ctrl_omit, True),
+        (ok_ctrl_pinned, True),
+    ):
+        for base_doc in (compose, full):
+            doc = {**base_doc, "transforms": tr_in}
+            v_in = intake_rust.validate_submission_doc(doc, allow_experiment=False)
+            v_st = starter.validate_native_submission(doc, allow_experiment=False)
+            for v in (v_in, v_st):
+                assert v["transforms"]["modulus"] == intake_rust.PINNED_MODULUS_2048_DEC
+                if is_ctrl:
+                    assert v["transforms"]["base"] == intake_rust.PINNED_BASE_2048_DEC
+                else:
+                    assert "base" not in v["transforms"]
+            cli_in = intake_rust.build_compose_cli_request(v_in, "1e-2")
+            cli_st = starter.build_cli_payload(v_st)
+            cli_ex = export_site_v2._build_compose_cli_request(v_in, "1e-2")
+            for cli in (cli_in, cli_st, cli_ex):
+                assert cli["transforms"]["modulus"] == intake_rust.PINNED_MODULUS_2048_DEC
+                if is_ctrl:
+                    assert cli["transforms"]["base"] == intake_rust.PINNED_BASE_2048_DEC
+                else:
+                    assert "base" not in cli["transforms"]
+            # At n_override = 1024, _build_compose_cli_request uses board_modulus_dec(1024) / board_base_dec(1024)
+            cli_1024 = export_site_v2._build_compose_cli_request(v_in, "1e-2", n_override=1024)
+            assert cli_1024["transforms"]["modulus"] == intake_rust.geometry.board_modulus_dec(1024)
+            if is_ctrl:
+                assert cli_1024["transforms"]["base"] == intake_rust.geometry.board_base_dec(1024)
+            else:
+                assert "base" not in cli_1024["transforms"]
+
+

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -21,6 +22,65 @@ PRIMARY_SCRATCH: int = 2 * PRIMARY_N + SCRATCH_EXTRA
 LEGACY_BOARD_ROUNDS: int = 4095
 TOP_BOARD_ROUNDS: int = 4096
 PRODUCT_ARITY: dict[str, int] = {"pp": 2, "ptp": 3}
+
+_PINNED_MODULUS_2048_HEX = (
+    "9d07bee21f9556cc2f65685c896c833c653dd8ac68daaab5853b54bf62e92cfb"
+    "22f65a2a989b5427d7af795a40cba79e4539567cc010e3505e0b0c8ebbc967ea"
+    "e5e507739c1b22467f8525138aa97cd11273714b1bcd311a4df3c63d6eb0e5f7"
+    "f775d2541d70f52c55beda6d11057c8d75116b5ad29503b9270e159039430dff"
+    "546cf9f6fa33e4698b4b7ef9313cdfec29caae7a8d165eb03bdda329ea985a9c"
+    "47ca4b8eb03e7b7c3d68799ec6f98f7651f8d501c9327208e95229cd0863604a"
+    "4ce866c4d447fb9b5f3beb5bea23c781e37b48c27b2db088106d178b65c5be69"
+    "ead57085a37e0d4c6dc89279211de5b98ee2c9eee8a09a82c74e6093c9a2f51b"
+)
+_PINNED_BASE_2048_HEX = (
+    "448cafb4216627dd0f8d0faefa43d318a85e1a2fd5cde418b2052b0e0f640387"
+    "0ca485430b71dfdf6d661b2c1e4ae7ae1c22139122ef21610462725b06858fe0"
+    "3450b6b7a8f84bb7a635a281be99bc18ce175155466575453d546bb4b854a038"
+    "a082e11930103f444de39aa635af8fb82eed13834c291a64502e603c6ad64ac9"
+    "6f35e7f2ef8cc738bcba4e131b17ccaa083de33288625bb3e08b21476dea2002"
+    "6dcdda79134194545a522203d4b13ee097c8d50f95af5769ac3067d8fecb8b43"
+    "04860ffbc8984fd34eb15893f2b187ce7a7e245b574a0d010e36128421f12d80"
+    "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c"
+)
+PINNED_MODULUS_2048_INT = int(_PINNED_MODULUS_2048_HEX, 16)
+PINNED_BASE_2048_INT = int(_PINNED_BASE_2048_HEX, 16)
+PINNED_MODULUS_2048_DEC = str(PINNED_MODULUS_2048_INT)
+PINNED_BASE_2048_DEC = str(PINNED_BASE_2048_INT)
+
+
+def board_modulus_dec(n: int = PRIMARY_N) -> str:
+    """Return the decimal modulus string for width `n` (pinned instance at 2048; repeated leading bits forced odd elsewhere)."""
+    enable_big_ints()
+    if n == PRIMARY_N:
+        return PINNED_MODULUS_2048_DEC
+    value = 0
+    have = 0
+    while have < n:
+        take = min(n - have, PRIMARY_N)
+        value = (value << take) | (PINNED_MODULUS_2048_INT >> (PRIMARY_N - take))
+        have += take
+    return str(value | 1)
+
+
+def board_base_dec(n: int = PRIMARY_N) -> str:
+    """Return the decimal base string for width `n` (pinned base at 2048; repeated leading n-1 bits coprime to modulus elsewhere)."""
+    enable_big_ints()
+    if n == PRIMARY_N:
+        return PINNED_BASE_2048_DEC
+    mod_n = int(board_modulus_dec(n))
+    target_bits = max(1, n - 1)
+    a = 0
+    have = 0
+    while have < target_bits:
+        take = min(target_bits - have, PRIMARY_N)
+        a = (a << take) | (PINNED_BASE_2048_INT >> (PRIMARY_N - take))
+        have += take
+    if a < 2:
+        a = 2
+    while math.gcd(a, mod_n) != 1:
+        a += 1
+    return str(a)
 
 _RULES_CACHE: dict[str, dict[str, Any]] | None = None
 _GEOMETRY_CACHE: dict[tuple[str, int], dict[str, Any]] = {}
@@ -108,13 +168,19 @@ def _default_binary() -> Path | None:
     return None
 
 
+def check_n(n: Any) -> int:
+    """Validate that `n` is an integer in `[MIN_N, MAX_N]`, raising `WidthRefused` otherwise."""
+    if type(n) is not int or not (MIN_N <= n <= MAX_N):
+        raise WidthRefused(refusal_for("width_out_of_range"))
+    return n
+
+
 def geometry(n: int, *, binary: Path | None = None) -> dict[str, Any]:
     """Return the order-finding geometry for bit width `n` (`{"board": "geometry", "n": n}`).
 
     Raises `WidthRefused` with the `width_out_of_range` refusal object when `n` is outside `[128, 16384]`.
     """
-    if type(n) is not int or not (MIN_N <= n <= MAX_N):
-        raise WidthRefused(refusal_for("width_out_of_range"))
+    check_n(n)
     bin_path = Path(binary) if _is_exec_file(binary) else _default_binary()
     if bin_path is not None:
         key = (str(bin_path.resolve()), n)

@@ -82,8 +82,16 @@ _PINNED_BASE_2048_HEX = (
     "04860ffbc8984fd34eb15893f2b187ce7a7e245b574a0d010e36128421f12d80"
     "2b63f5f10144ac9506b13f3ae520bbcf4b2b564137a2636079ba188077494d7c"
 )
-PINNED_MODULUS_2048_DEC = str(int(_PINNED_MODULUS_2048_HEX, 16))
-PINNED_BASE_2048_DEC = str(int(_PINNED_BASE_2048_HEX, 16))
+PINNED_MODULUS_2048_DEC = geometry.PINNED_MODULUS_2048_DEC
+PINNED_BASE_2048_DEC = geometry.PINNED_BASE_2048_DEC
+
+
+def board_modulus_dec(n: int = geometry.PRIMARY_N) -> str:
+    return geometry.board_modulus_dec(n)
+
+
+def board_base_dec(n: int = geometry.PRIMARY_N) -> str:
+    return geometry.board_base_dec(n)
 
 _HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -188,7 +196,7 @@ _AF_COMPOSE_KEYS = frozenset({
     "use", "readout", "power_order", "synthesis", "pool_ppb", "shares_ppb", "limit_ppb", "sizes", "plan_sha256", "fourier",
     "transforms", "leaf", "multiplier",
 })
-_AF_MODULE_KEYS = frozenset({"mode", "bands", "exact_widths", "overflow", "scratch_negation", "sliced_add"})
+_AF_MODULE_KEYS = frozenset({"mode", "bands", "exact_widths", "overflow", "scratch_negation", "sliced_add", "tap_merge", "u4_merge"})
 _AF_TRANSFORM_KEYS = frozenset({"modulus", "selective_kick", "catalytic"})
 _AF_UNCONTROLLED_STEPS = frozenset({"step2", "step4"})
 # The multipliers an ancilla-free composed design may name, by topology alone (no profile): the reference multiplier and
@@ -197,6 +205,10 @@ _AF_MULTIPLIERS = frozenset({"reference", "quotient_stream", "quotientStream"})
 TAP_MERGE_REFUSAL = (
     "tap_merge_not_offered: merged controlled taps (tap_merge or u4_merge set to true) are not offered on any board; the published "
     "ancilla-free construction has one controlled tap per site (tapMerging false); remove tap_merge and u4_merge or set them to false"
+)
+TRANSFORM_INSTANCE_REFUSAL = (
+    "transform_instance_not_board: order-finding transforms are priced at the board's pinned instance (RULE-273); "
+    "omit modulus, base and bases from transforms, or set modulus and base to the board's pinned instance"
 )
 NOT_PRICED_CODE = "not_priced"
 # Result states that carry no complete price: never verified, archived or published.
@@ -306,8 +318,8 @@ ALLOWED_REQUEST_KEYS = frozenset({
     "ptp_squarer_a2z",
 })
 ALLOWED_MODULE_OVERLAY_KEYS = frozenset({"leaf_method", "max_error", "max_leaf_bits", "rest"})
-ALLOWED_BAND_KEYS = frozenset({"threshold", "k", "points", "ops", "inv_cert"})
-REQUIRED_BAND_KEYS = frozenset({"threshold", "k", "points", "ops"})
+ALLOWED_BAND_KEYS = frozenset({"threshold", "k", "kx", "ky", "kz", "points", "ops", "inv_cert"})
+REQUIRED_BAND_KEYS = frozenset({"threshold", "points"})
 ALLOWED_INV_CERT_KEYS = frozenset({"inv_t_flat", "scale_d"})
 ALLOWED_SLICE_POLICY_KEYS = frozenset({
     "name",
@@ -329,6 +341,7 @@ ALLOWED_SUBMITTED_KEYS = frozenset({
     "submitted_phase_leaf",
     "submitted_primitive",
     "submitted_aqft_driver",
+    "submitted_modexp",
 })
 ALLOWED_SUBMITTED_KEYS_PRODUCT = frozenset({
     "submitted_readout",
@@ -566,10 +579,15 @@ def _validate_tree_wire(tree: Any, bands: List[Dict[str, Any]], *, mode: str = "
             b_idx, m_cnt = tree[pos + 1], tree[pos + 2]
             if b_idx < 0 or b_idx >= len(bands):
                 raise StrictSubmissionError(f"{where} node band index {b_idx} out of range 0..{len(bands) - 1}")
-            k = bands[b_idx]["k"]
-            expected = (3 * k - 2) if mode == "PhaseTripleProduct" else (2 * k - 1)
+            b_rec = bands[b_idx]
+            if "k" in b_rec and b_rec["k"] is not None:
+                k = b_rec["k"]
+                expected = (3 * k - 2) if mode == "PhaseTripleProduct" else (2 * k - 1)
+            else:
+                kx, ky, kz = b_rec["kx"], b_rec.get("ky", b_rec["kx"]), b_rec["kz"]
+                expected = (kx + ky + kz - 2) if mode == "PhaseTripleProduct" else (kx + kz - 1)
             if m_cnt != expected:
-                raise StrictSubmissionError(f"{where} node child count {m_cnt} != {expected} for {mode} k={k}")
+                raise StrictSubmissionError(f"{where} node child count {m_cnt} != {expected} for {mode} band {b_idx}")
             pos += 3
             pending = pending - 1 + m_cnt
         else:
@@ -790,16 +808,36 @@ def _validate_bands(raw_bands: List[Any], mode: str, where: str) -> List[Dict[st
                 f"{where} thresholds must strictly decrease ({threshold} after {prev_t})"
             )
         prev_t = threshold
-        k = _require_strict_int(b["k"], f"{b_where}.k")
-        if not (MIN_ARITY <= k <= MAX_ARITY):
-            raise StrictSubmissionError(f"{b_where}.k={k} out of range {MIN_ARITY}..{MAX_ARITY}")
+        triple = mode == "PhaseTripleProduct"
+        k_val = b.get("k")
+        kx_val = b.get("kx")
+        ky_val = b.get("ky")
+        kz_val = b.get("kz")
+        if k_val is None and kx_val is None and ky_val is None and kz_val is None:
+            raise StrictSubmissionError(f"{b_where} missing required key(s): ['k']")
+        if not triple and ky_val is not None:
+            raise StrictSubmissionError(f"{b_where}.ky is not allowed on PhaseProduct")
+        for rname, rval in (("k", k_val), ("kx", kx_val), ("ky", ky_val), ("kz", kz_val)):
+            if rval is not None:
+                rv = _require_strict_int(rval, f"{b_where}.{rname}")
+                if not (MIN_ARITY <= rv <= MAX_ARITY):
+                    raise StrictSubmissionError(f"{b_where}.{rname}={rv} out of range {MIN_ARITY}..{MAX_ARITY}")
+        rx = kx_val if kx_val is not None else k_val
+        rz = kz_val if kz_val is not None else k_val
+        ry = (ky_val if ky_val is not None else k_val) if triple else rx
+        if rx is None or rz is None or (triple and ry is None):
+            raise StrictSubmissionError(f"{b_where}: must specify 'k' or per-side radices ('kx', 'kz' on PP; 'kx', 'ky', 'kz' on PTP)")
+        asymmetric = (not (rx == ry == rz)) if triple else (rx != rz)
+        if not asymmetric and k_val is not None and rx != k_val:
+            raise StrictSubmissionError(f"{b_where}: conflicting k={k_val} and kx={rx}")
+        k_max = max(rx, ry, rz) if triple else max(rx, rz)
         pts = b["points"]
         if not isinstance(pts, list) or not pts:
             raise StrictSubmissionError(f"{b_where}.points must be a non-empty list")
-        expected_pts = (3 * k - 2) if mode == "PhaseTripleProduct" else (2 * k - 1)
+        expected_pts = (rx + ry + rz - 2) if triple else (rx + rz - 1)
         if len(pts) != expected_pts:
             raise StrictSubmissionError(
-                f"{b_where}.points length {len(pts)} != expected {expected_pts} for {mode} k={k}"
+                f"{b_where}.points length {len(pts)} != expected {expected_pts} for {mode}"
             )
         norm_pts: List[List[Any]] = []
         seen_pts = set()
@@ -810,21 +848,34 @@ def _validate_bands(raw_bands: List[Any], mode: str, where: str) -> List[Dict[st
                 raise StrictSubmissionError(f"{b_where}.points[{j}]: duplicate evaluation point {np!r}")
             seen_pts.add(norm_key)
             norm_pts.append(np)
-        ops = b["ops"]
-        if not isinstance(ops, list) or not (1 <= len(ops) <= 65536):
-            raise StrictSubmissionError(f"{b_where}.ops must contain 1 to 65536 operations")
-        total_ops += len(ops)
-        if total_ops > MAX_COMBINED_BAND_OPS:
-            raise StrictSubmissionError(
-                f"{where}: combined ops count {total_ops} exceeds limit {MAX_COMBINED_BAND_OPS}"
-            )
-        norm_ops = [_validate_op(op, k, f"{b_where}.ops[{j}]") for j, op in enumerate(ops)]
-        pp_cnt = sum(1 for op in norm_ops if op[0] == 4)
-        if pp_cnt != expected_pts:
-            raise StrictSubmissionError(
-                f"{b_where}.ops has {pp_cnt} phaseProduct checkpoint(s), expected {expected_pts}"
-            )
-        band_out: Dict[str, Any] = {"threshold": threshold, "k": k, "points": norm_pts, "ops": norm_ops}
+        if "ops" in b and b["ops"] is not None:
+            ops = b["ops"]
+            if not isinstance(ops, list) or (not asymmetric and not (1 <= len(ops) <= 65536)) or (asymmetric and len(ops) > 65536):
+                raise StrictSubmissionError(f"{b_where}.ops must contain 1 to 65536 operations")
+            total_ops += len(ops)
+            if total_ops > MAX_COMBINED_BAND_OPS:
+                raise StrictSubmissionError(
+                    f"{where}: combined ops count {total_ops} exceeds limit {MAX_COMBINED_BAND_OPS}"
+                )
+            norm_ops = [_validate_op(op, k_max, f"{b_where}.ops[{j}]") for j, op in enumerate(ops)]
+            if norm_ops:
+                pp_cnt = sum(1 for op in norm_ops if op[0] == 4)
+                if pp_cnt != expected_pts:
+                    raise StrictSubmissionError(
+                        f"{b_where}.ops has {pp_cnt} phaseProduct checkpoint(s), expected {expected_pts}"
+                    )
+        elif asymmetric:
+            norm_ops = []
+        else:
+            raise StrictSubmissionError(f"{b_where} missing required key(s): ['ops']")
+        if asymmetric:
+            band_out: Dict[str, Any] = {"threshold": threshold, "kx": rx, "kz": rz, "points": norm_pts}
+            if triple:
+                band_out["ky"] = ry
+            if norm_ops:
+                band_out["ops"] = norm_ops
+        else:
+            band_out = {"threshold": threshold, "k": rx, "points": norm_pts, "ops": norm_ops}
         if "inv_cert" in b:
             band_out["inv_cert"] = _validate_inv_cert(b["inv_cert"], expected_pts, f"{b_where}.inv_cert")
         norm_bands.append(band_out)
@@ -955,7 +1006,7 @@ def _validate_request_object(
                 if not (1 <= wi <= MAX_ROOT_WIDTH):
                     raise StrictSubmissionError(f"{where}.{w_key}[{j}]: width {wi} out of range 1..{MAX_ROOT_WIDTH}")
                 norm_ws.append(wi)
-            if norm_ws != [BOARD_OPERAND_WIDTH] * want_len:
+            if allow_module_overlays and norm_ws != [BOARD_OPERAND_WIDTH] * want_len:
                 raise StrictSubmissionError(widths_refusal(f"{where}.{w_key}", norm_ws, mode))
             norm_req[w_key] = norm_ws
 
@@ -964,8 +1015,6 @@ def _validate_request_object(
     u4_m = _require_strict_bool(req["u4_merge"], f"{where}.u4_merge") if "u4_merge" in req else None
     if tap_m is not None and u4_m is not None and tap_m != u4_m:
         raise StrictSubmissionError(f"{where}: conflicting_tap_merge between tap_merge and u4_merge")
-    if tap_m or u4_m:
-        raise StrictSubmissionError(TAP_MERGE_REFUSAL)
     if tap_m is not None:
         norm_req["tap_merge"] = tap_m
     if u4_m is not None:
@@ -1486,11 +1535,17 @@ def _validate_fourier_choice(choice: Any, where: str) -> Dict[str, Any]:
         else:
             raise StrictSubmissionError(f"{where}.choice: unsupported Fourier choice {ch!r}")
         return dict(c)
-    q = _check_keys(choice, frozenset({"backend", "target", "max_error", "rotation_backend"}), where)
+    q = _check_keys(
+        choice,
+        frozenset({"backend", "target", "max_error", "rotation_backend", "expander_cert"}),
+        where,
+    )
     if ("backend" in q) != ("target" in q):
         raise StrictSubmissionError(f"{where}: must specify backend and target together")
-    if "backend" in q and q["backend"] not in ("ross_selinger", "catalytic"):
+    if "backend" in q and q["backend"] not in ("ross_selinger", "catalytic", "mb_linear_a", "mb_linear_b"):
         raise StrictSubmissionError(f"{where}.backend: unsupported {q['backend']!r}")
+    if "expander_cert" in q and q.get("backend") != "mb_linear_b":
+        raise StrictSubmissionError(f"{where}.expander_cert: only allowed when backend is 'mb_linear_b'")
     if "target" in q and q["target"] not in ("exact", "approximate"):
         raise StrictSubmissionError(f"{where}.target: unsupported {q['target']!r}")
     if q.get("target") == "approximate":
@@ -1502,11 +1557,25 @@ def _validate_fourier_choice(choice: Any, where: str) -> Dict[str, Any]:
     return dict(q)
 
 
-def _validate_transforms(tr: Any, where: str, *, provider_active: bool) -> Dict[str, Any]:
+def _validate_transforms(
+    tr: Any,
+    where: str,
+    *,
+    provider_active: bool,
+    primary_n: int = BOARD_OPERAND_WIDTH,
+    allow_legacy_v110: bool = False,
+) -> Dict[str, Any]:
     obj = _check_keys(tr, frozenset({"modulus", "base", "bases", "selective_kick", "catalytic"}), where)
-    if "base" in obj and "bases" in obj:
-        raise StrictSubmissionError(f"{where}: conflicting_bases (cannot set both 'base' and 'bases')")
-    mod_n = _parse_positive_int_like(obj.get("modulus"), f"{where}.modulus")
+    if "bases" in obj:
+        raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
+    want_mod_str = board_modulus_dec(primary_n)
+    want_mod = int(want_mod_str)
+    if "modulus" in obj:
+        mod_n = _parse_positive_int_like(obj["modulus"], f"{where}.modulus")
+        if mod_n != want_mod and not allow_legacy_v110:
+            raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
+    else:
+        mod_n = want_mod
     has_kick = "selective_kick" in obj
     max_bits = MAX_MODULUS_BITS if has_kick else MAX_MODULUS_BITS
     if (mod_n & 1) == 0 or mod_n.bit_length() < 2 or mod_n.bit_length() > max_bits:
@@ -1544,16 +1613,26 @@ def _validate_transforms(tr: Any, where: str, *, provider_active: bool) -> Dict[
                         raise StrictSubmissionError(f"{where}.catalytic.{site}.max_leaf_bits: catalytic_cutoff must be >= 1")
     if not selected_sites:
         raise StrictSubmissionError(f"{where}: empty_transform")
-    has_base = ("base" in obj) or ("bases" in obj)
-    if controlled != has_base:
+    if "base" in obj:
+        if not controlled:
+            raise StrictSubmissionError(
+                f"{where}: transform_base_scope (controlled step1/step5 requires base/bases; uncontrolled steps forbid base/bases)"
+            )
+        a = _parse_positive_int_like(obj["base"], f"{where}.base")
+        if a != int(board_base_dec(primary_n)) and not allow_legacy_v110:
+            raise StrictSubmissionError(TRANSFORM_INSTANCE_REFUSAL)
+        if a <= 1 or a >= mod_n or math.gcd(a, mod_n) != 1:
+            raise StrictSubmissionError(f"{where}.base: transform_base must satisfy 1 < base < modulus and gcd(base, modulus) == 1")
+    elif controlled and allow_legacy_v110:
         raise StrictSubmissionError(
             f"{where}: transform_base_scope (controlled step1/step5 requires base/bases; uncontrolled steps forbid base/bases)"
         )
-    if "base" in obj:
-        a = _parse_positive_int_like(obj["base"], f"{where}.base")
-        if a <= 1 or a >= mod_n or math.gcd(a, mod_n) != 1:
-            raise StrictSubmissionError(f"{where}.base: transform_base must satisfy 1 < base < modulus and gcd(base, modulus) == 1")
-    return dict(obj)
+    out = dict(obj)
+    if not allow_legacy_v110 or "modulus" not in out:
+        out["modulus"] = want_mod_str
+    if controlled and (not allow_legacy_v110 or "base" not in out):
+        out["base"] = board_base_dec(primary_n)
+    return out
 
 
 def _validate_sizes(sizes: Any, where: str, *, allow_legacy_v110: bool = False) -> List[Dict[str, Any]]:
@@ -1752,7 +1831,142 @@ def _validate_submitted_object(
                     else:
                         raise StrictSubmissionError(f"design.phase_product.{step_name}.backend: unsupported {bk!r}")
 
+    if "submitted_modexp" in submitted:
+        _validate_windowed_modexp(submitted["submitted_modexp"], "submitted.submitted_modexp")
+
     return dict(submitted)
+
+
+WINDOWED_SCHEMA = "forshor.windowed/v1"
+WINDOWED_ANF_FAMILIES = frozenset({
+    "unary_shared", "select_swap", "rolling_anf", "bilinear_anf", "packed_zero_tail",
+    "selective_skip",
+})
+WINDOWED_READOUTS = frozenset({"semiclassical", "coherent"})
+WINDOWED_SYNTHESES = frozenset({"ross_selinger", "fallback", "mixed_fallback"})
+WINDOWED_PINNED_IDS = frozenset({
+    "native", "native-u2-2106x2049", "shaved-pp", "shaved-tree-pp",
+    "native-u1u5-2049x2048x2106", "ptp21", "p01-roster",
+})
+
+
+def _validate_exact_rat(val: Any, where: str) -> Dict[str, str]:
+    obj = _check_keys(val, frozenset({"num", "den"}), where)
+    if set(obj.keys()) != {"num", "den"}:
+        raise StrictSubmissionError(f"{where} must have 'num' and 'den'")
+    num_s = obj["num"]
+    den_s = obj["den"]
+    if not isinstance(num_s, str) or not re.fullmatch(r"^(0|[1-9][0-9]{0,309})$", num_s):
+        raise StrictSubmissionError(f"{where}.num must be a non-negative decimal integer string")
+    if not isinstance(den_s, str) or not re.fullmatch(r"^[1-9][0-9]{0,309}$", den_s):
+        raise StrictSubmissionError(f"{where}.den must be a positive decimal integer string")
+    return {"num": num_s, "den": den_s}
+
+
+def _validate_windowed_modexp(modexp: Any, where: str) -> Dict[str, Any]:
+    obj = _check_keys(
+        modexp,
+        frozenset({
+            "schema", "n", "runs", "lookup", "sites", "shifted_add",
+            "readout", "synthesis", "site_eps", "readout_eps",
+        }),
+        where,
+    )
+    req_keys = {"schema", "n", "runs", "lookup", "sites", "shifted_add", "readout", "synthesis"}
+    missing = sorted(req_keys - set(obj.keys()))
+    if missing:
+        raise StrictSubmissionError(f"{where} missing required key(s): {missing}")
+    if obj["schema"] != WINDOWED_SCHEMA:
+        raise StrictSubmissionError(f"{where}.schema must be {WINDOWED_SCHEMA!r}")
+    n_val = _require_strict_int(obj["n"], f"{where}.n")
+    if not (128 <= n_val <= 16384):
+        raise StrictSubmissionError(f"{where}.n={n_val} out of range 128..16384")
+    runs = obj["runs"]
+    if not isinstance(runs, list) or not (1 <= len(runs) <= MAX_POLICY_BANDS):
+        raise StrictSubmissionError(f"{where}.runs must be a non-empty list")
+    for idx, r in enumerate(runs):
+        r_obj = _check_keys(r, frozenset({"count", "width"}), f"{where}.runs[{idx}]")
+        if set(r_obj.keys()) != {"count", "width"}:
+            raise StrictSubmissionError(f"{where}.runs[{idx}] requires 'count' and 'width'")
+        c = _require_strict_int(r_obj["count"], f"{where}.runs[{idx}].count")
+        w = _require_strict_int(r_obj["width"], f"{where}.runs[{idx}].width")
+        if c < 1 or w < 1 or w > 255:
+            raise StrictSubmissionError(f"{where}.runs[{idx}] invalid count/width ({c}, {w})")
+
+    lk = obj["lookup"]
+    if not isinstance(lk, dict) or len(lk) != 1:
+        raise StrictSubmissionError(f"{where}.lookup must be a single-key enum object")
+    if "select_swap" in lk:
+        ss = _check_keys(lk["select_swap"], frozenset({"swap_bits"}), f"{where}.lookup.select_swap")
+        if "swap_bits" not in ss:
+            raise StrictSubmissionError(f"{where}.lookup.select_swap requires 'swap_bits'")
+        sb = _require_strict_int(ss["swap_bits"], f"{where}.lookup.select_swap.swap_bits")
+        if not (0 <= sb <= 32):
+            raise StrictSubmissionError(f"{where}.lookup.select_swap.swap_bits out of range")
+    elif "merged" in lk:
+        _check_keys(lk["merged"], frozenset(), f"{where}.lookup.merged")
+    elif "anf" in lk:
+        anf = _check_keys(lk["anf"], frozenset({"family"}), f"{where}.lookup.anf")
+        fam = anf.get("family")
+        if isinstance(fam, str):
+            if fam not in WINDOWED_ANF_FAMILIES:
+                raise StrictSubmissionError(f"{where}.lookup.anf.family: unknown family {fam!r}")
+            if fam == "selective_skip":
+                raise StrictSubmissionError("anf_n_dependent: selective_skip depends on the modulus")
+        elif isinstance(fam, dict) and "exhaustive_truth_table" in fam:
+            raise StrictSubmissionError("anf_n_dependent: exhaustive_truth_table depends on the modulus")
+        else:
+            raise StrictSubmissionError(f"{where}.lookup.anf.family: invalid ANF family {fam!r}")
+    else:
+        raise StrictSubmissionError(f"{where}.lookup: unsupported lookup choice {list(lk.keys())}")
+
+    sites = _check_keys(obj["sites"], frozenset({"u1", "u2", "u5"}), f"{where}.sites")
+    if set(sites.keys()) != {"u1", "u2", "u5"}:
+        raise StrictSubmissionError(f"{where}.sites requires 'u1', 'u2', and 'u5'")
+    any_policy_site = False
+    for role, expected_board in (("u1", "ptp"), ("u2", "pp"), ("u5", "ptp")):
+        s_ref = sites[role]
+        if not isinstance(s_ref, dict) or len(s_ref) != 1:
+            raise StrictSubmissionError(f"{where}.sites.{role} must be a single-key enum object")
+        if "pinned" in s_ref:
+            pin_obj = _check_keys(s_ref["pinned"], frozenset({"id"}), f"{where}.sites.{role}.pinned")
+            if not isinstance(pin_obj.get("id"), str) or not pin_obj["id"]:
+                raise StrictSubmissionError(f"{where}.sites.{role}.pinned.id must be a non-empty string")
+        elif "policy" in s_ref:
+            any_policy_site = True
+            pol_obj = _check_keys(s_ref["policy"], frozenset({"board", "policy"}), f"{where}.sites.{role}.policy")
+            if pol_obj.get("board") != expected_board:
+                raise StrictSubmissionError(
+                    f"windowed_site_board_mismatch: {where}.sites.{role}.policy.board must be {expected_board!r}"
+                )
+            exp_mode = "PhaseTripleProduct" if expected_board == "ptp" else "PhaseProduct"
+            _validate_request_object(pol_obj.get("policy"), expected_mode=exp_mode, where=f"{where}.sites.{role}.policy.policy")
+        else:
+            raise StrictSubmissionError(f"{where}.sites.{role} must be 'pinned' or 'policy'")
+
+    _require_strict_bool(obj["shifted_add"], f"{where}.shifted_add")
+    if obj["readout"] not in WINDOWED_READOUTS:
+        raise StrictSubmissionError(f"{where}.readout must be 'semiclassical' or 'coherent'")
+    if obj["synthesis"] not in WINDOWED_SYNTHESES:
+        raise StrictSubmissionError(f"{where}.synthesis must be 'ross_selinger', 'fallback', or 'mixed_fallback'")
+
+    if "site_eps" in obj and obj["site_eps"] is not None:
+        se = obj["site_eps"]
+        if not isinstance(se, list) or len(se) != 3:
+            raise StrictSubmissionError(f"{where}.site_eps must be a 3-element list of exact rationals")
+        for i, item in enumerate(se):
+            rat = _validate_exact_rat(item, f"{where}.site_eps[{i}]")
+            if any_policy_site and int(rat["num"]) == 0:
+                raise StrictSubmissionError("window_site_eps_required: user policy sites require positive site_eps")
+    elif any_policy_site:
+        raise StrictSubmissionError("window_site_eps_required: user policy sites require site_eps")
+
+    if "readout_eps" in obj and obj["readout_eps"] is not None:
+        _validate_exact_rat(obj["readout_eps"], f"{where}.readout_eps")
+    elif obj["synthesis"] != "ross_selinger":
+        raise StrictSubmissionError("windowed_readout_eps_required: sampled readout synthesis requires readout_eps")
+
+    return dict(obj)
 
 
 def _validate_compose_submission(
@@ -1967,7 +2181,9 @@ def _validate_compose_submission(
         out["fourier"] = norm_f
 
     if "transforms" in doc:
-        out["transforms"] = _validate_transforms(doc["transforms"], "transforms", provider_active=provider_active)
+        out["transforms"] = _validate_transforms(
+            doc["transforms"], "transforms", provider_active=provider_active, allow_legacy_v110=allow_legacy_v110
+        )
 
     if "preparations" in doc:
         if not isinstance(doc["preparations"], dict):
@@ -2094,6 +2310,12 @@ def validate_submission_doc(
 
     expected_mode = "PhaseTripleProduct" if board == "ptp" else "PhaseProduct"
     norm_req = _validate_request_object(doc.get("request"), expected_mode=expected_mode, where="request")
+    if not allow_experiment:
+        for w_key in ("widths", "operand_widths"):
+            if w_key in norm_req:
+                want_len = 3 if board == "ptp" else 2
+                if norm_req[w_key] != [BOARD_OPERAND_WIDTH] * want_len:
+                    raise StrictSubmissionError(widths_refusal(f"request.{w_key}", norm_req[w_key], expected_mode))
 
     mult_topo: Optional[str] = None
     norm_mult: Any = None
@@ -2160,7 +2382,9 @@ def validate_submission_doc(
         out["provider"] = pv
 
     if "transforms" in doc:
-        out["transforms"] = _validate_transforms(doc["transforms"], "transforms", provider_active=provider_active)
+        out["transforms"] = _validate_transforms(
+            doc["transforms"], "transforms", provider_active=provider_active, allow_legacy_v110=allow_legacy_v110
+        )
     if "sizes" in doc:
         out["sizes"] = _validate_sizes(doc["sizes"], "sizes", allow_legacy_v110=allow_legacy_v110)
     if "widths_n" in doc:
@@ -2422,6 +2646,28 @@ def build_compose_cli_request(
             cli["sizes"] = export_site_v2.board_sizes(binary, binary_version=binary_version)
         elif export_site_v2.sizes_are_board(cli["sizes"], binary=binary, allow_legacy_v110=True):
             cli["sizes"] = export_site_v2.board_sizes(binary, binary_version=binary_version)
+        if isinstance(cli.get("transforms"), dict):
+            eff_ver = binary_version if binary_version is not None else (export_site_v2.forshor_binary_version(binary) if binary is not None else None)
+            enforce_board_instance = eff_ver is None or eff_ver >= (1, 2, 1)
+            primary_n = (
+                int(cli["sizes"][0].get("n", BOARD_OPERAND_WIDTH))
+                if cli.get("sizes") and isinstance(cli["sizes"][0], dict) and "n" in cli["sizes"][0]
+                else BOARD_OPERAND_WIDTH
+            )
+            tr = dict(cli["transforms"])
+            if enforce_board_instance or "modulus" not in tr:
+                tr.pop("bases", None)
+                tr["modulus"] = board_modulus_dec(primary_n)
+            has_ctrl = any(
+                st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
+                for st in ("step1", "step5")
+            )
+            if has_ctrl:
+                if enforce_board_instance or ("base" not in tr and "bases" not in tr):
+                    tr["base"] = board_base_dec(primary_n)
+            elif enforce_board_instance:
+                tr.pop("base", None)
+            cli["transforms"] = tr
         return cli
 
     # Auto-route board: "full" -> board: "compose"
@@ -2540,14 +2786,20 @@ def build_compose_cli_request(
             merged_cats = dict(tr.get("catalytic") or {})
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
-        if "modulus" not in tr:
-            tr["modulus"] = PINNED_MODULUS_2048_DEC if primary_n == BOARD_OPERAND_WIDTH else str((1 << primary_n) - 1)
+        eff_ver = binary_version if binary_version is not None else (export_site_v2.forshor_binary_version(binary) if binary is not None else None)
+        enforce_board_instance = eff_ver is None or eff_ver >= (1, 2, 1)
+        if enforce_board_instance or "modulus" not in tr:
+            tr.pop("bases", None)
+            tr["modulus"] = board_modulus_dec(primary_n)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
-        if has_ctrl and "base" not in tr and "bases" not in tr:
-            tr["base"] = PINNED_BASE_2048_DEC if primary_n == BOARD_OPERAND_WIDTH else "2"
+        if has_ctrl:
+            if enforce_board_instance or ("base" not in tr and "bases" not in tr):
+                tr["base"] = board_base_dec(primary_n)
+        elif enforce_board_instance:
+            tr.pop("base", None)
         cli["transforms"] = tr
 
     if "submitted_primitive" in sub:

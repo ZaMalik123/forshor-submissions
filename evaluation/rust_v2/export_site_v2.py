@@ -321,7 +321,7 @@ REFERENCE_READOUT: dict[str, str] = {
     "epoch": "ab1f8887b1b50e56",
     "id": "exact-reference-readout-v1",
     "ruleSha256": "b4902ce36c37541c1c36667e91d2f7d79ca2ab1eaa470efa541b077cadb9acc7",
-    "verifierPin": forshor_pin.operational_pin(),
+    "verifierPin": "418d77d2540f070c0623e456d160221189027275",
 }
 
 # forshor-rust-v1 (site v2 `forshorRustModelSchema`) constants.
@@ -1293,18 +1293,23 @@ def dyadic_point(point: str) -> bool:
 
 
 def table_program(policy_json: dict[str, Any]) -> dict[str, Any]:
+    bands = []
+    for b in policy_json["bands"]:
+        entry: dict[str, Any] = {
+            "threshold": b["threshold"],
+            "mode": b["mode"],
+            "k": None if ("kx" in b or "ky" in b or "kz" in b) else b["k"],
+            "operations": b["operations"],
+            "point_order": b["pointOrder"],
+        }
+        if "kx" in b or "ky" in b or "kz" in b:
+            entry["kx"] = b.get("kx")
+            entry["ky"] = b.get("ky")
+            entry["kz"] = b.get("kz")
+        bands.append(entry)
     return {
         "mode": policy_json["mode"],
-        "bands": [
-            {
-                "threshold": b["threshold"],
-                "mode": b["mode"],
-                "k": b["k"],
-                "operations": b["operations"],
-                "point_order": b["pointOrder"],
-            }
-            for b in policy_json["bands"]
-        ],
+        "bands": bands,
     }
 
 
@@ -1707,12 +1712,23 @@ class CompiledPolicy:
         )
         for idx, (orig_idx, band) in enumerate(indexed_bands):
             self.orig_to_sorted[orig_idx] = idx
-            k = int(band["k"])
+            k_raw = band.get("k")
+            kx_raw, ky_raw, kz_raw = band.get("kx"), band.get("ky"), band.get("kz")
+            if k_raw is not None:
+                k = int(k_raw)
+                kx, ky, kz = k, k, k
+                asymmetric = False
+            else:
+                kx = int(kx_raw)
+                kz = int(kz_raw)
+                ky = int(ky_raw) if (self.triple and ky_raw is not None) else kx
+                k = max(kx, ky, kz) if self.triple else max(kx, kz)
+                asymmetric = (not (kx == ky == kz)) if self.triple else (kx != kz)
             threshold = int(band["threshold"])
             raw_pts = band.get("points") if "points" in band else band["pointOrder"]
             point_order = [wire_point_to_str(p) for p in raw_pts]
             wire_points = [wire_point_to_tuple(p) for p in raw_pts]
-            raw_ops = band.get("ops") if "ops" in band else band["operations"]
+            raw_ops = band.get("ops") if "ops" in band else (band.get("operations") or [])
             site_ops = [wire_op_to_site(op) for op in raw_ops]
             wire_ops = [site_op_to_wire(op) for op in raw_ops]
             full_digest = sha256_canonical(
@@ -1768,6 +1784,10 @@ class CompiledPolicy:
                 "origIndex": orig_idx,
                 "threshold": threshold,
                 "k": k,
+                "kx": kx,
+                "ky": ky,
+                "kz": kz,
+                "asymmetric": asymmetric,
                 "table": table_id,
                 "digest": short_digest,
                 "fullDigest": full_digest,
@@ -1780,13 +1800,19 @@ class CompiledPolicy:
                 "addCount": census["addScaled"],
                 "negateCount": census["negate"],
             })
-            policy_json_bands.append({
+            pj_band: dict[str, Any] = {
                 "threshold": threshold,
                 "mode": self.mode,
                 "k": k,
                 "pointOrder": point_order,
                 "operations": site_ops,
-            })
+            }
+            if asymmetric:
+                pj_band["kx"] = kx
+                if self.triple:
+                    pj_band["ky"] = ky
+                pj_band["kz"] = kz
+            policy_json_bands.append(pj_band)
 
         self.tables: list[dict[str, Any]] = list(tables_by_digest.values())
         self.policy_json: dict[str, Any] = {
@@ -4129,6 +4155,32 @@ def _build_qft_design_block(
             }
             t_base += (b_base - exact_t_base) * cnt
             rots += (b_rots - exact_rots) * cnt
+        elif backend in ("mb_linear_a", "mb_linear_b"):
+            ch = (overlay_bill.get("changes") or {}).get(fam, {})
+            b_param = int(ch.get("parameter", min(w, 32)))
+            b_base = int(ch.get("per_call_base", exact_t_base))
+            b_rots = int(ch.get("per_call_rotations", exact_rots))
+            m_ws = int(ch.get("workspace", 1))
+            families_out[fam] = {
+                "width": w,
+                "count": cnt,
+                "backend": backend,
+                "target": target,
+                "construction": "banded",
+                "maxError": max_err,
+                "allowance": format_fraction(allowance),
+                "exactTBase": exact_t_base,
+                "exactRotations": exact_rots,
+                "kMax": b_param,
+                "banded": b_param < (w - 1),
+                "bandedTBase": b_base,
+                "bandedRotations": b_rots,
+                "errorBound": err_double,
+                "realization": f"measurement-based linear QFT ({backend}, b={b_param})",
+            }
+            t_base += (b_base - exact_t_base) * cnt
+            rots += (b_rots - exact_rots) * cnt
+            max_ws = max(max_ws, m_ws)
         else:
             b_val = k_max + 1
             m_ands, m_ws = merged_plan(w, k_max)
@@ -4247,7 +4299,7 @@ def _build_qft_design_block(
         raise RuntimeError(f"QFT design T mismatch: derived={total_t} vs forshor={overlay_bill['T']}")
 
     cat_q = max_b if has_cat else 0
-    ws_q = max(0, max(max_ws, leaf_peak) - start_peak) if has_cat else 0
+    ws_q = max(0, max(max_ws, leaf_peak) - start_peak) if (has_cat or max_ws > 0) else 0
     rule_sha = sha256_canonical(
         {"qft_spec": qft_spec, "steps": step_names, "mode": "readoutQft" if measured else "qft"}
     )
@@ -6634,6 +6686,7 @@ def _build_shave_block(
 
     leaf_method = leaf_obj["method"] if (leaf_obj and leaf_obj.get("form") == "rotations") else None
     channel = (leaf_method in ("fallback", "mixed_fallback")) or bool(synthesis and synthesis.get("qubitsExtraUnproved"))
+    tap_merging = bool(compiled.request.get("tap_merge") or compiled.request.get("u4_merge"))
 
     def _maybe_admission(doc: dict[str, Any]) -> dict[str, Any]:
         if compiled.non_dyadic and product_ladder is not None:
@@ -6693,7 +6746,7 @@ def _build_shave_block(
             "currency": "lean",
             "currencyText": "ForShor-Rust ancilla-free internal-borrow PhaseTripleProduct currency",
             "canonicalDigest": canonical_digest,
-            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
             "slicePolicy": {
                 "name": "AfPp2048",
                 "canonicalDigest": "3c279a910de9d88efc81354c0f58cbb47c32d8eec18fb7e95b27c3de19766090",
@@ -6790,7 +6843,7 @@ def _build_shave_block(
             "currency": "lean",
             "currencyText": "ForShor-Rust ancilla-free internal-borrow PhaseProduct currency",
             "canonicalDigest": canonical_digest,
-            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
             "qubitConvention": "board",
             "qubits": row_q,
             "qubitsStrict": row_q + 1,
@@ -6975,7 +7028,7 @@ def _build_shave_block(
             "currency": "lean",
             "currencyText": "ForShor-Rust ancilla-free internal-borrow HRS-PP-hybrid currency",
             "canonicalDigest": canonical_digest,
-            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
             "qubitConvention": "board",
             "qubits": row_q,
             "qubitsStrict": row_q + 1,
@@ -7048,7 +7101,7 @@ def _build_shave_block(
             "currency": "lean",
             "currencyText": "ForShor-Rust ancilla-free internal-borrow AQFT driver currency",
             "canonicalDigest": canonical_digest,
-            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+            "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
             "qubitConvention": "board",
             "qubits": row_q,
             "qubitsStrict": row_q + 1,
@@ -7124,7 +7177,7 @@ def _build_shave_block(
         "currency": "lean",
         "currencyText": "ForShor-Rust ancilla-free internal-borrow J5 full order-finding currency",
         "canonicalDigest": canonical_digest,
-        "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": False},
+        "construction": {"children": "S", "controlledTaps": "ccp", "tapMerging": tap_merging},
         "qubitConvention": "board",
         "qubits": row_q,
         "qubitsStrict": row_q + 1,
@@ -7953,6 +8006,13 @@ def _has_extended_hrs_cuts(submitted: dict[str, Any]) -> bool:
     return False
 
 
+def _has_asymmetric_band(req: dict[str, Any]) -> bool:
+    for b in req.get("bands") or []:
+        if isinstance(b, dict) and ("kx" in b or "ky" in b or "kz" in b):
+            return True
+    return False
+
+
 def _is_standalone_only_pp_request(req: dict[str, Any]) -> bool:
     if req.get("scratch_negation") is True:
         return True
@@ -7963,6 +8023,8 @@ def _is_standalone_only_pp_request(req: dict[str, Any]) -> bool:
     if isinstance(req.get("overflow"), list):
         return True
     if req.get("overflow") == "shave" and "tree" in req:
+        return True
+    if _has_asymmetric_band(req):
         return True
     if any(k in req for k in ("forest", "trees", "widths", "operand_widths", "controlled", "control", "masked")):
         return True
@@ -7977,6 +8039,8 @@ def _is_extended_product_request(req: dict[str, Any]) -> bool:
     if req.get("pp_modmul_score") is True or req.get("ptp_squarer_a2z") is True:
         return True
     if isinstance(req.get("overflow"), list):
+        return True
+    if _has_asymmetric_band(req):
         return True
     if any(k in req for k in ("widths", "operand_widths", "controlled", "control", "masked", "kick_form")):
         return True
@@ -8744,6 +8808,19 @@ def _build_compose_cli_request(
             cli["pool_ppb"] = compose_pool_ppb(submission_doc, delta, _fixed_reserved_fraction(submission_doc))
         if n_override is not None:
             cli["sizes"] = geometry.sizes_for_n(n_override, binary=binary)
+            if isinstance(cli.get("transforms"), dict):
+                tr_ov = dict(cli["transforms"])
+                tr_ov.pop("bases", None)
+                tr_ov["modulus"] = geometry.board_modulus_dec(n_override)
+                has_ctrl_ov = any(
+                    st in (tr_ov.get("selective_kick") or {}) or st in (tr_ov.get("catalytic") or {})
+                    for st in ("step1", "step5")
+                )
+                if has_ctrl_ov:
+                    tr_ov["base"] = geometry.board_base_dec(n_override)
+                else:
+                    tr_ov.pop("base", None)
+                cli["transforms"] = tr_ov
             return cli
         if "sizes" not in cli:
             cli["sizes"] = board_sizes(binary=binary, binary_version=binary_version)
@@ -8751,6 +8828,24 @@ def _build_compose_cli_request(
             cli["sizes"] = board_sizes(binary=binary, binary_version=binary_version)
         if not sizes_are_board(cli["sizes"], binary=binary, binary_version=binary_version):
             raise ValueError(f"{SIZES_NOT_BOARD}: an order-finding design is priced at the board's sizes {list(BOARD_SIZES)}")
+        if isinstance(cli.get("transforms"), dict):
+            eff_ver = binary_version if binary_version is not None else (forshor_binary_version(binary) if binary is not None else None)
+            enforce_board_instance = eff_ver is None or eff_ver >= (1, 2, 1)
+            primary_n = int(cli["sizes"][0].get("n", PRODUCT_BOARD_OPERAND_WIDTH))
+            tr = dict(cli["transforms"])
+            if enforce_board_instance or "modulus" not in tr:
+                tr.pop("bases", None)
+                tr["modulus"] = geometry.board_modulus_dec(primary_n)
+            has_ctrl = any(
+                st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
+                for st in ("step1", "step5")
+            )
+            if has_ctrl:
+                if enforce_board_instance or ("base" not in tr and "bases" not in tr):
+                    tr["base"] = geometry.board_base_dec(primary_n)
+            elif enforce_board_instance:
+                tr.pop("base", None)
+            cli["transforms"] = tr
         return cli
 
     req = submission_doc["request"]
@@ -8863,14 +8958,20 @@ def _build_compose_cli_request(
             merged_cats = dict(tr.get("catalytic") or {})
             merged_cats.update(catalysts)
             tr["catalytic"] = merged_cats
-        if "modulus" not in tr:
-            tr["modulus"] = PHASE_INSTANCE_N_STR if primary_n == PRODUCT_BOARD_OPERAND_WIDTH else str((1 << primary_n) - 1)
+        eff_ver = binary_version if binary_version is not None else (forshor_binary_version(binary) if binary is not None else None)
+        enforce_board_instance = eff_ver is None or eff_ver >= (1, 2, 1)
+        if enforce_board_instance or "modulus" not in tr:
+            tr.pop("bases", None)
+            tr["modulus"] = geometry.board_modulus_dec(primary_n)
         has_ctrl = any(
             st in (tr.get("selective_kick") or {}) or st in (tr.get("catalytic") or {})
             for st in ("step1", "step5")
         )
-        if has_ctrl and "base" not in tr and "bases" not in tr:
-            tr["base"] = PHASE_INSTANCE_A_STR if primary_n == PRODUCT_BOARD_OPERAND_WIDTH else "2"
+        if has_ctrl:
+            if enforce_board_instance or ("base" not in tr and "bases" not in tr):
+                tr["base"] = geometry.board_base_dec(primary_n)
+        elif enforce_board_instance:
+            tr.pop("base", None)
         cli["transforms"] = tr
 
     if "submitted_primitive" in sub:
@@ -9100,9 +9201,12 @@ def _site_compose_spec(
         for i, band in enumerate(compiled.request.get("bands") or []):
             cert = band.get("inv_cert") if isinstance(band, dict) else None
             if isinstance(cert, dict):
+                k_val = band.get("k")
+                if k_val is None:
+                    k_val = max(int(band.get("kx", 2)), int(band.get("ky", 2)), int(band.get("kz", 2)))
                 certs.append({
                     "bandIndex": i,
-                    "k": int(band["k"]),
+                    "k": int(k_val),
                     "rule": "goodPointsByInv",
                     "scaleD": str(int(cert["scale_d"])),
                     "certSha256": sha256_canonical(cert),
@@ -9275,6 +9379,7 @@ def has_full_only_design(submission_doc: dict[str, Any]) -> bool:
         submitted.get("submitted_readout") == "semiclassical"
         or submitted.get("submitted_comparator") == "HRS-PP-hybrid"
         or isinstance(submitted.get("submitted_aqft_driver"), dict)
+        or isinstance(submitted.get("submitted_modexp"), dict)
         or _has_selective_kick(submitted)
         or _has_qft_design(submitted)
         or _has_synthesis_design(submitted)
@@ -9580,17 +9685,27 @@ def export_publish_request(
             deltas_by_board[b] = actual_deltas
 
         assert first_env is not None
+        eff_rust_release = rust_release
         if not active_model:
             first_ed = first_env.get("edition") if catalog_path is None else None
             active_model = epoch_rust.forshor_rust_model(
                 commit=forshor_rust_commit,
-                edition=str(first_ed) if isinstance(first_ed, str) and SHA256_RE.fullmatch(first_ed) else None,
-                binary_sha256=bin_sha,
+                edition=str(first_ed) if isinstance(first_ed, str) and SHA256_RE.fullmatch(first_ed) and forshor_rust_commit is not None else None,
+                binary_sha256=bin_sha if forshor_rust_commit is not None else None,
             )
+            if eff_rust_release is None and forshor_rust_commit is None:
+                v_rel = epoch_rust.verifier_release()
+                if (v_rel["commit"], v_rel["edition"]) != (active_model["forshorRust"]["commit"], active_model["forshorRust"]["edition"]):
+                    eff_rust_release = {
+                        "release": f"v{v_rel['version']}",
+                        "commit": v_rel["commit"],
+                        "edition": v_rel["edition"],
+                        "d1SourcesSha256": v_rel.get("d1SourcesSha256") or "",
+                    }
         epoch_rust.validate_rust_model(active_model)
         epoch = epoch_of(active_model)
 
-        eff_edition = str((rust_release or {}).get("edition") or active_model["forshorRust"]["edition"])
+        eff_edition = str((eff_rust_release or {}).get("edition") or active_model["forshorRust"]["edition"])
         eff_input_sha = str(first_env.get("input_sha256") or sha256_canonical(submission_doc))
         grade_rank = {"S5": 5, "S4": 4, "S2": 2}
         basis_rank = {"EXACT": 5, "BOUND": 4, "FIT": 3, "MODEL": 2}
@@ -9640,7 +9755,7 @@ def export_publish_request(
             "assuranceGrade": eff_grade,
             "costBasis": eff_basis,
             "legacyProvenance": legacy_provenance,
-            "commit": (rust_release or {}).get("commit"),
+            "commit": (eff_rust_release or {}).get("commit"),
         }
         verification = _build_verification(
             compiled_opt,
@@ -9884,7 +9999,10 @@ def export_publish_request(
     has_cat_step = _has_catalytic_phase_step(submitted)
     has_qft = _has_qft_design(submitted)
     has_synth = _has_synthesis_design(submitted)
-    is_measured = submitted.get("submitted_readout") == "semiclassical"
+    is_measured = (
+        submitted.get("submitted_readout") == "semiclassical"
+        or (isinstance(submitted.get("submitted_modexp"), dict) and submitted["submitted_modexp"].get("readout") == "semiclassical")
+    )
 
     boards, eff_primitive_from = resolve_boards(
         {**submission_doc, "submitted": submitted},
@@ -9981,13 +10099,23 @@ def export_publish_request(
     )
     first_env, first_res = get_plain_product(first_prod_board, first_delta)
 
+    eff_rust_release = rust_release
     if not active_model and is_v21:
         first_ed = first_env.get("edition") if catalog_path is None else None
         active_model = epoch_rust.forshor_rust_model(
             commit=forshor_rust_commit,
-            edition=str(first_ed) if isinstance(first_ed, str) and SHA256_RE.fullmatch(first_ed) else None,
-            binary_sha256=bin_sha,
+            edition=str(first_ed) if isinstance(first_ed, str) and SHA256_RE.fullmatch(first_ed) and forshor_rust_commit is not None else None,
+            binary_sha256=bin_sha if forshor_rust_commit is not None else None,
         )
+        if eff_rust_release is None and forshor_rust_commit is None:
+            v_rel = epoch_rust.verifier_release()
+            if (v_rel["commit"], v_rel["edition"]) != (active_model["forshorRust"]["commit"], active_model["forshorRust"]["edition"]):
+                eff_rust_release = {
+                    "release": f"v{v_rel['version']}",
+                    "commit": v_rel["commit"],
+                    "edition": v_rel["edition"],
+                    "d1SourcesSha256": v_rel.get("d1SourcesSha256") or "",
+                }
     if is_v21:
         epoch_rust.validate_rust_model(active_model)
     epoch = epoch_of(active_model)
@@ -9997,7 +10125,7 @@ def export_publish_request(
     if is_v21:
         # Bind verification.forshorRust.edition to the epoch model's pinned edition, or to the compatible release
         # that priced the request (`rust_release`, accepted against this model by `epoch_rust.accepted_releases`).
-        eff_edition = str((rust_release or {}).get("edition") or active_model["forshorRust"]["edition"])
+        eff_edition = str((eff_rust_release or {}).get("edition") or active_model["forshorRust"]["edition"])
         eff_input_sha = str(first_env.get("input_sha256") or sha256_canonical(submission_doc))
         eff_grade = _normalize_rust_assurance_grade(first_env.get("assurance_grade") or "S5")
         eff_cost_basis = _normalize_rust_cost_basis(first_env.get("cost_basis") or "FIT")
@@ -10043,7 +10171,7 @@ def export_publish_request(
             "assuranceGrade": eff_grade,
             "costBasis": eff_cost_basis,
             "legacyProvenance": legacy_provenance,
-            "commit": (rust_release or {}).get("commit"),
+            "commit": (eff_rust_release or {}).get("commit"),
         }
 
     verification = _build_verification(
@@ -10313,6 +10441,97 @@ def export_publish_request(
                 if is_shave:
                     row["overflow"] = "shave"
                 priced.append({"board": b, "delta": delta, "row": row, "panel": panel})
+                continue
+
+            # b == "full": windowed modular exponentiation (`submitted_modexp`) or standard `fullRun`
+            if isinstance(submitted.get("submitted_modexp"), dict):
+                w_req: dict[str, Any] = {
+                    "board": "full",
+                    "request": request,
+                    "submitted": {"submitted_modexp": submitted["submitted_modexp"]},
+                    "experiment": True,
+                    "delta": delta,
+                }
+                w_env, w_res = call_cli(binary, w_req, catalog_path)
+                sidecar_entries.append(_sidecar_entry("full", delta, "windowed_modexp", w_env, w_res))
+                w_rec = (w_res.get("receipt") or {}).get("windowed") or {}
+                w_bill = w_res.get("bill") or {}
+                w_q = int(w_bill.get("Q") or w_rec.get("peak_qubits") or 0)
+                w_q_strict = int(w_bill.get("Q_strict") or w_rec.get("strict_qubits") or (w_q + 1))
+                w_t = float(
+                    int(w_bill["T_num"]) / int(w_bill["T_den"])
+                    if w_bill.get("T_num") is not None and w_bill.get("T_den") is not None
+                    else int(w_bill.get("T_ceil") or w_rec.get("t_ceil") or 0)
+                )
+                w_tof = int(w_bill.get("toffoli") or w_rec.get("toffoli") or 0)
+                w_base_t = 4 * w_tof
+                w_readout = str((w_rec.get("readout") or {}).get("mode") or submitted["submitted_modexp"].get("readout") or "semiclassical")
+                w_rots = int((w_rec.get("readout") or {}).get("rotations") or 0)
+                w_t_kind_raw = str(w_bill.get("T_kind") or w_rec.get("t_kind") or "exact")
+                w_is_exp = w_t_kind_raw == "expected"
+                w_plan_sha = sha256_canonical({"windowed": submitted["submitted_modexp"], "delta": delta})
+                panel["composeSpec"] = {
+                    "schema": COMPOSE_SPEC_SCHEMA,
+                    "price": {
+                        "planSha256": w_plan_sha,
+                        "contractVersion": 1,
+                        "readout": "semiclassical" if w_readout == "semiclassical" else "coherent",
+                        "poolPpb": _delta_to_pool_ppb(delta),
+                        "qLive": w_q,
+                        "qDisjoint": max(w_q, w_q_strict),
+                        "baseT": min(w_base_t, int(w_t)),
+                        "rotations": w_rots,
+                        "tModel": w_t,
+                        "priceKind": "windowed_modexp",
+                        "aggregation": "expected_model" if w_is_exp else "deterministic_model",
+                        "sizes": dict(board_sizes(binary, binary_version=binary_version)[0]),
+                        "errorCeilingPpb": _delta_to_pool_ppb(delta),
+                        "errorExactUnits60": "0",
+                    },
+                }
+                panel["fullRun"] = None
+                lk_spec = submitted["submitted_modexp"].get("lookup") or {}
+                if "merged" in lk_spec:
+                    lk_kind = "merged_window"
+                    lk_fam = None
+                elif "anf" in lk_spec:
+                    lk_kind = "anf_monomial"
+                    lk_fam = (lk_spec["anf"] or {}).get("family")
+                else:
+                    lk_kind = "select_swap"
+                    lk_fam = None
+                site_kind_val = "user_site" if str(w_rec.get("site_kind") or "").endswith("user_site") else "catalog"
+                modexp_row: dict[str, Any] = {
+                    "kind": "windowed",
+                    "windows": int(w_rec.get("windows") or sum(int(r["count"]) for r in submitted["submitted_modexp"]["runs"])),
+                    "lookup": lk_kind,
+                    "siteKind": site_kind_val,
+                    "shiftedAdd": bool(submitted["submitted_modexp"].get("shifted_add", False)),
+                    "readout": "semiclassical" if w_readout == "semiclassical" else "coherent",
+                    "synthesis": str(submitted["submitted_modexp"].get("synthesis") or "ross_selinger"),
+                }
+                if isinstance(lk_fam, str):
+                    modexp_row["lookupFamily"] = lk_fam
+                row = {
+                    "rowId": eff_head_sha,
+                    "origin": "submission",
+                    "name": row_name,
+                    "T": w_t,
+                    "qubits": w_q,
+                    "ladder": panel["ladder"],
+                    "ladderLabel": panel["ladderLabel"],
+                    "createdAt": submitted_at,
+                    "pullRequestUrl": pr_url,
+                    "submissionId": eff_head_sha,
+                    "trust": trust,
+                    "detail": detail_path,
+                    "modexp": modexp_row,
+                }
+                if w_is_exp:
+                    row["tKind"] = "expected"
+                if is_shave:
+                    row["overflow"] = "shave"
+                priced.append({"board": "full", "delta": delta, "row": row, "panel": panel})
                 continue
 
             # b == "full": ALWAYS co-emit coherent baseline `fullRun`, then layer overlays!

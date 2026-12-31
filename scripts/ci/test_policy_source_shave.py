@@ -40,7 +40,7 @@ def design(fields):
 FORMER_PIN = 'ef6ae76d97062a3e91202e2aa4d1173ac68892d0'
 #: Merged ForShor #102.
 OLD_PIN = '6230a6a4981a3395f9d195edd571e5e3b91863c9'
-LIVE_PIN = '418d77d2540f070c0623e456d160221189027275'
+LIVE_PIN = '247c2a7d71e78c5b02abf69f6abdb0932043fd8e'
 
 
 class CoherentMethods(unittest.TestCase):

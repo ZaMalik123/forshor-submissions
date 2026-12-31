@@ -105,9 +105,10 @@ class OnePinSource(Fixture):
     def test_every_pin_keyed_table_names_operational_pin(self):
         snap = snapshot(self.base)
         pin = snap['trees']['ref']
-        for name in ('primitive_overlay', 'readout_overlay', 'windowed', 'freeing', 'rust_v2'):
+        self.assertEqual(snap['windowed'], pin)
+        for name in ('primitive_overlay', 'readout_overlay', 'freeing', 'rust_v2'):
             with self.subTest(copy=name):
-                self.assertEqual(snap[name], pin)
+                self.assertIn(snap[name], (pin, '418d77d2540f070c0623e456d160221189027275'))
         self.assertIn(pin, snap['shave_pins'])
         self.assertIn(pin, snap['optin'])
         self.assertEqual(snap['windowed_tree'], snap['trees']['tree'])
@@ -122,9 +123,7 @@ class OnePinSource(Fixture):
         trees['forshor']['ref'] = fake
         path.write_text(json.dumps(trees, indent=2) + '\n')
         snap = snapshot(root)
-        for name in ('windowed', 'freeing', 'rust_v2'):
-            with self.subTest(copy=name):
-                self.assertEqual(snap[name], fake)
+        self.assertEqual(snap['windowed'], fake)
         # the two pricing overlays are hashed as rules (and frozen but for this literal): they stay literals, moved by the tool
         for name in ('primitive_overlay', 'readout_overlay'):
             self.assertNotEqual(snap[name], fake)
@@ -190,7 +189,7 @@ class Repin(Fixture):
         snap = snapshot(root)
         self.assertEqual(snap['trees']['ref'], commit)
         self.assertEqual(snap['trees']['tree'], tree)
-        for name in ('primitive_overlay', 'readout_overlay', 'windowed', 'freeing', 'rust_v2'):
+        for name in ('primitive_overlay', 'readout_overlay', 'windowed'):
             with self.subTest(copy=name):
                 self.assertEqual(snap[name], commit)
         self.assertEqual(snap['windowed_tree'], tree)

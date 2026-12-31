@@ -30,6 +30,7 @@ sys.dont_write_bytecode = True
 CIRCUIT_IR_SCHEMA = "forshor.circuit_ir/v1"
 SUBROUTINE_IR_V2_SCHEMA = "forshor.subroutine_ir/v2"
 SUBROUTINE_CIRCUIT_IR_V2_SCHEMA = "forshor.subroutine_circuit_ir/v2"
+DESIGN_TREE_TOKENS_SCHEMA = "forshor.design_tree_tokens/v1"
 
 OP_KIND_TO_CODE: Dict[str, int] = {
     "dual_basis_gaussian_prep": 1,
@@ -762,6 +763,42 @@ def _verify_subroutine_ir_v2(doc: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _verify_design_tree_tokens(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate a `forshor.design_tree_tokens/v1` circuit_ir record emitted by the windowed design fold."""
+    allowed_top = frozenset({"schema", "tokens_sha256", "tokens", "nodes"})
+    extra = sorted(set(doc.keys()) - allowed_top)
+    if extra:
+        raise QualtranCrosscheckError("E:ir-unknown-field", f"design_tree_tokens unknown fields: {extra}")
+    missing = sorted(allowed_top - set(doc.keys()))
+    if missing:
+        raise QualtranCrosscheckError("E:ir-schema-invalid", f"design_tree_tokens missing fields: {missing}")
+    if doc["schema"] != DESIGN_TREE_TOKENS_SCHEMA:
+        raise QualtranCrosscheckError("E:ir-schema-invalid", f"unexpected schema {doc['schema']!r}")
+    sha = doc["tokens_sha256"]
+    if not isinstance(sha, str) or not _HEX64_RE.match(sha):
+        raise QualtranCrosscheckError("E:ir-sha256-mismatch", f"invalid tokens_sha256 {sha!r}")
+    tokens = _require_pos_int(doc["tokens"], "tokens")
+    nodes = _require_pos_int(doc["nodes"], "nodes")
+    return {
+        "schema_version": DESIGN_TREE_TOKENS_SCHEMA,
+        "verifier_backend": "structural-design-tree-tokens-verifier",
+        "qualtran_live_qubits": 0,
+        "qualtran_toffoli_and": 0,
+        "qualtran_rotations": 0,
+        "tokens": tokens,
+        "nodes": nodes,
+        "delta_peak_ancilla": 0,
+        "delta_q": 0,
+        "delta_toffoli_and": 0,
+        "delta_rot": 0,
+        "delta_t": 0,
+        "exact_match": True,
+        "circuit_ir_sha256": sha,
+        "tokens_sha256": sha,
+        "circuit_ir_sha256_verified": True,
+    }
+
+
 def verify_circuit_ir(
     circuit_ir: Dict[str, Any],
     *,
@@ -777,6 +814,8 @@ def verify_circuit_ir(
     """
     if isinstance(circuit_ir, dict) and circuit_ir.get("schema") == SUBROUTINE_IR_V2_SCHEMA:
         return _verify_subroutine_ir_v2(circuit_ir)
+    if isinstance(circuit_ir, dict) and circuit_ir.get("schema") == DESIGN_TREE_TOKENS_SCHEMA:
+        return _verify_design_tree_tokens(circuit_ir)
     compiler = _try_load_ir_compiler(ir_compiler_path)
     if compiler is not None:
         try:

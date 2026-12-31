@@ -2,12 +2,13 @@
   "schema": "forshor-rust.pin/v1",
   "repo": "https://github.com/zapatacomputing/ForShor-Rust",
   "version": "1.2.0",
+  "release": "v1.2.0",
   "releaseTag": "v1.2.0",
   "releaseStatus": "dual-platform-verified-linux-x86_64-and-macos-arm64",
   "commit": "4c402beee0ba313854504af02f899e2470423047",
   "edition": "f8738ea1dc51d31baf0a84e76916122fbdc67dffd7e11851e5c309e271b0a8e6",
   "d1SourcesSha256": "e31c649b1f2e1f684d9bf7985932d7666f5b37777a667e11783fed60bafdc0f9",
-  "rulesSha256": "ad5e9351176a939144f578dee680e7405f48659a4b9674a3d738ab08f25044d2",
+  "rulesSha256": "7334b8c9bacc968bc319f3ec04afbee84497cccfbfd430ab6bbd3f4760f20fed",
   "verus": "0.2026.12.13.c2ee748",
   "verusCrates": 34,
   "lean": "leanprover/lean4:v4.36.0",
@@ -100,6 +101,50 @@
       "tarballSha256": "ee5214f6cfd9f8a6da6bce7ceb854a7fc480fcdac92291742dea41e8c6cd885b",
       "binaryPath": "forshor",
       "binarySha256": "91fccfc5a22c94115962f589c5090217a9fb36b72d29d944cba2b176edb5cb78"
+    }
+  },
+  "verifier": {
+    "compatibleWith": "eb5d9cf6a030efdd",
+    "version": "1.2.1",
+    "releaseTag": "v1.2.1",
+    "commit": "fe0584dfa15631236c4c43f6b76b0a2e7b293f91",
+    "edition": "f23a2e56119a5b2ffd74d33615cd5cc2e0c25adc17a2cf110bebdc3753bbab31",
+    "d1SourcesSha256": "5722c1e2952db692a221b874178a3bfba3d04d989d28de086469c826b0dcbc78",
+    "parity": {
+      "rule": "amended compatible-release rule (2026-12-25): every request of every ForShor-Rust-priced row of the epoch through the release that priced it and through this release (native rows: the intake's and the publisher's requests; legacy rows: archived head and native re-pricing at 4 deltas), the starter templates and the leaf/primitive menu through the newest earlier release, on every pinned target: every request outside the reprice set prices identically (dQ = dToffoli+And = dRot = dT = 0); every row in `reprice` changes price and is re-priced (or retired) in the same operation",
+      "report": "data/compatible-release-1.2.1-parity.json",
+      "requests": 4383,
+      "rustRows": 378,
+      "differing": 0,
+      "reprice": [
+        "3382421eafcff1320a472b140af70e73506d61a9",
+        "358d490938451b7e5c0865e99d2f9e02be3f8f05",
+        "434615d5607df4a3da29698159dea292b7ad7a36",
+        "5a706771349ba88ff148cea318a81f82e23ed0af",
+        "6607e93076268bc28c5ed8fe5683bcbd70e002a1",
+        "7ab6641396c5f15503e5fc501cac7dbdcca1c54c",
+        "88dd2dc189a93a573173055079962fa99dfdaf57",
+        "cec40454b66ef88086576be111e6a03b8c154a2b",
+        "e3c44fa7beb47b98bdbdad8dc32be0e6bd940ac4",
+        "e5966813ea021454f32902689f26a78c3d237b80",
+        "f7cc787e0155538869613461287489a5045e4a85",
+        "fa2364b9ead6c14806e45fe0626f6be9c1ef6d60"
+      ],
+      "reportSha256": "9979cc22f215c88dc858310f6d76ea526e8c7d607db156be2ec8cbbd7147e11e"
+    },
+    "targets": {
+      "aarch64-apple-darwin": {
+        "url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.1/forshor-rust-v1.2.1-aarch64-apple-darwin.tar.gz",
+        "tarballSha256": "ee47e2c0842d238298636b1b968875fcd4bffe6a32e4608b40c1354fb0be2b4c",
+        "binaryPath": "forshor",
+        "binarySha256": "efca70c8effbddce2e8fd697b394430c8a4bb5edde0cb1ddb5529e05d3285505"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "url": "https://github.com/zapatacomputing/ForShor-Rust/releases/download/v1.2.1/forshor-rust-v1.2.1-x86_64-unknown-linux-gnu.tar.gz",
+        "tarballSha256": "2cb6474db4de28bc4d88444382c1f9d2d811ce4636eb6302831f1b88c9e89616",
+        "binaryPath": "forshor",
+        "binarySha256": "7acd8ffaa1b2c0672ee712f9fa04fe8b55d66da22a14153515f34ce791d268c8"
+      }
     }
   }
 }

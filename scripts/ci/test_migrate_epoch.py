@@ -18,6 +18,7 @@ def released_pin(tmp: Path) -> Path:
     come from the published release)."""
     pin = json.loads((REPO / "evaluation/rust_v2/forshor-rust.pin.json").read_text())
     pin.pop("ownerPlaceholders", None)
+    pin.pop("epochModel", None)
     pin["releaseStatus"] = "synthetic-test-status"
     pin["d1SourcesSha256"] = "d" * 64
     for i, spec in enumerate(pin["targets"].values()):

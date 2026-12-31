@@ -207,6 +207,7 @@ def test_every_half_passes_every_check(tmp_path: Path, monkeypatch: pytest.Monke
     cases = json.loads((DATA_DIR / "compose_full_board_cases.json").read_text(encoding="utf-8"))
     fast_doc = copy.deepcopy(cases["direct_compose"])
     fast_doc["phaseProductEntry"] = ENTRY_ID
+    fast_doc["sizes"] = [{"n": 2048, "work": 2347, "rounds": 4096}]
     src.write_text(json.dumps(fast_doc), encoding="utf-8")
 
     # Force Qualtran mismatch on the first verify_circuit_ir call (which is the derived PP half!)

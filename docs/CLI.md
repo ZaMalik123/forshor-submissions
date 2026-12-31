@@ -13,7 +13,7 @@ Use the complete submissions checkout with Python 3.12+ and Git. Start with the 
 
 Run these separately. `check` returns 2 with `R:window-pending` if the conditional budget fits; that is the expected prerequisite for saving a proposal. A refusal returns 1. `submit --local` makes a disposable Git snapshot, runs the standard verifier preflight, and saves the exact source, summary, schedule digest, base, snapshot and verifier fingerprint in the checkout’s private Git directory. A successful **save** exits 0. It does not push, open a PR, or change the working files, index or current branch. Repeating the same submission returns the same ID. `status --local` reports whether the saved files still match. `receipt --local` prints the record as JSON including your source. Add `--id ID` to either command to select an earlier submission. `--replay` requires the original base and compares the regenerated record. Do not save output in the checkout before submitting again.
 
-To estimate a saved proposal offline, point `--forshor` at a local ForShor checkout at `418d77d2540f070c0623e456d160221189027275`:
+To estimate a saved proposal offline, point `--forshor` at a local ForShor checkout at `247c2a7d71e78c5b02abf69f6abdb0932043fd8e`:
 
 ```sh
 ./forshor report --local --forshor PATH [--id ID]
