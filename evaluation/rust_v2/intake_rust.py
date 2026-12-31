@@ -1486,11 +1486,17 @@ def _validate_fourier_choice(choice: Any, where: str) -> Dict[str, Any]:
         else:
             raise StrictSubmissionError(f"{where}.choice: unsupported Fourier choice {ch!r}")
         return dict(c)
-    q = _check_keys(choice, frozenset({"backend", "target", "max_error", "rotation_backend"}), where)
+    q = _check_keys(
+        choice,
+        frozenset({"backend", "target", "max_error", "rotation_backend", "expander_cert"}),
+        where,
+    )
     if ("backend" in q) != ("target" in q):
         raise StrictSubmissionError(f"{where}: must specify backend and target together")
-    if "backend" in q and q["backend"] not in ("ross_selinger", "catalytic"):
+    if "backend" in q and q["backend"] not in ("ross_selinger", "catalytic", "mb_linear_a", "mb_linear_b"):
         raise StrictSubmissionError(f"{where}.backend: unsupported {q['backend']!r}")
+    if "expander_cert" in q and q.get("backend") != "mb_linear_b":
+        raise StrictSubmissionError(f"{where}.expander_cert: only allowed when backend is 'mb_linear_b'")
     if "target" in q and q["target"] not in ("exact", "approximate"):
         raise StrictSubmissionError(f"{where}.target: unsupported {q['target']!r}")
     if q.get("target") == "approximate":

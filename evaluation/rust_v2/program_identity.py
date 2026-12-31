@@ -1,11 +1,14 @@
 """PhaseProduct program identity via the pinned `forshor program-digest` mode."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 from typing import Any
+
+import geometry
 
 HERE = Path(__file__).resolve().parent
 
@@ -40,6 +43,31 @@ def _prepare_policy(policy: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in policy.items() if k != "schema"}
 
 
+def _fold_width_scope(base_digest: str, policy: dict[str, Any]) -> str:
+    if not isinstance(policy, dict):
+        return base_digest
+    widths_n: list[int] | None = None
+    if policy.get("widths_n") is not None:
+        widths_n = geometry.validate_widths_n(policy.get("widths_n"))
+    sizes_n: int | None = None
+    raw_sizes = policy.get("sizes")
+    if isinstance(raw_sizes, list) and len(raw_sizes) == 1 and isinstance(raw_sizes[0], dict):
+        sn = raw_sizes[0].get("n")
+        if isinstance(sn, int) and not isinstance(sn, bool):
+            geometry.check_n(sn)
+            if sn != geometry.PRIMARY_N:
+                sizes_n = sn
+    if widths_n is None and sizes_n is None:
+        return base_digest
+    scoped = {
+        "base_digest": base_digest,
+        "n": sizes_n,
+        "widths_n": widths_n,
+    }
+    raw = json.dumps(scoped, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def program_digest(policy: dict[str, Any], *, binary: Path | str | None = None, timeout: int = 60) -> dict[str, Any]:
     """Run `forshor program-digest` on `policy` and return `{"digest": ..., "pp_input": ...}`."""
     bin_path = _resolve_binary(binary)
@@ -58,8 +86,9 @@ def program_digest(policy: dict[str, Any], *, binary: Path | str | None = None, 
     if reply.get("ok") is False or "digest" not in reply:
         reason = reply.get("reason") or "program_digest_refused"
         raise ValueError(f"{reason}: program-digest refused policy")
+    digest = _fold_width_scope(str(reply["digest"]), policy)
     return {
-        "digest": str(reply["digest"]),
+        "digest": digest,
         "pp_input": reply["pp_input"],
     }
 

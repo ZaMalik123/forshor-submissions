@@ -1212,11 +1212,17 @@ def _validate_fourier_choice(choice: Any, where: str) -> Dict[str, Any]:
         else:
             raise StarterError(f"{where}.choice: unsupported {ch!r}")
         return dict(c)
-    qobj = _check_keys(choice, frozenset({"backend", "target", "max_error", "rotation_backend"}), where)
+    qobj = _check_keys(
+        choice,
+        frozenset({"backend", "target", "max_error", "rotation_backend", "expander_cert"}),
+        where,
+    )
     if ("backend" in qobj) != ("target" in qobj):
         raise StarterError(f"{where}: must specify backend+target together or rotation_backend")
-    if "backend" in qobj and qobj["backend"] not in ("ross_selinger", "catalytic"):
+    if "backend" in qobj and qobj["backend"] not in ("ross_selinger", "catalytic", "mb_linear_a", "mb_linear_b"):
         raise StarterError(f"{where}.backend: unsupported {qobj['backend']!r}")
+    if "expander_cert" in qobj and qobj.get("backend") != "mb_linear_b":
+        raise StarterError(f"{where}.expander_cert: only allowed when backend is 'mb_linear_b'")
     if "target" in qobj and qobj["target"] not in ("exact", "approximate"):
         raise StarterError(f"{where}.target: unsupported {qobj['target']!r}")
     if qobj.get("target") == "approximate":
