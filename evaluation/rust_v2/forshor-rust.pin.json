@@ -7,7 +7,7 @@
   "commit": "4c402beee0ba313854504af02f899e2470423047",
   "edition": "f8738ea1dc51d31baf0a84e76916122fbdc67dffd7e11851e5c309e271b0a8e6",
   "d1SourcesSha256": "e31c649b1f2e1f684d9bf7985932d7666f5b37777a667e11783fed60bafdc0f9",
-  "rulesSha256": "ad5e9351176a939144f578dee680e7405f48659a4b9674a3d738ab08f25044d2",
+  "rulesSha256": "aebc1b712fcaa1371133b6320d7f08fb0e42daf991a9068138d4efdbf667a278",
   "verus": "0.2026.12.13.c2ee748",
   "verusCrates": 34,
   "lean": "leanprover/lean4:v4.36.0",

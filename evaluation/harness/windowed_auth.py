@@ -1598,6 +1598,65 @@ def verify_windowed_submission_result(result_doc: Dict[str, Any], verifier_key: 
     return {"valid": True, "totalT": int(score["totalT"]), "tKind": score["tKind"], "windows": int(score["windows"])}
 
 
+WINDOWED_RECEIPT_SCHEMA = "forshor.windowed/v1"
+
+
+def read_windowed_receipt(reply: Dict[str, Any]) -> Dict[str, Any]:
+    """Read and validate a `forshor.windowed/v1` receipt from a ForShor-Rust full-board reply.
+
+    Extracts the receipt's `t_ceil`, `peak_qubits`, `strict_qubits`, `toffoli`, `t_kind`,
+    `rankable`, `option`, `site_kind`, `lookup`, and `sites` without duplicating any
+    Rust pricing logic.
+    """
+    if not isinstance(reply, dict) or reply.get("ok") is not True or reply.get("state") != "windowed":
+        raise ValueError("windowed_receipt: reply is not a priced windowed evaluation")
+    rec_root = reply.get("receipt")
+    if not isinstance(rec_root, dict) or not isinstance(rec_root.get("windowed"), dict):
+        raise ValueError("windowed_receipt: missing receipt.windowed object")
+    block = rec_root["windowed"]
+    if block.get("schema") != WINDOWED_RECEIPT_SCHEMA:
+        raise ValueError(f"windowed_receipt: unexpected receipt schema {block.get('schema')!r}")
+    bill = reply.get("bill")
+    if not isinstance(bill, dict):
+        raise ValueError("windowed_receipt: missing bill object")
+    t_ceil = int(block["t_ceil"])
+    peak_q = int(block["peak_qubits"])
+    strict_q = int(block["strict_qubits"])
+    toffoli = int(block["toffoli"])
+    t_kind = str(block["t_kind"])
+    if (
+        int(bill["T_ceil"]) != t_ceil
+        or int(bill["Q"]) != peak_q
+        or int(bill["Q_strict"]) != strict_q
+        or int(bill["toffoli"]) != toffoli
+        or str(bill["T_kind"]) != t_kind
+    ):
+        raise ValueError("windowed_receipt: bill disagrees with receipt.windowed")
+    return {
+        "schema": WINDOWED_RECEIPT_SCHEMA,
+        "n": int(block["n"]),
+        "windows": int(block["windows"]),
+        "runs": list(block["runs"]),
+        "tExact": str(block["t_exact"]),
+        "tCeil": t_ceil,
+        "toffoli": toffoli,
+        "peakQubits": peak_q,
+        "strictQubits": strict_q,
+        "tKind": t_kind,
+        "option": str(block["option"]),
+        "siteKind": str(block["site_kind"]),
+        "rankable": bool(block.get("rankable", False)),
+        "atPrimaryWidth": bool(block.get("at_primary_width", False)),
+        "lookup": dict(block["lookup"]),
+        "sites": dict(block["sites"]),
+        "readout": dict(block["readout"]),
+        "synthesis": str(block["synthesis"]),
+        "adder": str(block["adder"]),
+        "ledgerTotal": str(block["ledger_total"]),
+        "errorItems": list(block["error_items"]),
+    }
+
+
 def _cli(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Windowed composable design pricer and staging attestation tool.")
     sub = parser.add_subparsers(dest="cmd", required=True)
