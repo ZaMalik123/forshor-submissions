@@ -329,6 +329,7 @@ ALLOWED_SUBMITTED_KEYS = frozenset({
     "submitted_phase_leaf",
     "submitted_primitive",
     "submitted_aqft_driver",
+    "submitted_modexp",
 })
 ALLOWED_SUBMITTED_KEYS_PRODUCT = frozenset({
     "submitted_readout",
@@ -1752,7 +1753,142 @@ def _validate_submitted_object(
                     else:
                         raise StrictSubmissionError(f"design.phase_product.{step_name}.backend: unsupported {bk!r}")
 
+    if "submitted_modexp" in submitted:
+        _validate_windowed_modexp(submitted["submitted_modexp"], "submitted.submitted_modexp")
+
     return dict(submitted)
+
+
+WINDOWED_SCHEMA = "forshor.windowed/v1"
+WINDOWED_ANF_FAMILIES = frozenset({
+    "unary_shared", "select_swap", "rolling_anf", "bilinear_anf", "packed_zero_tail",
+    "selective_skip",
+})
+WINDOWED_READOUTS = frozenset({"semiclassical", "coherent"})
+WINDOWED_SYNTHESES = frozenset({"ross_selinger", "fallback", "mixed_fallback"})
+WINDOWED_PINNED_IDS = frozenset({
+    "native", "native-u2-2106x2049", "shaved-pp", "shaved-tree-pp",
+    "native-u1u5-2049x2048x2106", "ptp21", "p01-roster",
+})
+
+
+def _validate_exact_rat(val: Any, where: str) -> Dict[str, str]:
+    obj = _check_keys(val, frozenset({"num", "den"}), where)
+    if set(obj.keys()) != {"num", "den"}:
+        raise StrictSubmissionError(f"{where} must have 'num' and 'den'")
+    num_s = obj["num"]
+    den_s = obj["den"]
+    if not isinstance(num_s, str) or not re.fullmatch(r"^(0|[1-9][0-9]{0,309})$", num_s):
+        raise StrictSubmissionError(f"{where}.num must be a non-negative decimal integer string")
+    if not isinstance(den_s, str) or not re.fullmatch(r"^[1-9][0-9]{0,309}$", den_s):
+        raise StrictSubmissionError(f"{where}.den must be a positive decimal integer string")
+    return {"num": num_s, "den": den_s}
+
+
+def _validate_windowed_modexp(modexp: Any, where: str) -> Dict[str, Any]:
+    obj = _check_keys(
+        modexp,
+        frozenset({
+            "schema", "n", "runs", "lookup", "sites", "shifted_add",
+            "readout", "synthesis", "site_eps", "readout_eps",
+        }),
+        where,
+    )
+    req_keys = {"schema", "n", "runs", "lookup", "sites", "shifted_add", "readout", "synthesis"}
+    missing = sorted(req_keys - set(obj.keys()))
+    if missing:
+        raise StrictSubmissionError(f"{where} missing required key(s): {missing}")
+    if obj["schema"] != WINDOWED_SCHEMA:
+        raise StrictSubmissionError(f"{where}.schema must be {WINDOWED_SCHEMA!r}")
+    n_val = _require_strict_int(obj["n"], f"{where}.n")
+    if not (128 <= n_val <= 16384):
+        raise StrictSubmissionError(f"{where}.n={n_val} out of range 128..16384")
+    runs = obj["runs"]
+    if not isinstance(runs, list) or not (1 <= len(runs) <= MAX_POLICY_BANDS):
+        raise StrictSubmissionError(f"{where}.runs must be a non-empty list")
+    for idx, r in enumerate(runs):
+        r_obj = _check_keys(r, frozenset({"count", "width"}), f"{where}.runs[{idx}]")
+        if set(r_obj.keys()) != {"count", "width"}:
+            raise StrictSubmissionError(f"{where}.runs[{idx}] requires 'count' and 'width'")
+        c = _require_strict_int(r_obj["count"], f"{where}.runs[{idx}].count")
+        w = _require_strict_int(r_obj["width"], f"{where}.runs[{idx}].width")
+        if c < 1 or w < 1 or w > 255:
+            raise StrictSubmissionError(f"{where}.runs[{idx}] invalid count/width ({c}, {w})")
+
+    lk = obj["lookup"]
+    if not isinstance(lk, dict) or len(lk) != 1:
+        raise StrictSubmissionError(f"{where}.lookup must be a single-key enum object")
+    if "select_swap" in lk:
+        ss = _check_keys(lk["select_swap"], frozenset({"swap_bits"}), f"{where}.lookup.select_swap")
+        if "swap_bits" not in ss:
+            raise StrictSubmissionError(f"{where}.lookup.select_swap requires 'swap_bits'")
+        sb = _require_strict_int(ss["swap_bits"], f"{where}.lookup.select_swap.swap_bits")
+        if not (0 <= sb <= 32):
+            raise StrictSubmissionError(f"{where}.lookup.select_swap.swap_bits out of range")
+    elif "merged" in lk:
+        _check_keys(lk["merged"], frozenset(), f"{where}.lookup.merged")
+    elif "anf" in lk:
+        anf = _check_keys(lk["anf"], frozenset({"family"}), f"{where}.lookup.anf")
+        fam = anf.get("family")
+        if isinstance(fam, str):
+            if fam not in WINDOWED_ANF_FAMILIES:
+                raise StrictSubmissionError(f"{where}.lookup.anf.family: unknown family {fam!r}")
+            if fam == "selective_skip":
+                raise StrictSubmissionError("anf_n_dependent: selective_skip depends on the modulus")
+        elif isinstance(fam, dict) and "exhaustive_truth_table" in fam:
+            raise StrictSubmissionError("anf_n_dependent: exhaustive_truth_table depends on the modulus")
+        else:
+            raise StrictSubmissionError(f"{where}.lookup.anf.family: invalid ANF family {fam!r}")
+    else:
+        raise StrictSubmissionError(f"{where}.lookup: unsupported lookup choice {list(lk.keys())}")
+
+    sites = _check_keys(obj["sites"], frozenset({"u1", "u2", "u5"}), f"{where}.sites")
+    if set(sites.keys()) != {"u1", "u2", "u5"}:
+        raise StrictSubmissionError(f"{where}.sites requires 'u1', 'u2', and 'u5'")
+    any_policy_site = False
+    for role, expected_board in (("u1", "ptp"), ("u2", "pp"), ("u5", "ptp")):
+        s_ref = sites[role]
+        if not isinstance(s_ref, dict) or len(s_ref) != 1:
+            raise StrictSubmissionError(f"{where}.sites.{role} must be a single-key enum object")
+        if "pinned" in s_ref:
+            pin_obj = _check_keys(s_ref["pinned"], frozenset({"id"}), f"{where}.sites.{role}.pinned")
+            if not isinstance(pin_obj.get("id"), str) or not pin_obj["id"]:
+                raise StrictSubmissionError(f"{where}.sites.{role}.pinned.id must be a non-empty string")
+        elif "policy" in s_ref:
+            any_policy_site = True
+            pol_obj = _check_keys(s_ref["policy"], frozenset({"board", "policy"}), f"{where}.sites.{role}.policy")
+            if pol_obj.get("board") != expected_board:
+                raise StrictSubmissionError(
+                    f"windowed_site_board_mismatch: {where}.sites.{role}.policy.board must be {expected_board!r}"
+                )
+            exp_mode = "PhaseTripleProduct" if expected_board == "ptp" else "PhaseProduct"
+            _validate_request_object(pol_obj.get("policy"), expected_mode=exp_mode, where=f"{where}.sites.{role}.policy.policy")
+        else:
+            raise StrictSubmissionError(f"{where}.sites.{role} must be 'pinned' or 'policy'")
+
+    _require_strict_bool(obj["shifted_add"], f"{where}.shifted_add")
+    if obj["readout"] not in WINDOWED_READOUTS:
+        raise StrictSubmissionError(f"{where}.readout must be 'semiclassical' or 'coherent'")
+    if obj["synthesis"] not in WINDOWED_SYNTHESES:
+        raise StrictSubmissionError(f"{where}.synthesis must be 'ross_selinger', 'fallback', or 'mixed_fallback'")
+
+    if "site_eps" in obj and obj["site_eps"] is not None:
+        se = obj["site_eps"]
+        if not isinstance(se, list) or len(se) != 3:
+            raise StrictSubmissionError(f"{where}.site_eps must be a 3-element list of exact rationals")
+        for i, item in enumerate(se):
+            rat = _validate_exact_rat(item, f"{where}.site_eps[{i}]")
+            if any_policy_site and int(rat["num"]) == 0:
+                raise StrictSubmissionError("window_site_eps_required: user policy sites require positive site_eps")
+    elif any_policy_site:
+        raise StrictSubmissionError("window_site_eps_required: user policy sites require site_eps")
+
+    if "readout_eps" in obj and obj["readout_eps"] is not None:
+        _validate_exact_rat(obj["readout_eps"], f"{where}.readout_eps")
+    elif obj["synthesis"] != "ross_selinger":
+        raise StrictSubmissionError("windowed_readout_eps_required: sampled readout synthesis requires readout_eps")
+
+    return dict(obj)
 
 
 def _validate_compose_submission(

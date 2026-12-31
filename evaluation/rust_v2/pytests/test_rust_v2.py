@@ -4652,3 +4652,185 @@ def test_refusal_sentences_say_what_the_pinned_release_offers():
     assert q == starter.QUOTIENT_STREAM_REFUSAL == export_site_v2.QUOTIENT_STREAM_REFUSAL
     assert "not offered on any board" not in q and "release" in q
     assert epoch_rust.quotient_stream_priced() is True        # the pinned verifier offers it, so intake never prints the sentence
+
+
+def test_windowed_modexp_receipt_intake_and_export(tmp_path: Path):
+    """Windowed modular exponentiation (`forshor.windowed/v1`) intake, receipt reader, tree tokens, and export."""
+    sys.path.insert(0, str(EVAL_DIR))
+    from harness import windowed_auth
+
+    # 1. Design-tree tokens cross-check
+    tree_ir = {"schema": "forshor.design_tree_tokens/v1", "tokens_sha256": "a" * 64, "tokens": 42, "nodes": 7}
+    tree_sum = qualtran_crosscheck.verify_circuit_ir(tree_ir)
+    assert tree_sum["schema_version"] == "forshor.design_tree_tokens/v1"
+    assert tree_sum["exact_match"] is True
+    assert tree_sum["delta_q"] == 0 and tree_sum["delta_t"] == 0
+
+    # 2. Intake accepts catalog sites, user policy sites, select_swap, merged, and N-independent ANF families
+    pp_req = _sample_pp_submission()["request"]
+    ptp_req = _sample_ptp_submission()["request"]
+    base_modexp = {
+        "schema": "forshor.windowed/v1",
+        "n": 2048,
+        "runs": [{"count": 14, "width": 27}, {"count": 143, "width": 26}],
+        "lookup": {"select_swap": {"swap_bits": 7}},
+        "sites": {
+            "u1": {"pinned": {"id": "native-u1u5-2049x2048x2106"}},
+            "u2": {"pinned": {"id": "native-u2-2106x2049"}},
+            "u5": {"pinned": {"id": "native-u1u5-2049x2048x2106"}},
+        },
+        "shifted_add": False,
+        "readout": "semiclassical",
+        "synthesis": "ross_selinger",
+    }
+    for lk in (
+        {"select_swap": {"swap_bits": 7}},
+        {"merged": {}},
+        {"anf": {"family": "rolling_anf"}},
+        {"anf": {"family": "bilinear_anf"}},
+        {"anf": {"family": "packed_zero_tail"}},
+    ):
+        doc = {
+            "board": "full",
+            "phaseProductEntry": "a" * 40,
+            "request": pp_req,
+            "submitted": {"submitted_modexp": {**base_modexp, "lookup": lk}},
+        }
+        v_doc = intake_rust.validate_submission_doc(doc, allow_experiment=False)
+        assert v_doc["submitted"]["submitted_modexp"]["lookup"] == lk
+        assert export_site_v2.has_full_only_design(v_doc) is True
+
+    user_site_modexp = {
+        **base_modexp,
+        "lookup": {"anf": {"family": "rolling_anf"}},
+        "sites": {
+            "u1": {"policy": {"board": "ptp", "policy": ptp_req}},
+            "u2": {"policy": {"board": "pp", "policy": pp_req}},
+            "u5": {"policy": {"board": "ptp", "policy": ptp_req}},
+        },
+        "site_eps": [
+            {"num": "1", "den": "1000000"},
+            {"num": "1", "den": "1000000"},
+            {"num": "1", "den": "1000000"},
+        ],
+    }
+    doc_user = {
+        "board": "full",
+        "phaseProductEntry": "a" * 40,
+        "request": pp_req,
+        "submitted": {"submitted_modexp": user_site_modexp},
+    }
+    assert intake_rust.validate_submission_doc(doc_user)["submitted"]["submitted_modexp"]["sites"]["u2"]["policy"]["board"] == "pp"
+
+    # Negative controls: selective_skip, missing site_eps on policy site, wrong board on policy site
+    with pytest.raises(intake_rust.StrictSubmissionError, match="anf_n_dependent"):
+        intake_rust.validate_submission_doc({
+            **doc_user,
+            "submitted": {"submitted_modexp": {**base_modexp, "lookup": {"anf": {"family": "selective_skip"}}}},
+        })
+    with pytest.raises(intake_rust.StrictSubmissionError, match="window_site_eps_required"):
+        intake_rust.validate_submission_doc({
+            **doc_user,
+            "submitted": {"submitted_modexp": {k: v for k, v in user_site_modexp.items() if k != "site_eps"}},
+        })
+    with pytest.raises(intake_rust.StrictSubmissionError, match="windowed_site_board_mismatch"):
+        intake_rust.validate_submission_doc({
+            **doc_user,
+            "submitted": {"submitted_modexp": {
+                **user_site_modexp,
+                "sites": {**user_site_modexp["sites"], "u2": {"policy": {"board": "ptp", "policy": ptp_req}}},
+            }},
+        })
+
+    # 3. read_windowed_receipt on a valid windowed reply
+    sample_reply = {
+        "ok": True,
+        "board": "full",
+        "state": "windowed",
+        "bill": {
+            "Q": 887083,
+            "Q_strict": 887084,
+            "T": 7949344108.0,
+            "T_num": "7949344108",
+            "T_den": "1",
+            "T_ceil": "7949344108",
+            "T_kind": "exact",
+            "toffoli": 1987335552,
+        },
+        "receipt": {
+            "windowed": {
+                "schema": "forshor.windowed/v1",
+                "n": 2048,
+                "windows": 157,
+                "runs": [{"count": 14, "width": 27}, {"count": 143, "width": 26}],
+                "t_exact": "7949344108/1",
+                "t_ceil": "7949344108",
+                "t_kind": "exact",
+                "toffoli": 1987335552,
+                "peak_qubits": 887083,
+                "strict_qubits": 887084,
+                "option": "full.modexp.windowed.catalog",
+                "site_kind": "catalog",
+                "rankable": False,
+                "at_primary_width": True,
+                "lookup": {"kind": "select_swap", "swap_bits": 7, "widths": [{"width": 27, "t_ceil": "100", "peak_qubits": 100}]},
+                "sites": {
+                    "u1": {"source": "pinned", "id": "native-u1u5-2049x2048x2106", "t_exact": "18381624/1", "t_ceil": "18381624", "peak_qubits": 100},
+                    "u2": {"source": "pinned", "id": "native-u2-2106x2049", "t_exact": "2635376/1", "t_ceil": "2635376", "peak_qubits": 100},
+                    "u5": {"source": "pinned", "id": "native-u1u5-2049x2048x2106", "t_exact": "18382260/1", "t_ceil": "18382260", "peak_qubits": 100},
+                },
+                "readout": {"mode": "semiclassical", "rotations": 0, "t_ceil": "1900"},
+                "synthesis": "ross_selinger",
+                "adder": "gidney_shifted",
+                "ledger_total": "4710",
+                "error_items": [{"name": f"windowed.site.{r}.w{w}", "unit": "diamond", "value": "10"} for w in range(157) for r in ("u1", "u2", "u5")],
+            }
+        },
+        "circuit_ir": tree_ir,
+    }
+    parsed_rec = windowed_auth.read_windowed_receipt(sample_reply)
+    assert parsed_rec["windows"] == 157
+    assert parsed_rec["peakQubits"] == 887083
+    assert len(parsed_rec["errorItems"]) == 3 * 157
+
+    # 4. Live binary check when FORSHOR_RUST_TEST_BIN is set
+    test_bin_env = os.environ.get("FORSHOR_RUST_TEST_BIN", "").strip()
+    if test_bin_env and Path(test_bin_env).is_file():
+        live_bin = Path(test_bin_env)
+        tpl_dir = REPO_ROOT / "evaluation/starter/pack/templates"
+        live_pp = json.loads((tpl_dir / "pp_submission.json").read_text(encoding="utf-8"))["request"]
+        live_pp = {k: v for k, v in live_pp.items() if not (k == "adder" and v == export_site_v2.DEFAULT_ADDER)}
+        live_ptp = json.loads((tpl_dir / "ptp_submission.json").read_text(encoding="utf-8"))["request"]
+        live_ptp = {k: v for k, v in live_ptp.items() if not (k == "adder" and v == export_site_v2.DEFAULT_ADDER)}
+        live_user_modexp = {
+            **user_site_modexp,
+            "sites": {
+                "u1": {"policy": {"board": "ptp", "policy": live_ptp}},
+                "u2": {"policy": {"board": "pp", "policy": live_pp}},
+                "u5": {"policy": {"board": "ptp", "policy": live_ptp}},
+            },
+            "site_eps": [
+                {"num": "1", "den": "10000000000"},
+                {"num": "1", "den": "10000000000"},
+                {"num": "1", "den": "10000000000"},
+            ],
+        }
+        for lk_spec, want_lookup in (
+            ({"select_swap": {"swap_bits": 7}}, "select_swap"),
+            ({"merged": {}}, "merged_window"),
+            ({"anf": {"family": "rolling_anf"}}, "anf_monomial"),
+        ):
+            sub_live = {
+                "board": "full",
+                "phaseProductEntry": "a" * 40,
+                "request": live_pp,
+                "submitted": {"submitted_modexp": {**live_user_modexp, "lookup": lk_spec}},
+            }
+            pub_w, _ = export_site_v2.export_publish_request(sub_live, live_bin, mode_profile="rust_v21")
+            export_site_v2.assert_firewall_clean(pub_w, allow_rust_v21_edition=True)
+            assert len(pub_w["priced"]) >= 1
+            row0 = pub_w["priced"][0]["row"]
+            assert row0["modexp"]["kind"] == "windowed"
+            assert row0["modexp"]["lookup"] == want_lookup
+            assert row0["modexp"]["siteKind"] == "user_site"
+

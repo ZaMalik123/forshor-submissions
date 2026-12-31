@@ -9275,6 +9275,7 @@ def has_full_only_design(submission_doc: dict[str, Any]) -> bool:
         submitted.get("submitted_readout") == "semiclassical"
         or submitted.get("submitted_comparator") == "HRS-PP-hybrid"
         or isinstance(submitted.get("submitted_aqft_driver"), dict)
+        or isinstance(submitted.get("submitted_modexp"), dict)
         or _has_selective_kick(submitted)
         or _has_qft_design(submitted)
         or _has_synthesis_design(submitted)
@@ -9884,7 +9885,10 @@ def export_publish_request(
     has_cat_step = _has_catalytic_phase_step(submitted)
     has_qft = _has_qft_design(submitted)
     has_synth = _has_synthesis_design(submitted)
-    is_measured = submitted.get("submitted_readout") == "semiclassical"
+    is_measured = (
+        submitted.get("submitted_readout") == "semiclassical"
+        or (isinstance(submitted.get("submitted_modexp"), dict) and submitted["submitted_modexp"].get("readout") == "semiclassical")
+    )
 
     boards, eff_primitive_from = resolve_boards(
         {**submission_doc, "submitted": submitted},
@@ -10313,6 +10317,97 @@ def export_publish_request(
                 if is_shave:
                     row["overflow"] = "shave"
                 priced.append({"board": b, "delta": delta, "row": row, "panel": panel})
+                continue
+
+            # b == "full": windowed modular exponentiation (`submitted_modexp`) or standard `fullRun`
+            if isinstance(submitted.get("submitted_modexp"), dict):
+                w_req: dict[str, Any] = {
+                    "board": "full",
+                    "request": request,
+                    "submitted": {"submitted_modexp": submitted["submitted_modexp"]},
+                    "experiment": True,
+                    "delta": delta,
+                }
+                w_env, w_res = call_cli(binary, w_req, catalog_path)
+                sidecar_entries.append(_sidecar_entry("full", delta, "windowed_modexp", w_env, w_res))
+                w_rec = (w_res.get("receipt") or {}).get("windowed") or {}
+                w_bill = w_res.get("bill") or {}
+                w_q = int(w_bill.get("Q") or w_rec.get("peak_qubits") or 0)
+                w_q_strict = int(w_bill.get("Q_strict") or w_rec.get("strict_qubits") or (w_q + 1))
+                w_t = float(
+                    int(w_bill["T_num"]) / int(w_bill["T_den"])
+                    if w_bill.get("T_num") is not None and w_bill.get("T_den") is not None
+                    else int(w_bill.get("T_ceil") or w_rec.get("t_ceil") or 0)
+                )
+                w_tof = int(w_bill.get("toffoli") or w_rec.get("toffoli") or 0)
+                w_base_t = 4 * w_tof
+                w_readout = str((w_rec.get("readout") or {}).get("mode") or submitted["submitted_modexp"].get("readout") or "semiclassical")
+                w_rots = int((w_rec.get("readout") or {}).get("rotations") or 0)
+                w_t_kind_raw = str(w_bill.get("T_kind") or w_rec.get("t_kind") or "exact")
+                w_is_exp = w_t_kind_raw == "expected"
+                w_plan_sha = sha256_canonical({"windowed": submitted["submitted_modexp"], "delta": delta})
+                panel["composeSpec"] = {
+                    "schema": COMPOSE_SPEC_SCHEMA,
+                    "price": {
+                        "planSha256": w_plan_sha,
+                        "contractVersion": 1,
+                        "readout": "semiclassical" if w_readout == "semiclassical" else "coherent",
+                        "poolPpb": _delta_to_pool_ppb(delta),
+                        "qLive": w_q,
+                        "qDisjoint": max(w_q, w_q_strict),
+                        "baseT": min(w_base_t, int(w_t)),
+                        "rotations": w_rots,
+                        "tModel": w_t,
+                        "priceKind": "windowed_modexp",
+                        "aggregation": "expected_model" if w_is_exp else "deterministic_model",
+                        "sizes": dict(board_sizes(binary, binary_version=binary_version)[0]),
+                        "errorCeilingPpb": _delta_to_pool_ppb(delta),
+                        "errorExactUnits60": "0",
+                    },
+                }
+                panel["fullRun"] = None
+                lk_spec = submitted["submitted_modexp"].get("lookup") or {}
+                if "merged" in lk_spec:
+                    lk_kind = "merged_window"
+                    lk_fam = None
+                elif "anf" in lk_spec:
+                    lk_kind = "anf_monomial"
+                    lk_fam = (lk_spec["anf"] or {}).get("family")
+                else:
+                    lk_kind = "select_swap"
+                    lk_fam = None
+                site_kind_val = "user_site" if str(w_rec.get("site_kind") or "").endswith("user_site") else "catalog"
+                modexp_row: dict[str, Any] = {
+                    "kind": "windowed",
+                    "windows": int(w_rec.get("windows") or sum(int(r["count"]) for r in submitted["submitted_modexp"]["runs"])),
+                    "lookup": lk_kind,
+                    "siteKind": site_kind_val,
+                    "shiftedAdd": bool(submitted["submitted_modexp"].get("shifted_add", False)),
+                    "readout": "semiclassical" if w_readout == "semiclassical" else "coherent",
+                    "synthesis": str(submitted["submitted_modexp"].get("synthesis") or "ross_selinger"),
+                }
+                if isinstance(lk_fam, str):
+                    modexp_row["lookupFamily"] = lk_fam
+                row = {
+                    "rowId": eff_head_sha,
+                    "origin": "submission",
+                    "name": row_name,
+                    "T": w_t,
+                    "qubits": w_q,
+                    "ladder": panel["ladder"],
+                    "ladderLabel": panel["ladderLabel"],
+                    "createdAt": submitted_at,
+                    "pullRequestUrl": pr_url,
+                    "submissionId": eff_head_sha,
+                    "trust": trust,
+                    "detail": detail_path,
+                    "modexp": modexp_row,
+                }
+                if w_is_exp:
+                    row["tKind"] = "expected"
+                if is_shave:
+                    row["overflow"] = "shave"
+                priced.append({"board": "full", "delta": delta, "row": row, "panel": panel})
                 continue
 
             # b == "full": ALWAYS co-emit coherent baseline `fullRun`, then layer overlays!
